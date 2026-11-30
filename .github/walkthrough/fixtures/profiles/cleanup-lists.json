@@ -1,0 +1,12 @@
+{
+  "description": "Refuses a block that publishes the host's port 5150 and names two containers, two volumes, two networks and two labels to clean up, which the walk lists before the refusal stops it, so no Docker is asked anything.",
+  "refuse": [
+    { "pattern": "(?<!\\d)5150:\\d", "reason": "publishes the host's port 5150, where a reader's own server listens" }
+  ],
+  "cleanup": {
+    "containers": ["walk-list-1", "walk-list-2"],
+    "volumes": ["walk-list-data", "walk-list-backups"],
+    "networks": ["walk-list-a", "walk-list-b"],
+    "labels": ["com.example.walk=one", "com.example.walk=two"]
+  }
+}

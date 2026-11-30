@@ -1,59 +1,343 @@
 # Troubleshooting
 
-What a failure means and what to do about it, from a server that will not start to a database that reports corruption, and how to ask for support.
+Find what an error message means and how to fix it, from a first program that cannot connect to a server that will not start.
 
-## Server exits with configuration code 2
+Each entry is headed by the message or code you see, so a search for it lands here. Each code links its entry in [errors](MqlReference/errors.md), which says whether to retry it.
 
-Run `mnemic-server --help`. The common causes are a missing/empty root password, both password sources being configured, an unreadable secret file, an invalid TLS mode or certificate, duplicate arguments, equal data/diagnostics ports, or an invalid admission byte count. Configuration errors are written to stderr before any listener starts.
+## First program problems
 
-## Server exits with failure code 3
+A first program fails most often on the server's address, its certificate or its password. The rows follow the order a program meets them: starting, connecting, signing in, running a statement and reading its rows. The address in each message is the one your program connects to, `localhost:5150` for the [quickstart](quickstart.md)'s server.
 
-The server ended on a failure at startup or while it ran or stopped. The failure is the last row of the [server log](configuration.md#standalone-server-log), at `crit`, with its stack. Where the server stopped itself on the failure of a connection, of one of its loops or of a background worker, a `fail` row under `CONNECTION_TERMINAL_FAILURE`, `SERVER_LOOP_STOPPED` or `BACKGROUND_WORKER_STOPPED` shows where and when the failure happened, and a `warn` row after it that the server is stopping on it. A server that keeps exiting this way on memory exhaustion needs more memory or less concurrent work, not only its restart. Any other non-zero status is the runtime's or the operating system's, such as `137` for a container killed at its memory limit.
+| Message | Cause | Fix |
+|---|---|---|
+| Node.js: `SyntaxError: Cannot use import statement outside a module` | The project's `package.json` makes its files CommonJS modules, as `npm init -y` writes `"type": "commonjs"`. | Run `npm pkg set type=module` in the project, as the TypeScript guide's [install](Clients/TypeScript/README.md#install) does, and run the program again. |
+| Node.js 22: `SyntaxError: Unexpected identifier 'shop'`, pointing at `await using shop` | Node.js 22 does not know `await using`, which the TypeScript guide's examples use. | Run the examples on Node.js 24 or later. The client itself runs on Node.js 22.12 and later, in a program that closes it with `await shop.close()` instead of `await using`. |
+| .NET on Windows: `No connection could be made because the target machine actively refused it.`, from a `SocketException` | No server listens at the URL's host and port: the server is not running, or the URL names another host or port. | Start the server: `docker start mnemic` starts the [quickstart](quickstart.md)'s container, and `docker compose up --detach --wait` the one of [installation](installation.md#run-the-server). Then check the URL's port against the port the container publishes, `127.0.0.1:5150` in both. |
+| .NET on Linux and macOS: `Connection refused`, from a `SocketException` | As above. | As above. |
+| TypeScript: `Connecting to localhost:5150 (127.0.0.1) failed: connect ECONNREFUSED 127.0.0.1:5150` | As above. | As above. |
+| Python: `Could not connect to localhost:5150:`, then the system's refusal, such as `[WinError 10061] No connection could be made because the target machine actively refused it` | As above. | As above. |
+| Go: `mnemic: the connection to localhost:5150 failed (the request's outcome is not sent):`, then the system's refusal | As above. | As above. |
+| Java: `Could not connect to localhost:5150: No address of localhost:5150 accepted the connection.` | As above. | As above. |
+| Rust: `mnemic: no address of localhost:5150 accepted the connection (the request's outcome is not sent):`, then the system's refusal, such as `Connection refused (os error 111)` | As above. | As above. |
+| PHP: `The connection to localhost:5150 failed: Unable to connect to tcp://localhost:5150`, then the system's refusal | As above. | As above. |
+| .NET: `Connection closed by peer.`, from an `IOException` | The server closed the connection before it answered. Most often the URL begins `tcp://`, and the server's listener takes TLS alone. A server that stopped or restarted meanwhile closes it the same way. | Begin the URL with `tcps://`, and give the fingerprint as the next rows say. If the URL is right, read the [server log](configuration.md#standalone-server-log). |
+| TypeScript: `The server closed the connection before the answer arrived.` | As above. | As above. |
+| Python and Java: `The server closed the connection before the request was answered.` | As above. | As above. |
+| Go: `mnemic: the server closed the connection before the answer arrived (the request's outcome is unknown)` | As above. | As above. |
+| Rust: `mnemic: the server closed the connection before the answer arrived (the request's outcome is not sent)` | As above. | As above. |
+| PHP: `The connection to localhost:5150 ended before the server answered the Connect.` | As above. | As above. |
+| .NET on Windows: `The remote certificate was rejected by the provided RemoteCertificateValidationCallback.` | The client does not trust the server's certificate, which the server made for itself, or the fingerprint you gave names another key. .NET says the same in both cases. | Give the client the server's fingerprint in the URL, `?fingerprint=<fingerprint>`, and check that it is the one on the server's log line that begins `TLS enabled — certificate fingerprint`. |
+| .NET on Linux and macOS: `Authentication failed, see inner exception.`, from an `AuthenticationException` whose inner exception says `The remote certificate was rejected by the provided RemoteCertificateValidationCallback.` | The TLS handshake refused the server's certificate, as above. It is no refused sign-in, which answers `Authentication failed.` from the server. | As above. |
+| TypeScript: `Connecting to localhost:5150 (127.0.0.1) failed: self-signed certificate` | The client does not trust the certificate the server made for itself. | Add `?fingerprint=<fingerprint>` to the URL, with the fingerprint from the server's log line. |
+| Python: `The TLS handshake with localhost:5150 failed: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate` | As above. | As above. |
+| Go: `mnemic: the TLS handshake with localhost:5150 failed (the request's outcome is not sent): tls: failed to verify certificate: x509: certificate signed by unknown authority` | As above. | As above. |
+| Java: `The TLS handshake with localhost:5150 failed: (certificate_unknown) PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target` | As above. | As above. |
+| Rust: `mnemic: the TLS handshake with localhost:5150 refused the server's certificate: UnknownIssuer (the request's outcome is not sent): invalid peer certificate: UnknownIssuer` | As above. | As above. |
+| PHP: `The TLS handshake with localhost:5150 failed: SSL operation failed with code 1. OpenSSL Error messages: error:0A000086:SSL routines::certificate verify failed` | As above. | As above. |
+| TypeScript: `The server's certificate has the fingerprint <fingerprint>, not the one the client was given.` | The fingerprint names another key: the server's data volume is new, so it made a new certificate, or you copied another server's fingerprint. | Copy the fingerprint from the server's current log line. If it changed and you did not expect it to, check why before you trust it ([certificate fingerprints](security.md#certificate-fingerprints)). |
+| Python: `The server's certificate does not match the fingerprint it is trusted by.` | As above. | As above. |
+| Go: `mnemic: the server's certificate is refused: its fingerprint is <fingerprint>, not the <fingerprint> given` | As above. | As above. |
+| Java: `The server's certificate has the fingerprint <fingerprint>, not the trusted <fingerprint>.` | As above. | As above. |
+| Rust: `the TLS handshake with localhost:5150 refused the server's certificate: its fingerprint is <fingerprint>, not the trusted <fingerprint>` | As above. | As above. |
+| PHP: `The server certificate's fingerprint is <fingerprint>, not the <fingerprint> the connection trusts.` | As above. | As above. |
+| `Authentication failed.`, with the code [`AUTHENTICATION_FAILED`](MqlReference/errors.md#authentication_failed) | The user does not exist, the password is wrong, or the account is disabled. | Check the user and password in the URL, and percent-encode a character of the password other than a letter, a digit, `-`, `.`, `_` or `~` ([authentication fails](#authentication-fails)). |
+| `Collection '[Shop].[Products]' not found.`, with the code [`COLLECTION_NOT_FOUND`](MqlReference/errors.md#collection_not_found) | The database the URL names has no such collection. The program ran before the guide's setup program created the [sample database](MqlReference/sample-database.md)'s collections, ran on another database, or misspells the name. | Run the guide's setup program once, such as the TypeScript guide's [examples' collections](Clients/TypeScript/README.md#the-examples-collections), and check the database in the URL. |
+| `Schema level mismatch: expected 0 but database is at 1.`, with the code [`SCHEMA_LEVEL_MISMATCH`](MqlReference/errors.md#schema_level_mismatch) | The setup program ran a second time. Its `BEGIN MIGRATION 0` runs only on a database no migration has changed, so it changed nothing. | Nothing needs fixing: the collections exist, so run the first program. To start again from an empty database, follow [start over](MqlReference/sample-database.md#start-over). |
+| `Permission denied.`, with the code [`INSUFFICIENT_PRIVILEGE`](MqlReference/errors.md#insufficient_privilege) | The user signed in, but its role does not allow the statement on the database. | Grant the user the role the statement needs ([a statement fails with `INSUFFICIENT_PRIVILEGE`](#a-statement-fails-with-insufficient_privilege)). |
+| TypeScript: `MnemicRowShapeError: row.Meta is a column the shape does not have.` | A query without `SELECT` returns every field of the collection and then `Meta`, which the decoder's shape lacks. | Name the columns in a `SELECT`, or give the type and its shape the `Meta` column ([read the whole row](Clients/TypeScript/types.md#read-the-whole-row)). |
+| Python: `mnemic.models.ShapeError: A row for Customer has the column Meta, which the model does not.` | As above, for a model without a `meta` field. | Name the columns in a `SELECT`, or give the model a `meta: Meta` field bound to `Meta` ([a collection's type](Clients/Python/types.md#a-collections-type)). |
 
-## TLS connection fails
+Each client's *Connecting* page shows how it takes the fingerprint ([clients](Clients/README.md)).
 
-- `tcps://` uses OS trust by default. Confirm the certificate chain, hostname, validity window, and TLS 1.2/1.3 support.
-- For automatic self-signed TLS, pin the exact SHA-256 hash logged by the server.
-- A changed automatic-certificate hash indicates a different master database or certificate rotation; verify it out of band before replacing the pin.
-- `--insecure` and `AcceptAnyServerCertificate` are diagnosis-only controls.
-- A `tcp://` client cannot talk to a TLS listener, and `tcps://` cannot talk to plaintext.
+## Connecting
 
-## Authentication fails
+### TLS connection fails
 
-Confirm URL-encoding of userinfo, database scope, username, password source, role grants, and whether throttling is active after repeated failures. Connect to the server-level URL ending in `/` for `LIST DATABASES` or user/role admin; database-scoped statements require a database segment.
+- A `tcps://` URL without a fingerprint trusts the certificate authorities the client's platform trusts, which each client guide's *A certificate an authority issued* names. Check the certificate's chain, its host name, its validity and TLS 1.2 or 1.3 support.
+- For the certificate a server makes for itself, give the client the fingerprint on the server's `TLS enabled — certificate fingerprint` log line, in its options or the URL's `?fingerprint=`. If both give a fingerprint and the two name different keys, or a .NET application gives a `ServerCertificateValidator` beside one, the client refuses to connect.
+- A TypeScript client on Cloudflare Workers cannot trust a fingerprint, and reaches a server only through a certificate a public authority issued ([Cloudflare Workers](Clients/TypeScript/connecting.md#cloudflare-workers)).
+- Renewal keeps the fingerprint. A changed fingerprint means a new data volume, a rotation to a new key, or another certificate the operator supplied. Check it out of band before you give clients the new one ([certificate fingerprints](security.md#certificate-fingerprints)).
+- The .NET client's `ClientTlsOptions.AcceptAnyServerCertificate` is a control for diagnosis only, and the other clients have none.
+- A `tcp://` client cannot talk to a TLS listener, and a `tcps://` client cannot talk to a plaintext one.
 
-## Readiness is false
+### The connection ends after the TLS handshake
 
-Liveness can remain healthy while readiness returns `503`. Readiness is false during listener shutdown or while the master database is quarantined; a quarantined user database affects that database alone ([health](MqlReference/health.md#a-fault-belongs-to-the-engine-that-owns-it)). Inspect server logs, `/metrics`, and authenticated `[Mnemic].[Health]`. Do not restart in a loop without preserving the first failure evidence.
+A server whose mutual TLS requires a client certificate refuses, in the TLS handshake, a client that presents none or one its client authorities did not issue ([mutual TLS](security.md#mutual-tls)). Under TLS 1.3 the client has finished its side of the handshake by then. So the refusal reaches the client as a connection that ends before the server's first answer, and the server logs `TLS handshake failed from` with the client's address. `mnemic-shell` prints `Could not connect: The connection to <host>:<port> ended after the TLS handshake, before the server answered the Connect`, followed by what such a server does and the reason the platform gives. The .NET client's open fails with the same message.
 
-## Writes return `WAL_FLUSH_FAILED`
+- Present a certificate one of the server's client authorities issued, as each client guide shows, such as the [.NET client's](Clients/DotNet/connecting.md#mutual-tls).
+- `mnemic-shell` on another computer presents the certificate `--certificate` names ([present a client certificate](shell.md#present-a-client-certificate)). The shell in the server's container needs none of yours: it connects through loopback without one under the default `MNEMIC_TLS_CLIENT_CERTIFICATES=require-remote`, and under `require` presents the one the server issued for its own host. If it runs as another user than the server's, it cannot read that certificate's file and says so.
 
-An asynchronous WAL flush failed after a write was accepted for durability. The engine quarantines mutations and keeps safe reads available. Stop writes, preserve the storage error and files, correct the underlying disk/permission fault, then reopen the database so recovery can verify the durable prefix: on a server, `REOPEN DATABASE [name]` reopens a user database, and a fault of the master engine, which withdraws readiness, needs a server restart, since `REOPEN DATABASE` cannot name it ([health](MqlReference/health.md#a-fault-belongs-to-the-engine-that-owns-it)). Do not resume mutations merely because the storage device appears writable again.
+### Authentication fails
 
-## `VERIFY DATABASE` reports corruption
+The server answers every refused sign-in with `Authentication failed.` and the code [`AUTHENTICATION_FAILED`](MqlReference/errors.md#authentication_failed), class `User`. It says the same whether the user does not exist, the password is wrong, the account is disabled or too many attempts failed, and never says which ([authentication](Protocol/connection.md#authentication)). The shell prints it as `Could not connect: ERROR AUTHENTICATION_FAILED (User): Authentication failed.`
 
-Take the database out of service, preserve the database/WAL/logs, and restore a verified backup or perform point-in-time recovery. The verifier continues its scan and publishes failures through `[Mnemic].[Health]`; its count is evidence, not an instruction to edit the reported pages.
+1. Check the user name and the password in the URL. Percent-encode a character of the password other than a letter, a digit, `-`, `.`, `_` or `~`.
+2. Check that the user may use the database the URL names: `LIST GRANTS [<user>]` lists its grants ([create an application user](operations.md#create-an-application-user)).
+3. After many failed attempts from one address, wait: the server admits one more attempt every 2 seconds ([users and roles](MqlReference/auth-admin.md#roles-and-per-database-authorization)).
 
-## Query spills or is rejected
+### A statement fails with `INSUFFICIENT_PRIVILEGE`
 
-Inspect admission metrics and `[Mnemic].[Capabilities]`. The server shares one bounded budget across all databases. Reduce concurrency or query state, add an appropriate index, paginate results, or adjust the admission budget with the ServerAdmin command. Increasing the budget cannot exceed actual process and container memory safely.
+A statement that the user's role does not allow on the database fails with `Permission denied.` and the code [`INSUFFICIENT_PRIVILEGE`](MqlReference/errors.md#insufficient_privilege), class `User`. The shell prints `ERROR INSUFFICIENT_PRIVILEGE (User): Permission denied.` What each statement needs:
 
-## Restore is rejected
+| Statements | Permission | Roles that grant it |
+|---|---|---|
+| Reads, `SUBSCRIBE`, `BEGIN TRANSACTION`, `COMMIT`, `ROLLBACK` | `Read` | `[Reader]`, `[Writer]`, `[Admin]`, `[Owner]` |
+| `INSERT`, `UPDATE`, `DELETE` | `Write` | `[Writer]`, `[Admin]`, `[Owner]` |
+| Migrations, `CREATE`, `ALTER` and `DROP` of collections and indexes, `BACKUP`, `VERIFY DATABASE`, `ARCHIVE WAL`, `PLAN WAL ARCHIVE RETENTION` | `DDL` | `[Admin]`, `[Owner]` |
+| `GRANT … ON DATABASE`, `REVOKE … ON DATABASE`, `LIST GRANTS ON DATABASE` | `UserAdmin` on that database | `[Owner]` on that database, or a server-wide `[Owner]` |
+| `CREATE`, `ALTER` and `DROP` of users and roles, `LIST USERS`, a `GRANT` or `REVOKE` without `ON DATABASE` | `UserAdmin` on the server | `sa`, or `[Owner]` granted without `ON DATABASE`, which applies to every database |
+| `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE`, `BACKUP SERVER`, `APPLY WAL ARCHIVE RETENTION`, `ALTER SERVER ROTATE CERTIFICATE` | `ServerAdmin` | `sa` alone |
 
-Keep the backup and `<backup>.manifest.json` together. A mismatch, truncation, extra bytes, wrong page size, stale origin WAL, invalid archive lineage, target outside proven coverage, or insufficient workspace fails closed. Restore to a fresh path or stage through the verified restore statement; never reuse the origin `.wal` beside a copied backup.
+Grant the user the role it needs on the database, such as `GRANT [Admin] TO [shop_migrator] ON DATABASE [shop]`, or run the statement as a user that holds it. An `[Owner]` of one database grants and revokes roles on it, and creates no user: that needs `GRANT [Owner] TO [<user>]`, without `ON DATABASE`. A grant takes effect at the session's next statement ([users and roles](MqlReference/auth-admin.md)).
 
-## Permission or read-only filesystem failure
+A connect fails with `INSUFFICIENT_PRIVILEGE` too when a user other than `sa` names a database that does not exist, since only `sa` creates a database by connecting to it ([databases](MqlReference/databases.md)). Check the database's name in the URL.
 
-The data directory, backup destination, archive root, and spill directory (`--spill-dir`, by default `spill` inside the data directory) must be writable by the server identity; a data directory the server cannot create, or a spill directory it cannot create or write, fails startup with exit code `2`; an existing data directory it cannot write fails when the master database opens. A startup warning that the spill directory's filesystem showed no working file lock means temporary files a crash leaves there are never reclaimed; move `--spill-dir` to a filesystem with working locks ([configuration](configuration.md#standalone-server-arguments)). The container root filesystem may be read-only when `/data` and `/tmp` are writable. Check UID/GID, mount flags, free space, inode availability, quotas, and parent-directory permissions.
+### Readiness is false
+
+`/health/live` can stay healthy while `/health/ready` answers `503`. Readiness is false while the listener shuts down or while the server's own database is quarantined. A quarantined user database affects that database alone ([health](MqlReference/health.md#a-fault-belongs-to-the-engine-that-owns-it)).
+
+1. Read the [server log](configuration.md#standalone-server-log), `/metrics` and `[Mnemic].[Health]`.
+2. Keep the first failure's evidence before anything restarts the server. A restart in a loop destroys it.
+
+## Server start
+
+### Server exits with configuration code 2
+
+The server writes why it refuses its configuration to standard error, in a line that begins `Invalid server configuration:`, before any listener starts. `docker compose logs mnemic` shows it, and `docker run --rm ghcr.io/mnemic/mnemic:1 --help` lists every argument and variable. The common causes are:
+
+- a missing or empty root password, or both password sources set;
+- a secret file the server cannot read;
+- an invalid TLS mode or certificate;
+- an argument given twice, or the same port for the database and diagnostics listeners;
+- an invalid admission byte count;
+- a data directory or spill directory the server cannot create or write ([permission or read-only filesystem failure](#permission-or-read-only-filesystem-failure));
+- a data directory another server holds ([the data directory is in use](#the-data-directory-is-in-use));
+- a data directory whose lock file another program keeps open, on Windows ([another program keeps a lock file open](#another-program-keeps-a-lock-file-open));
+- a data directory whose file locks cannot be verified ([the data directory's file locks cannot be verified](#the-data-directorys-file-locks-cannot-be-verified));
+- a storage key that does not fit the data directory ([the server exits with `ENCRYPTION_DOWNGRADE`, `ENCRYPTION_KEY_REQUIRED` or `ENCRYPTION_KEY_MISSING`](#the-server-exits-with-encryption_downgrade-encryption_key_required-or-encryption_key_missing));
+- an archive key that does not fit the WAL archive ([the server exits with `WAL_ARCHIVE_PROTECTION_UNSUPPORTED` or `WAL_ARCHIVE_KEY_MISSING`](#the-server-exits-with-wal_archive_protection_unsupported-or-wal_archive_key_missing)).
+
+### The data directory is in use
+
+The server exits with code `2` when another Mnemic server holds its data directory. It prints `Invalid server configuration: the data directory '/data' is in use by another Mnemic server (one server per data directory).`
+
+One server runs per data directory ([data directory](operations.md#data-directory)). Find the other server, such as a second container that mounts the same volume (`docker ps -a`), and stop it, or give each server a volume of its own. A server that crashed or was killed holds nothing, so never delete `mnemic.lock` to start one.
+
+On Windows, another program that keeps `mnemic.lock` open can also stop a server from starting, with a message of its own ([another program keeps a lock file open](#another-program-keeps-a-lock-file-open)).
+
+### The data directory's file locks cannot be verified
+
+The server exits with code `2` when the file system of its data directory does not enforce file locks. It prints a line that begins `Invalid server configuration: the data directory '/data' is on a file system whose file locks cannot be verified` and names `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK=true`.
+
+A file system without file locks does this, and so does a server started with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING=1`. Move the data directory to a local disk or a container volume ([data directory](operations.md#data-directory)).
+
+To run on that file system anyway, set `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK=true`. Nothing then stops a second server from opening the same files and corrupting them, and the server logs a warning that says so at every start.
+
+### Another program keeps a lock file open
+
+On Windows, a virus scanner, an indexer or a backup agent can keep a lock file open after the server or the database released it. Most volumes, including NTFS and ReFS ones, remove the file anyway. A volume formatted FAT32 or exFAT keeps it until that program lets go. A server that starts, or a database that opens, waits up to two seconds for the program first.
+
+A server that is still kept out exits with code `2`. It prints `Invalid server configuration: another program, such as a virus scanner, keeps the lock file of the data directory 'E:\data' open; start the server again once it lets go.`
+
+An open of a database that is still kept out fails with [`DATABASE_FILE_IN_USE`](#an-open-fails-with-database_file_in_use). Its message is `The database file 'E:\data\shop.mnemic' cannot be opened while another program, such as a virus scanner, keeps its lock file 'E:\data\shop.mnemic.lock' open. Open it again once that program lets go of the file.`
+
+Start the server, or open the database, again once that program lets go of the file. To keep it from happening, exclude the directory from that program, or move the directory to an NTFS or ReFS volume.
+
+### The server exits with `ENCRYPTION_DOWNGRADE`, `ENCRYPTION_KEY_REQUIRED` or `ENCRYPTION_KEY_MISSING`
+
+A storage key fits a data directory only from its first start ([data at rest](security.md#data-at-rest)). The server exits with code `2` when the key it is given, or the lack of one, does not fit the databases on the volume:
+
+| It prints | Cause | Fix |
+|---|---|---|
+| `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE is set, and the databases of the data directory '/data' are not encrypted (ENCRYPTION_DOWNGRADE). A database is encrypted only when it is created, so unset MNEMIC_STORAGE_KEY_FILE for this data directory or start the server on a new one.` | The data directory's databases were created without a storage key. | Unset `MNEMIC_STORAGE_KEY_FILE`, or start on a new data volume and restore the databases there from backups ([`ENCRYPTION_DOWNGRADE`](MqlReference/errors.md#encryption_downgrade)). |
+| `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE is not set, and the databases of the data directory '/data' are encrypted (ENCRYPTION_KEY_REQUIRED). Set it to the key file they were encrypted under.` | The databases are encrypted, and the server has no key. | Set `MNEMIC_STORAGE_KEY_FILE` to the key file they were encrypted under ([`ENCRYPTION_KEY_REQUIRED`](MqlReference/errors.md#encryption_key_required)). |
+| `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE lists no key the databases of the data directory '/data' were encrypted under (ENCRYPTION_KEY_MISSING): they need the key '<key id>'. Keep every key a database still needs in the file, the current one first.` | The key file lacks the key the server's own database needs. | Put that key back in the file, below the first line ([`ENCRYPTION_KEY_MISSING`](MqlReference/errors.md#encryption_key_missing)). |
+
+A user database whose key the file lacks does not stop the start: the server serves the others, and every connect to that one fails with `ENCRYPTION_KEY_MISSING` ([rotate the storage key](security.md#rotate-the-storage-key)).
+
+### The server exits with `WAL_ARCHIVE_PROTECTION_UNSUPPORTED` or `WAL_ARCHIVE_KEY_MISSING`
+
+An archive key seals what a data directory writes from the start that first gives it the key ([seal the archive from the first start](wal-archiving-pitr.md#seal-the-archive-from-the-first-start)). The server exits with code `2` when the key setting does not fit the archive:
+
+| It prints | Cause | Fix |
+|---|---|---|
+| `Invalid server configuration: MNEMIC_ARCHIVE_KEY_FILE is set, and the WAL archive 'file:///archive', which the databases of the data directory '/data' write, holds history written without the archive key (WAL_ARCHIVE_PROTECTION_UNSUPPORTED). An archive is sealed only from its first segment, so unset MNEMIC_ARCHIVE_KEY_FILE for this data directory or start the server on a new one.` | The archive was written without a key. | Unset `MNEMIC_ARCHIVE_KEY_FILE`, or [bring the data under the key](wal-archiving-pitr.md#bring-existing-data-under-the-archive-key) ([`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](MqlReference/errors.md#wal_archive_protection_unsupported)). |
+| `Invalid server configuration: MNEMIC_ARCHIVE_KEY_FILE is not set, and the WAL archive 'file:///archive', which the databases of the data directory '/data' write, is sealed under the archive key (WAL_ARCHIVE_PROTECTION_UNSUPPORTED). Set it to the key file the archive was sealed under.` | The archive is sealed, and the server has no key. | Set `MNEMIC_ARCHIVE_KEY_FILE` to the key file the archive was sealed under. |
+| `Invalid server configuration: MNEMIC_ARCHIVE_KEY_FILE lists no key the WAL archive 'file:///archive', which the databases of the data directory '/data' write, was sealed under (WAL_ARCHIVE_KEY_MISSING): it needs the key '<key id>'. Keep every key the archive still needs in the file, the current one first.` | The key file lacks a key the archive was sealed under. | Put that key back in the file, below the first line ([`WAL_ARCHIVE_KEY_MISSING`](MqlReference/errors.md#wal_archive_key_missing)). |
+
+`MNEMIC_STORAGE_KEY_FILE` beside `MNEMIC_WAL_ARCHIVE_URI` exits with code `2` too, printing `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE and MNEMIC_WAL_ARCHIVE_URI cannot both be set: an encrypted database cannot archive its WAL, since archive verification and replay read only unprotected recovery-log frames. Unset one of them.`
+
+### The server exits with `AUTH_AUDIT_CATALOG_SEMANTICS` on a new data volume
+
+With audit on, a server whose data volume is new, beside the deployment's audit anchor, quarantines its own database and exits with code `3`. Its `crit` line names [`AUTH_AUDIT_CATALOG_SEMANTICS`](MqlReference/errors.md#engine-faults). It says `The committed external audit anchor records head sequence <n>, but the database tail is missing beyond signed retention floor 0.` The anchor holds a trail that the new volume lacks, which the server takes for a rollback ([audit](security.md#audit)).
+
+- To restore the server from its backups, stage its identity on the new volume with `--restore-server` while no server runs, so its first start restores it with audit on ([restore a server whose volumes are lost](backup-restore.md#restore-a-server-whose-volumes-are-lost)). The start that restores the identity accepts the trail of its backup, which the anchor once held.
+- Otherwise give the server back the data volume the anchor belongs to. A server that starts afresh on a new volume needs an anchor directory of its own, which holds no anchor yet.
+
+### Server exits with failure code 3
+
+The server ended on a failure at its start, while it ran or while it stopped. The failure is the last line of the [server log](configuration.md#standalone-server-log), at `crit`, with its stack.
+
+- Where the server stopped itself on the failure of a connection, of one of its loops or of a background worker, a `fail` line under `CONNECTION_TERMINAL_FAILURE`, `SERVER_LOOP_STOPPED` or `BACKGROUND_WORKER_STOPPED` shows where and when it happened. A `warn` line after it says that the server stops on it.
+- A server that keeps exiting this way on memory exhaustion needs more memory or less concurrent work, not only a restart.
+- Any other exit code is the runtime's or the operating system's, such as `137` for a container killed at its memory limit.
+
+### Permission or read-only filesystem failure
+
+The data directory, the backup directory, the archive and the spill directory (`--spill-dir`, by default `spill` inside the data directory) must be writable by the server's user, UID `1654` in the container. A data directory or spill directory the server cannot create or write fails the start with exit code `2` before any database opens. The message names the directory and the file system's error, such as `Invalid server configuration: the data directory '/data' cannot be used: Read-only file system : '/data/mnemic.lock'`.
+
+An archive directory the server cannot write fails the start the same way, printing `Invalid server configuration: MNEMIC_WAL_ARCHIVE_URI names 'file:///archive', whose directory '/archive' the server cannot create files in; give the server's user write access to it.`
+
+A start warning that the spill directory's filesystem showed no working file lock means that temporary files a crash leaves there are never reclaimed. It begins `The spill directory's filesystem showed no working file lock`. Move `--spill-dir` to a file system with working locks ([configuration](configuration.md#standalone-server-arguments)).
+
+The container's root filesystem may be read-only while `/data`, `/backups` and `/tmp` are writable. Check the user and group ids, the mount flags, free space, free inodes, quotas and the parent directories' permissions.
+
+## Storage and recovery
+
+### An open fails with `DATABASE_FILE_IN_USE`
+
+An embedded program, or the server, opened a database file that another open holds, in another process or in the same one. The open fails with [`DATABASE_FILE_IN_USE`](MqlReference/errors.md#database_file_in_use) and `The database file '/data/shop.mnemic' is already open, in another process or in this one: its lock file '/data/shop.mnemic.lock' is held. One open at a time may hold a database file.`
+
+Close the other open first. An embedded program that works on one database from several places opens [sessions](Clients/DotNet/embedded.md#sessions) over its one database instead of opening the file again. A process that crashed or was killed holds nothing, so never delete the `.lock` file to open the database.
+
+On Windows, the open also fails with this code when another program keeps the `.lock` file open, with a message of its own ([another program keeps a lock file open](#another-program-keeps-a-lock-file-open)).
+
+### An open fails with `DATABASE_FILE_LOCK_UNVERIFIED`
+
+The database file lies on a file system that does not enforce file locks, so another process could open it at the same time. The open fails with [`DATABASE_FILE_LOCK_UNVERIFIED`](MqlReference/errors.md#database_file_lock_unverified) and a message that begins `The database file '/data/shop.mnemic' is on a file system whose file locks cannot be verified`.
+
+Move the database to a local disk. An embedded .NET program that must open it where it is sets `AllowUnverifiedDatabaseFileLock` in its engine options, which opens the file without that protection and logs a warning at every open ([embedded databases](Clients/DotNet/embedded.md#engine-options)).
+
+### A connect fails with `DATABASE_FILE_MISSING`
+
+The server registers the database, but its data file is gone from the data directory and no restore is staged for it. The message begins `Database 'shop' is registered, but its data file '/data/shop.mnemic' does not exist`.
+
+The server refuses the connect, and `REOPEN DATABASE`, with [`DATABASE_FILE_MISSING`](MqlReference/errors.md#database_file_missing), class `StructuralCorruption`, and creates nothing, so no client mistakes an empty database for its data. Put the file back if it was moved. Otherwise restore a backup under the database's own catalog entry, which keeps its grants ([restore a database whose file is gone](backup-restore.md#restore-a-database-whose-file-is-gone)):
+
+1. As `sa`, run `RESTORE DATABASE [shop] FROM '<backup>' VERIFY`.
+2. From a server-level connection, run `REOPEN DATABASE [shop]`.
+
+### A connect fails with `WAL archive writer ownership for database '<id>' is held by another process or owner`
+
+On a server with a WAL archive, a connect to a database, or its `REOPEN DATABASE`, fails with [`WAL_ARCHIVE_WRITER_IN_USE`](MqlReference/errors.md#wal_archive_writer_in_use), class `User`. Its message is `WAL archive writer ownership for database '<id>' is held by another process or owner: its lock file '<file>' is locked. One writer at a time may hold it.` The shell prints it after `ERROR WAL_ARCHIVE_WRITER_IN_USE (User):`.
+
+Each database writes its WAL into the archive's folder that its database id names, and one open at a time may. Another server that writes the same archive with a copy of the database holds the folder the same way. A restore gives every copy into another database an id of its own ([database identity](MqlReference/maintenance.md#database-identity)). A database file copied by hand beside the one it came from keeps that one's id, though, so the two compete for one folder. Whichever of the two opens first holds the folder, and the other fails. To recover:
+
+1. Run `LIST DATABASE`, and find the database whose file was copied from this one's, such as `shop_copy`.
+2. Drop it, such as with `DROP DATABASE [shop_copy]`, which deletes its files. The next connect opens the database again.
+3. Take a new `REQUIRE PITR` base backup of the database ([take a base backup](wal-archiving-pitr.md#take-a-base-backup)). The copy may have left a timeline of its own in the database's archive folder, and a restore from the new base follows the database's own timeline.
+
+To keep a copy beside the database, restore a backup of it into a database of its own, as a [restore drill](backup-restore.md#run-a-restore-drill) does.
+
+### An open fails with `HEADER_MAGIC`
+
+The database's data file is not a Mnemic database, or something overwrote both copies of its file header. The open fails with [`HEADER_MAGIC`](MqlReference/errors.md#header_magic) and a message that begins `Cannot open database: the file is not a Mnemic database`.
+
+A file that is not a Mnemic database can fail with another code, before its header is read:
+
+- `PAGE_FILE_ALIGNMENT` when its length is not a whole number of pages, which are 8192 bytes on the server. The message begins `Data file length`.
+- `HEADER_PAGE_COUNT` when it is shorter than seven pages. The message begins `Physical file contains only` and says that the file is truncated.
+
+The server refuses the connect, and `REOPEN DATABASE`, with class `StructuralCorruption` for each of these codes and writes nothing to the file. It logs the refusal as an error that names the database, and the other databases keep serving. To recover:
+
+1. Check that the file, such as `/data/shop.mnemic`, is the database's own and not another file copied over it. Put the database's file back if it was replaced.
+2. Otherwise restore a backup into the database, as for [`DATABASE_FILE_MISSING`](#a-connect-fails-with-database_file_missing).
+
+### An open fails with `HEADER_FORMAT_VERSION` or `HEADER_STORAGE_LAYOUT`
+
+The data file is a Mnemic database of another format, which this release does not read. It reads format version `1` and storage layout `RGT1` only ([one version for each format](compatibility.md#one-version-for-each-format-and-protocol)). The open fails with [`HEADER_FORMAT_VERSION`](MqlReference/errors.md#header_format_version) or [`HEADER_STORAGE_LAYOUT`](MqlReference/errors.md#header_storage_layout). The message begins `Cannot open database: format version 2 is unsupported` or `Cannot open database: storage layout`, with the value the file holds.
+
+No release converts a file of another format in place, and the server refuses the connect with class `StructuralCorruption`. Create the database again with this release.
+
+> [!CAUTION]
+> `DROP DATABASE` deletes the database's files and its grants, and cannot be undone. Copy the file off the volume first if you may need it.
+
+1. From a server-level connection, run `DROP DATABASE [shop]` and then `CREATE DATABASE [shop]`.
+2. Connect to `shop` and load its data again from the application or the source it came from.
+3. Grant the database's permissions again, because the drop revoked them.
+
+### An open fails with `HEADER_PAGE_SIZE`
+
+The database was created with a page size other than the one the opening engine uses. The open fails with [`HEADER_PAGE_SIZE`](MqlReference/errors.md#header_page_size) and a message that begins `Cannot open database: its file header records a page size of 4096 bytes, but the engine is configured for 8192 bytes`.
+
+The standalone server opens 8192-byte pages, so it refuses a database file that an embedded program created with another `PageSize`, with class `StructuralCorruption`. A file whose length is not a whole number of the engine's pages is refused before its header is read, with `PAGE_FILE_ALIGNMENT`. Open the file in the embedded program with its `PageSize` engine option set to the size the file header records, the first size the message names ([engine options](Clients/DotNet/embedded.md#engine-options)).
+
+### Writes return `WAL_FLUSH_FAILED`
+
+A write of the WAL to disk failed after the server accepted a commit ([engine faults](MqlReference/errors.md#engine-faults)). The database refuses further writes and keeps answering reads that are safe.
+
+1. Stop writes, and keep the storage error and the database's files.
+2. Correct the disk or permission fault underneath.
+3. Reopen the database, so recovery verifies what reached the disk: `REOPEN DATABASE [name]` reopens a user database. A fault of the server's own database withdraws readiness, and needs a server restart, since `REOPEN DATABASE` cannot name it ([health](MqlReference/health.md#a-fault-belongs-to-the-engine-that-owns-it)).
+
+Do not resume writes merely because the storage device appears writable again.
+
+### `VERIFY DATABASE` reports corruption
+
+Take the database out of service, keep its files, its WAL and the server log, and restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). `VERIFY DATABASE` goes on to the end of its scan, and publishes each failure through `[Mnemic].[Health]`. Its count is evidence, not an instruction to edit the pages it names.
+
+### A read fails with `SNAPSHOT_TOO_OLD`
+
+A transaction's read fails with [`SNAPSHOT_TOO_OLD`](MqlReference/errors.md#snapshot_too_old), class `Conflict`, when later commits needed the history its snapshot held. The shell prints a message that begins `ERROR SNAPSHOT_TOO_OLD (Conflict): The snapshot at commit sequence <n> is too old: a later commit needed the history it held`. It ends `Retry the transaction; a new one reads a new snapshot.`
+
+Every transaction reads one snapshot by default, on every engine ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), and the server keeps the history open snapshots need within one budget, `MNEMIC_SNAPSHOT_HISTORY_BYTES` ([configuration](configuration.md#standalone-server-environment)). A commit that would carry the history past the budget revokes the oldest snapshots instead, and the writer commits. By statement:
+
+| Statement | When it fails | Fix |
+|---|---|---|
+| A read inside `BEGIN TRANSACTION` … `COMMIT` | The transaction stayed open while other sessions committed more than the budget holds. | Retry the whole transaction, which reads a new snapshot. Keep transactions short: read, decide and write, then commit. |
+| A long read, such as a large `FROM` streamed to a slow client | The read ran while commits filled the budget. | Retry it. Page through the rows with `WHERE` on a key instead of one long read. |
+| Any read, often | The budget is too small for the workload. | Raise `MNEMIC_SNAPSHOT_HISTORY_BYTES`, within the memory the server has. |
+
+Every client retries a `Conflict` transaction it runs through its retry helper ([retrying transactions](Clients/conventions.md#retrying-transactions)).
+
+### Query spills or is rejected
+
+Read the admission metrics and `[Mnemic].[Capabilities]`. The server shares one bounded memory budget across all databases, and a query that cannot get its share fails with [`RESOURCE_PRESSURE`](MqlReference/errors.md#resource_pressure). Reduce concurrency or the state one query holds, add an index, or page through results. Otherwise raise the admission budget: `sa` runs `ALTER ENGINE SET ADMISSION (MaxBytes = <bytes>)` while the server runs, and the server keeps it across restarts ([tuning admission watermarks](MqlReference/health.md#tuning-admission-watermarks--alter-engine-set-admission)). `MNEMIC_ADMISSION_MAX_BYTES` sets it at the start ([memory settings](configuration.md#memory-settings)). A budget above the process's or the container's real memory is not safe.
+
+## Backups and permissions
+
+### A backup fails with `BACKUP_DIRECTORY_NOT_FOUND`
+
+`BACKUP TO` or `BACKUP SERVER TO` fails with [`BACKUP_DIRECTORY_NOT_FOUND`](MqlReference/errors.md#backup_directory_not_found), class `User`, when the directory it names does not exist. For a misspelt `BACKUP TO '/backup/shop.mnemic'`, the message is `The backup directory '/backup' does not exist. A backup never creates its directory: create it, mount its volume, or name a directory that exists.`
+
+A backup writes only into a directory that exists, so a misspelt path or a volume the container did not mount fails before anything is written. To fix it:
+
+1. Check the path in the statement against the directory the server sees. In a container, that is the path inside the container, such as `/backups`.
+2. If the directory is a volume, start the container again with it mounted, as the compose file in [installation](installation.md#run-the-server) mounts `mnemic-backups` at `/backups`.
+3. Otherwise create the directory, owned by the server's user, and run the backup again.
+
+Related: [BACKUP](MqlReference/maintenance.md#backup) and [back up the server identity](backup-restore.md#back-up-the-server-identity).
+
+### A backup fails with `BACKUP_DIRECTORY_UNWRITABLE`
+
+`BACKUP TO` or `BACKUP SERVER TO` into a directory that exists but that the server's user cannot write fails with [`BACKUP_DIRECTORY_UNWRITABLE`](MqlReference/errors.md#backup_directory_unwritable), class `User`, before anything is written. Its message is `The backup directory '/backups' exists, and the server's user cannot write it. Give that user write access to it, mount it writable, or name a directory it can write.`
+
+1. Check who owns the directory inside the container: `docker compose exec mnemic ls -ld /backups`. The server runs as UID `1654`.
+2. A named volume mounted at `/backups`, as the compose file in [installation](installation.md#run-the-server) mounts `mnemic-backups`, belongs to that user, since the image gives the directory to it.
+3. For a directory of the host, make it the user's before you mount it, such as `sudo install -d -o 1654 -g 1654 /srv/mnemic-backups`, and mount it without `:ro`.
+
+### Restore is rejected
+
+A restore refuses a backup it cannot verify, before it stages anything, and the database keeps serving what it held:
+
+| Message | Code | Fix |
+|---|---|---|
+| `RESTORE names a backup that does not exist: '/backups/missing.mnemic'.` | [`BACKUP_NOT_FOUND`](MqlReference/errors.md#backup_not_found) | Check the path the server sees, inside the container. |
+| `RESTORE verification failed: The backup '/backups/shop.mnemic' has no manifest '/backups/shop.mnemic.manifest.json'; a file backup is restored only with the manifest written beside it.` | [`BACKUP_INVALID`](MqlReference/errors.md#backup_invalid) | Put the manifest back beside its backup. Keep each backup and its manifest together. |
+| `RESTORE verification failed: The backup is a bare database image, and an engine with an archive protector restores only backups sealed under its archive key; open the image as a database under the protector and back it up to seal it.` | [`BACKUP_INVALID`](MqlReference/errors.md#backup_invalid) | The server has an archive key, and the backup was written without one. Restore a sealed backup ([encrypted backups](backup-restore.md#encrypted-backups)). |
+| `The archive key 'archive-1' is unavailable: the archive key file lists no key with that id. Add the key back to the key file, as a previous key if another now seals, to open what it sealed.` | [`WAL_ARCHIVE_KEY_MISSING`](MqlReference/errors.md#wal_archive_key_missing) | Add the key that sealed the backup to the key file, below the first line. Then recreate the server's container, which reads the file only at its start: `docker compose up --detach --wait --force-recreate mnemic`. |
+| `The backup '/backups/shop.mnemic' is sealed under the archive key 'archive-1' with AES-256-GCM-HKDF-CHUNKED-v1, and MNEMIC_ARCHIVE_KEY_FILE is not set, so the server has no archive key to open it. Set MNEMIC_ARCHIVE_KEY_FILE to a key file that lists that key, and start the server again.` | [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](MqlReference/errors.md#wal_archive_protection_unsupported) | Give the server the key file that sealed the backup ([encrypted backups](backup-restore.md#encrypted-backups)). |
+
+A backup that differs from its manifest in length, in a page or in its page size fails with `BACKUP_INVALID` too. A restore also refuses an old WAL beside a restored database, a WAL archive whose lineage is broken, a point in time beyond what the archive covers, and too little room to stage the copy. Restore to a fresh path, or stage through `RESTORE … VERIFY`, and never put the old database's `.wal` beside a copied backup.
 
 ## Requesting support
 
 Ask for support at [support@mnemic.io](mailto:support@mnemic.io). Include:
 
-- the exact Mnemic version and the package, container or artifact digest;
-- the .NET runtime, operating system, architecture, filesystem and deployment mode;
-- the statement or API call, what you expected, what happened, and the stable error code;
-- redacted logs, with the output of `/health/ready`, `/metrics` and `[Mnemic].[Health]`;
-- whether the problem reproduces on a fresh database, and whether `VERIFY DATABASE` and backup verification succeed.
+- the exact Mnemic version, which `docker compose exec mnemic dotnet Mnemic.Server.dll --version` prints, and the image's digest;
+- the client, its package version and its language's runtime, such as .NET 11, Node.js 24 or CPython 3.13, and the operating system, architecture, file system and deployment;
+- the statement or call, what you expected, what happened, and the error's code;
+- the server log with its secrets removed, and the output of `/health/ready`, `/metrics` and `[Mnemic].[Health]`;
+- whether the problem happens on a new database, and whether `VERIFY DATABASE` and a restore drill succeed.
 
-Never send credentials, connection strings that hold secrets, certificates with private keys, production database files, backups, WAL archives or unredacted customer data. Report a vulnerability to the security address instead ([reporting a vulnerability](security.md#reporting-a-vulnerability)). During an incident, first follow the preservation and recovery sequence in [operations](operations.md#incident-sequence).
+Never send credentials, connection strings that hold secrets, certificates with private keys, database files, backups, WAL archives or customer data. Report a vulnerability to the security address instead ([reporting a vulnerability](security.md#reporting-a-vulnerability)). During an incident, follow the [incident sequence](operations.md#incident-sequence) first.

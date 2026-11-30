@@ -1,0 +1,395 @@
+{
+  "parameters": [
+    {
+      "name": "null",
+      "type": "NULL",
+      "value": null,
+      "tag": 0,
+      "bytes": ""
+    },
+    {
+      "name": "empty string",
+      "type": "STRING",
+      "value": "",
+      "tag": 1,
+      "bytes": "00000000"
+    },
+    {
+      "name": "ASCII string",
+      "type": "STRING",
+      "value": "Mnemic",
+      "tag": 1,
+      "bytes": "060000004d6e656d6963"
+    },
+    {
+      "name": "two-byte UTF-8",
+      "type": "STRING",
+      "value": "åäö",
+      "tag": 1,
+      "bytes": "06000000c3a5c3a4c3b6"
+    },
+    {
+      "name": "three-byte UTF-8",
+      "type": "STRING",
+      "value": "日本語",
+      "tag": 1,
+      "bytes": "09000000e697a5e69cace8aa9e"
+    },
+    {
+      "name": "four-byte UTF-8",
+      "type": "STRING",
+      "value": "\uD83D\uDE00",
+      "tag": 1,
+      "bytes": "04000000f09f9880"
+    },
+    {
+      "name": "embedded NUL",
+      "type": "STRING",
+      "value": "a\u0000b",
+      "tag": 1,
+      "bytes": "03000000610062"
+    },
+    {
+      "name": "INT8 minimum",
+      "type": "INT8",
+      "value": -128,
+      "tag": 12,
+      "bytes": "80"
+    },
+    {
+      "name": "INT8 maximum",
+      "type": "INT8",
+      "value": 127,
+      "tag": 12,
+      "bytes": "7f"
+    },
+    {
+      "name": "INT16 minimum",
+      "type": "INT16",
+      "value": -32768,
+      "tag": 13,
+      "bytes": "0080"
+    },
+    {
+      "name": "INT16 maximum",
+      "type": "INT16",
+      "value": 32767,
+      "tag": 13,
+      "bytes": "ff7f"
+    },
+    {
+      "name": "INT32 minimum",
+      "type": "INT32",
+      "value": -2147483648,
+      "tag": 2,
+      "bytes": "00000080"
+    },
+    {
+      "name": "INT32 minus one",
+      "type": "INT32",
+      "value": -1,
+      "tag": 2,
+      "bytes": "ffffffff"
+    },
+    {
+      "name": "INT32 zero",
+      "type": "INT32",
+      "value": 0,
+      "tag": 2,
+      "bytes": "00000000"
+    },
+    {
+      "name": "INT32 maximum",
+      "type": "INT32",
+      "value": 2147483647,
+      "tag": 2,
+      "bytes": "ffffff7f"
+    },
+    {
+      "name": "INT64 minimum",
+      "type": "INT64",
+      "value": "-9223372036854775808",
+      "tag": 3,
+      "bytes": "0000000000000080"
+    },
+    {
+      "name": "INT64 beyond 2^53",
+      "type": "INT64",
+      "value": "9007199254740993",
+      "tag": 3,
+      "bytes": "0100000000002000"
+    },
+    {
+      "name": "INT64 maximum",
+      "type": "INT64",
+      "value": "9223372036854775807",
+      "tag": 3,
+      "bytes": "ffffffffffffff7f"
+    },
+    {
+      "name": "FLOAT64 zero",
+      "type": "FLOAT64",
+      "value": "0",
+      "tag": 4,
+      "bytes": "0000000000000000"
+    },
+    {
+      "name": "FLOAT64 negative zero",
+      "type": "FLOAT64",
+      "value": "-0",
+      "tag": 4,
+      "bytes": "0000000000000080"
+    },
+    {
+      "name": "FLOAT64 one tenth",
+      "type": "FLOAT64",
+      "value": "0.1",
+      "tag": 4,
+      "bytes": "9a9999999999b93f"
+    },
+    {
+      "name": "FLOAT64 maximum",
+      "type": "FLOAT64",
+      "value": "1.7976931348623157E+308",
+      "tag": 4,
+      "bytes": "ffffffffffffef7f"
+    },
+    {
+      "name": "FLOAT64 smallest subnormal",
+      "type": "FLOAT64",
+      "value": "5E-324",
+      "tag": 4,
+      "bytes": "0100000000000000"
+    },
+    {
+      "name": "FLOAT64 positive infinity",
+      "type": "FLOAT64",
+      "value": "Infinity",
+      "tag": 4,
+      "bytes": "000000000000f07f"
+    },
+    {
+      "name": "FLOAT64 negative infinity",
+      "type": "FLOAT64",
+      "value": "-Infinity",
+      "tag": 4,
+      "bytes": "000000000000f0ff"
+    },
+    {
+      "name": "FLOAT64 NaN",
+      "type": "FLOAT64",
+      "value": "NaN",
+      "tag": 4,
+      "bytes": "000000000000f8ff",
+      "encodeExact": false
+    },
+    {
+      "name": "BOOL false",
+      "type": "BOOL",
+      "value": false,
+      "tag": 5,
+      "bytes": "00"
+    },
+    {
+      "name": "BOOL true",
+      "type": "BOOL",
+      "value": true,
+      "tag": 5,
+      "bytes": "01"
+    },
+    {
+      "name": "GUID empty",
+      "type": "GUID",
+      "value": "00000000-0000-0000-0000-000000000000",
+      "tag": 6,
+      "bytes": "00000000000000000000000000000000"
+    },
+    {
+      "name": "GUID version 7",
+      "type": "GUID",
+      "value": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+      "tag": 6,
+      "bytes": "0193f2a17b5c7d118e2a91b7c4d05f13"
+    },
+    {
+      "name": "GUID all ones",
+      "type": "GUID",
+      "value": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      "tag": 6,
+      "bytes": "ffffffffffffffffffffffffffffffff"
+    },
+    {
+      "name": "DATETIME minimum",
+      "type": "DATETIME",
+      "value": "0001-01-01T00:00:00.0000000+00:00",
+      "tag": 7,
+      "bytes": "00000000000000000000"
+    },
+    {
+      "name": "DATETIME Unix epoch",
+      "type": "DATETIME",
+      "value": "1970-01-01T00:00:00.0000000+00:00",
+      "tag": 7,
+      "bytes": "0080b5f7f57f9f080000"
+    },
+    {
+      "name": "DATETIME with ticks and a positive offset",
+      "type": "DATETIME",
+      "value": "2024-06-15T10:30:45.1234567+02:00",
+      "tag": 7,
+      "bytes": "07ff7d73158ddc087800"
+    },
+    {
+      "name": "DATETIME with a negative offset",
+      "type": "DATETIME",
+      "value": "2024-01-02T03:04:05.0000000-08:30",
+      "tag": 7,
+      "bytes": "8034c5b9860bdc0802fe"
+    },
+    {
+      "name": "DATETIME with the largest offset",
+      "type": "DATETIME",
+      "value": "2024-12-31T23:00:00.0000000+14:00",
+      "tag": 7,
+      "bytes": "0028af817929dd084803"
+    },
+    {
+      "name": "DATETIME maximum",
+      "type": "DATETIME",
+      "value": "9999-12-31T23:59:59.9999999+00:00",
+      "tag": 7,
+      "bytes": "ff3f37f47528ca2b0000"
+    },
+    {
+      "name": "empty BYTES",
+      "type": "BYTES",
+      "value": "",
+      "tag": 8,
+      "bytes": "00000000"
+    },
+    {
+      "name": "BYTES",
+      "type": "BYTES",
+      "value": "00ff1080",
+      "tag": 8,
+      "bytes": "0400000000ff1080"
+    },
+    {
+      "name": "DATEONLY minimum",
+      "type": "DATEONLY",
+      "value": "0001-01-01",
+      "tag": 9,
+      "bytes": "00000000"
+    },
+    {
+      "name": "DATEONLY Unix epoch",
+      "type": "DATEONLY",
+      "value": "1970-01-01",
+      "tag": 9,
+      "bytes": "3af90a00"
+    },
+    {
+      "name": "DATEONLY leap day",
+      "type": "DATEONLY",
+      "value": "2024-02-29",
+      "tag": 9,
+      "bytes": "80460b00"
+    },
+    {
+      "name": "DATEONLY maximum",
+      "type": "DATEONLY",
+      "value": "9999-12-31",
+      "tag": 9,
+      "bytes": "dab93700"
+    },
+    {
+      "name": "TIMEONLY midnight",
+      "type": "TIMEONLY",
+      "value": "00:00:00.0000000",
+      "tag": 10,
+      "bytes": "0000000000000000"
+    },
+    {
+      "name": "TIMEONLY with ticks",
+      "type": "TIMEONLY",
+      "value": "12:34:56.7890123",
+      "tag": 10,
+      "bytes": "cb7cfd7669000000"
+    },
+    {
+      "name": "TIMEONLY maximum",
+      "type": "TIMEONLY",
+      "value": "23:59:59.9999999",
+      "tag": 10,
+      "bytes": "ffbf692ac9000000"
+    },
+    {
+      "name": "DECIMAL zero",
+      "type": "DECIMAL",
+      "value": "0",
+      "tag": 11,
+      "bytes": "00000000000000000000000000000000"
+    },
+    {
+      "name": "DECIMAL negative zero with its scale",
+      "type": "DECIMAL",
+      "value": "-0.00",
+      "tag": 11,
+      "bytes": "00000000000000000000000000000280"
+    },
+    {
+      "name": "DECIMAL with trailing zeros kept",
+      "type": "DECIMAL",
+      "value": "1.00",
+      "tag": 11,
+      "bytes": "64000000000000000000000000000200"
+    },
+    {
+      "name": "DECIMAL negative fraction",
+      "type": "DECIMAL",
+      "value": "-1.5",
+      "tag": 11,
+      "bytes": "0f000000000000000000000000000180"
+    },
+    {
+      "name": "DECIMAL many digits",
+      "type": "DECIMAL",
+      "value": "123456789.123456789",
+      "tag": 11,
+      "bytes": "155fd0ac4b9bb6010000000000000900"
+    },
+    {
+      "name": "DECIMAL smallest scale step",
+      "type": "DECIMAL",
+      "value": "0.0000000000000000000000000001",
+      "tag": 11,
+      "bytes": "01000000000000000000000000001c00"
+    },
+    {
+      "name": "DECIMAL maximum",
+      "type": "DECIMAL",
+      "value": "79228162514264337593543950335",
+      "tag": 11,
+      "bytes": "ffffffffffffffffffffffff00000000"
+    },
+    {
+      "name": "DECIMAL minimum",
+      "type": "DECIMAL",
+      "value": "-79228162514264337593543950335",
+      "tag": 11,
+      "bytes": "ffffffffffffffffffffffff00000080"
+    },
+    {
+      "name": "VECTOR",
+      "type": "VECTOR",
+      "value": [
+        "1.5",
+        "-0",
+        "3.4028235E+38",
+        "1E-45"
+      ],
+      "tag": 14,
+      "bytes": "040000000000c03f00000080ffff7f7f01000000"
+    }
+  ]
+}

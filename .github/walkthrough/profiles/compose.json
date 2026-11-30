@@ -1,0 +1,40 @@
+{
+  "description": "Runs a page's docker compose commands as a compose project of the walk's own, on an image and host ports of its own, so the walk never touches a reader's own project, its volumes or the ports 5150 and 5152 of its server and its Studio.",
+  "parameters": ["image", "name", "port", "studioport"],
+  "substitutions": [
+    { "find": "ghcr.io/mnemic/mnemic:1", "replace": "{{image}}" },
+    { "find": "\"5150:5150\"", "replace": "\"127.0.0.1:{{port}}:5150\"" },
+    { "find": "127.0.0.1:5150:5150", "replace": "127.0.0.1:{{port}}:5150" },
+    { "find": "localhost:5150", "replace": "localhost:{{port}}" },
+    { "find": "\"5152:5152\"", "replace": "\"127.0.0.1:{{studioport}}:5152\"" },
+    { "find": "127.0.0.1:5152:5152", "replace": "127.0.0.1:{{studioport}}:5152" },
+    { "find": "localhost:5152", "replace": "localhost:{{studioport}}" },
+    { "find": "127.0.0.1:5152", "replace": "127.0.0.1:{{studioport}}" }
+  ],
+  "environment": {
+    "COMPOSE_PROJECT_NAME": "{{name}}"
+  },
+  "refuse": [
+    { "pattern": "(?<!\\d)5150:\\d", "reason": "publishes the host's port 5150, where a reader's own server listens" },
+    { "pattern": "(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):5150(?![\\d:])", "reason": "connects to the host's port 5150, where a reader's own server listens" },
+    { "pattern": "(?<!\\d)5152:\\d", "reason": "publishes the host's port 5152, where a reader's own Studio listens" },
+    { "pattern": "(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):5152(?![\\d:])", "reason": "connects to the host's port 5152, where a reader's own Studio listens" },
+    { "pattern": "(?<![\\w./:@-])(?!{{image}}(?![\\w.:@/-]))ghcr\\.io/mnemic/mnemic(?![\\w/-])", "reason": "names an image the walk does not test: the walk's image stands in for ghcr.io/mnemic/mnemic:1 alone" },
+    { "pattern": "\\bdocker[ \\t]+compose(?:(?:[ \\t]|\\\\\\n)+(?:(?:-f|--file|--env-file|--profile|--project-directory|--parallel|--ansi|--progress)(?:(?:[ \\t]|\\\\\\n)+|=)[^\\s;&|]+|--(?:all-resources|compatibility|dry-run|verbose)))*(?:[ \\t]|\\\\\\n)+(?:-p|--project-name)(?:(?:[ \\t]|\\\\\\n)+|=)[^\\s;&|]", "reason": "names a compose project of its own, where the walk runs as the compose project {{name}}" },
+    { "pattern": "\\bCOMPOSE_PROJECT_NAME\\b", "reason": "sets the compose project's name, which the walk sets to {{name}}" },
+    { "pattern": "(?m)^[ \\t]+container_name[ \\t]*:", "reason": "names a container outside the compose project, which may be a reader's own" },
+    { "pattern": "(?m)^[ \\t]+external[ \\t]*:", "reason": "uses a volume or network from outside the compose project, which may be a reader's own" },
+    { "pattern": "(?m)^[ \\t]+name[ \\t]*:", "reason": "names a volume, network, secret or config outside the compose project, which may be a reader's own" },
+    { "pattern": "\\bdocker(?:[ \\t]+(?:container|network|volume))?[ \\t]+(?:attach|commit|connect|cp|create|diff|disconnect|exec|export|inspect|kill|logs|pause|port|remove|rename|restart|rm|run|start|stats|stop|top|unpause|update|wait)\\b", "reason": "works on a container, volume or network outside docker compose, which the compose project does not keep apart from a reader's own" },
+    { "pattern": "\\bdocker(?:[ \\t]+(?:builder|container|image|network|system|volume))?[ \\t]+prune\\b", "reason": "removes Docker objects beyond the walk's own, a reader's among them" }
+  ],
+  "retries": [
+    { "contains": "docker compose logs", "forSeconds": 60, "everySeconds": 1 }
+  ],
+  "cleanup": {
+    "containers": ["{{name}}-mnemic-1"],
+    "volumes": ["{{name}}_mnemic-data", "{{name}}_mnemic-backups"],
+    "networks": ["{{name}}_default"],
+    "labels": ["com.docker.compose.project={{name}}"]
+  }
+}

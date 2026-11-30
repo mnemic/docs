@@ -1,215 +1,333 @@
-# Vector values and nearest-neighbour search
+# Vector search
 
-> **In this section** — fixed-dimension `VECTOR(n)` fields, vector literals and parameters, exact distance functions, `NEAREST`, and the optional Vamana approximate-nearest-neighbour index.
+Store embeddings in `VECTOR` fields, measure the distance between two vectors, and find the rows nearest to a vector with `NEAREST`.
 
-## Vector fields and values
+`NEAREST` ranks a query's rows by their distance from a vector and keeps the `TOP` nearest. The examples on this page run on the [sample database](sample-database.md), whose products carry a three-component `[Embedding]`:
 
-Declare a dense vector field with its fixed component count:
-
-```mql
-CREATE COLLECTION [Search].[Documents] WITH SCHEMA (
-  [Id]        GUID PRIMARY KEY,
-  [Active]    BOOL NOT NULL,
-  [TenantId]  STRING NOT NULL,
-  [Embedding] VECTOR(3) NULLABLE
-);
+```sql
+FROM [Shop].[Products]
+NEAREST [Embedding] TO VECTOR[0.2, 0.8, 0.3] USING COSINE TOP 2
+SELECT [Sku], ROUND(COSINE_DISTANCE([Embedding], VECTOR[0.2, 0.8, 0.3]), 3) AS [Distance];
 ```
 
-The dimension is part of the schema and must be from 1 through 32,768. Each value contains exactly that many IEEE-754 `FLOAT32` components. NaN and positive or negative infinity are rejected. Vector fields may be nullable, but a present vector may not have the wrong dimension. `ALTER FIELD ... SET TYPE VECTOR(m)` changes the dimension only while every retained version holds NULL, since a vector is neither truncated nor padded ([Change a field's type](ddl.md#change-a-field-type)).
+Returns:
 
-Use `VECTOR[...]` for a literal or bind a `float[]` parameter:
+| Sku | Distance |
+|---|---|
+| 'CMP-1102' | 0 |
+| 'CMP-1101' | 0.017 |
 
-```mql
-INSERT INTO [Search].[Documents] (
-  [Id]: '4f9379b7-4484-4d99-aef0-3d2f8e8f1302',
-  [Active]: TRUE,
-  [TenantId]: 'example',
-  [Embedding]: VECTOR[0.25, -1, 0.5]
-);
+<a id="vector-fields-and-values"></a>
 
-FROM [Search].[Documents]
-WHERE L2_DISTANCE([Embedding], @query) < 0.4
-SELECT [Id];
+## VECTOR fields and values
+
+A `VECTOR(<n>)` field holds `<n>` `FLOAT32` components, as the sample database's `[Embedding] VECTOR(3) NULLABLE` does. Write a value as a `VECTOR[...]` literal, or bind an array of floats as a parameter:
+
+```sql
+FROM [Shop].[Products]
+WHERE [Embedding] IS NOT NULL
+ORDER BY [Sku]
+SELECT [Sku], [Embedding], TO_STRING([Embedding]) AS [Text];
 ```
 
-The binary representation is the raw little-endian `FLOAT32` components; the schema supplies the dimension. The .NET typed client maps a `float[]` property annotated with `[MnemicVector(n)]` to this type.
+Returns:
 
-A vector literal can directly start a computed projection: `SELECT VECTOR[1.25, -2.5] AS [Value]`. This scalar projection uses the existing String result representation, `[1.25, -2.5]`, with or without parentheses around the literal.
+| Sku | Embedding | Text |
+|---|---|---|
+| 'CMP-1101' | VECTOR[0.1, 0.9, 0.2] | '[0.1, 0.9, 0.2]' |
+| 'CMP-1102' | VECTOR[0.2, 0.8, 0.3] | '[0.2, 0.8, 0.3]' |
+| 'ELE-2001' | VECTOR[0.9, 0.1, 0] | '[0.9, 0.1, 0]' |
 
-Vector literals retain their authored components across rows and query reuse. When a host scalar callback accesses a literal argument through `EvalValue.AsVector` or `ToObject`, it receives an owned array; changing that array cannot change later evaluations of the literal.
+### Rules
 
-`TO_STRING(vector)` and `CAST(vector AS STRING)` produce invariant, round-trip component text in brackets, such as `[1.25, -2.5]`. The same representation is used when a computed result needs a String fallback, including `LAG` / `LEAD` with different vector dimensions or a String default. NULL remains NULL.
+- The dimension is part of the schema, from 1 to 32,768. A present value has exactly that many components, each finite: NaN and the infinities fail with [`INVALID_VALUE`](errors.md#invalid_value), unlike a scalar `FLOAT32` or `FLOAT64`. A field may be nullable.
+- `ALTER FIELD ... SET TYPE VECTOR(<m>)` changes the dimension only while every retained version holds NULL, since a vector is never cut or padded ([change a field's type](ddl.md#change-a-field-type)).
+- A literal's components and the commas between them are tokens of its statement, which holds at most [65,536 tokens](syntax.md#strings). A literal alone, such as a default, holds at most 32,767 components, so bind a wider value, such as a `VECTOR(32768)` field's, as a parameter, which is one token whatever its width. Such a field takes no literal default.
+- `TO_STRING(<vector>)` and `CAST(<vector> AS STRING)` give the components' round-trip text in brackets, such as `[1.25, -2.5]`, and NULL stays NULL. A computed result that falls back to `STRING`, such as a `LAG` over vectors of different dimensions, writes the same text.
+- A `VECTOR` has no order, so a query's or a window's `ORDER BY` refuses one with [`TYPE_MISMATCH`](errors.md#type_mismatch), also over an empty input and in `EXPLAIN`. Order by a distance, or by `TO_STRING`, where that order is what you mean.
+- A literal may start a computed item, as `SELECT VECTOR[1.25, -2.5] AS [Value]`, with or without parentheses, and keeps its components across rows and runs.
 
-VECTOR fields cannot be query or window `ORDER BY` keys. They have no scalar total order, and are rejected even for empty/all-NULL input and static EXPLAIN. Project a distance or `TO_STRING` value and order that scalar column when its ordering matches the query's intent.
+The bytes of a vector, in a row and as a parameter, are on [the wire's values page](../Protocol/values.md#vector). Each client's values page shows the type its language binds a vector from: [.NET](../Clients/DotNet/values.md), [TypeScript](../Clients/TypeScript/values.md), [Python](../Clients/Python/values.md), [Go](../Clients/Go/values.md), [Java](../Clients/Java/values.md), [Rust](../Clients/Rust/values.md) and [PHP](../Clients/PHP/values.md).
 
-## Exact distance functions
+<a id="exact-distance-functions"></a>
 
-The scalar functions accept two vectors with equal dimensions and return a `FLOAT64` result:
+## Distance functions
 
-| Function | Result |
-|----------|--------|
-| `COSINE_DISTANCE(a, b)` | Cosine distance; smaller is nearer. Zero-norm operands are rejected. |
-| `L2_DISTANCE(a, b)` | Euclidean distance; smaller is nearer. |
-| `DOT_PRODUCT(a, b)` | Dot product; larger is more similar. |
+| Function | Returns |
+|---|---|
+| `COSINE_DISTANCE(<a>, <b>)` | The cosine distance, a `FLOAT64`: smaller is nearer. |
+| `L2_DISTANCE(<a>, <b>)` | The Euclidean distance, a `FLOAT64`: smaller is nearer. |
+| `DOT_PRODUCT(<a>, <b>)` | The dot product, a `FLOAT64`: larger is more similar. |
 
-A null operand produces null. These functions are exact and can be used in `WHERE` and computed `SELECT` expressions independently of an ANN provider. They accumulate in `FLOAT64` in one fixed order: component `i` adds its fused product to one of sixteen partial sums, `i % 16`, the sums fold pairwise in a fixed tree, and the components past the last block of sixteen follow in order, so a distance has the same bits on every processor and the distance `NEAREST` ranks by is the one these functions return. Two operands of different dimensions are a `TYPE_MISMATCH`: when the statement or definition is bound wherever both dimensions are known (a `VECTOR(n)` field, a `VECTOR[...]` literal) — in projections, WHERE, HAVING, FILTER, CASE, writes, computed columns, CHECK, views and `EXPLAIN`, even over an empty collection — and otherwise as the values are read, with one text: `COSINE_DISTANCE([Embedding], VECTOR[1, 2, 3])` over a `VECTOR(2)` field is refused before rows are read. A `NEAREST` query vector is checked against its field's dimension the same way (`INVALID_VALUE`).
-
-## Top-k `NEAREST`
-
-`NEAREST` is placed after `WHERE` and before the remaining query clauses:
-
-```mql
-FROM [Search].[Documents]
-WHERE [Active] = TRUE
-NEAREST APPROXIMATE [Embedding] TO @query USING COSINE TOP 10
-WITH (SEARCH_LIST = 200)
-LIMIT 10
-SELECT [Id];
+```sql
+FROM [Shop].[Products]
+WHERE L2_DISTANCE([Embedding], VECTOR[0.9, 0.1, 0.0]) < 0.5
+SELECT [Sku];
 ```
 
-The query value must be a `VECTOR[...]` literal or vector parameter; a parameter bound to any other type is a `TYPE_MISMATCH`. The metric is `COSINE`, `L2`, or `DOT`. `TOP n` or `TOP @k` is mandatory and must resolve to a positive INT32. Exact search is the default; `APPROXIMATE` explicitly permits ANN acceleration. Ranking retains at most TOP source rows, then grouping, HAVING, windows, projection, DISTINCT, explicit ordering, and final paging consume that neighborhood. The ranked input arrives in distance order. With `ORDER BY`, the nearest neighborhood is sorted by the requested fields before paging; the sort does not change which source rows enter the neighborhood. SKIP and LIMIT are independent optional final paging clauses and accept parameters. Changing either does not change the ranked neighborhood. SELECT may mix wildcards and explicit expressions. Aggregates summarize only the ranked neighborhood, and DISTINCT can leave fewer than LIMIT output rows. DISTINCT after a correlated WHERE publishes the layout it has without that WHERE: a plain DISTINCT deduplicates its keys' leaf columns (a nested key such as `[Detail].[Code]` its `Code` column) and a computed, aggregate or grouped DISTINCT its completed projection. Its final count and page apply to those distinct values within the TOP neighborhood. `SEARCH_LIST` is accepted only with APPROXIMATE. It defaults to 100 and must be from 1 through 1,000,000. It controls how broadly an ANN provider explores its graph; the Vamana provider treats it as the fixed candidate, expansion, and requested distinct adjacency-page budget for one query. Its final beam plus expanded set retains at most twice that many distinct graph identities. Production search will decline ANN acceleration and use the exact path when satisfying that request would exceed the pages the plugin's page cache holds (its `PageCacheBytes`, one budget every vector index of the database shares, by default an eighth of a buffer-pool capacity the engine was given (`BufferPoolBytes`) and never below 4 MiB, or 32 MiB when that is 0 and the pool is automatic; see [configuration](../configuration.md#embedded-engine)), when managed Vamana receives `SEARCH_LIST` above 65,536, or when the core's bounded candidate materialization cannot cover `TOP`. The language accepts values through 1,000,000 for other approximate providers. `SEARCH_LIST` does not change exact distance semantics. Larger values normally improve recall at the cost of latency and query-local memory/I/O. When `TOP` exceeds `SEARCH_LIST`, Vamana declines before page traversal and the exact path supplies the result because its candidate budget cannot fill the requested row count.
+Returns:
 
-For cosine search, a zero-norm query is an error and stored zero-norm vectors are not candidates. Equal exact distances are ordered by the unsigned bytes of the primary key's canonical identity — a STRING key's case fold, so `'a'` ranks before `'B'`, and every other key type's stored bytes; versions sharing that identity, whatever their spelling, use their encoded row bytes as a further tie-breaker. Derived and joined rows use encoded row bytes because they need not retain a unique source key. Identical rows remain separate multiset entries.
+| Sku |
+|---|
+| 'ELE-2001' |
 
-`NEAREST` accepts collection, derived-query, and CTE sources, ordinary and lateral joins, and temporal `AS OF`, `IN BETWEEN`, and `LAST PER` sources. Source selection, joins and the complete WHERE predicate run before ranking. Null vectors, including null-padded outer-join values, are skipped. Temporal clauses still require a source with history. Derived sources can project away the primary key while retaining the vector. ANN acceleration applies only to a current, non-temporal physical source; other relations use exact ranking. `EXPLAIN` exposes a `VectorTopK` stage above its source access plan. The exact top-k queue is bounded by `EngineOptions.MaxInMemoryStreamingState`; reduce `TOP` or row size, or raise that cap, if the retained result exceeds it.
+- Both vectors need the same dimension, and different dimensions fail with [`TYPE_MISMATCH`](errors.md#type_mismatch). The statement fails when it is bound wherever both dimensions are known, a `VECTOR(<n>)` field or a literal, in projections, `WHERE`, `HAVING`, `FILTER`, `CASE`, writes, computed fields, `CHECK`, views and `EXPLAIN`, even over an empty collection, and otherwise as the values are read.
+- `COSINE_DISTANCE([Embedding], VECTOR[1, 2])` over the `VECTOR(3)` field fails with [`TYPE_MISMATCH`](errors.md#type_mismatch) before any row is read, with one message on every path.
+- A NULL operand gives NULL. `COSINE_DISTANCE` refuses a vector whose components are all zero with [`INVALID_VALUE`](errors.md#invalid_value).
+- The functions are exact and work in `WHERE` and computed items without any index. A distance has the same value to the bit on every processor, and `NEAREST` ranks by the value these functions return.
+- A stored computed `VECTOR` field follows the same dimension and finite-component rules, and these functions give a `FLOAT64` in a computed field's expression.
 
-Collection subtype vector fields are supported, including compatible nested leaves beneath differently shaped Objects. Repeated declarations must have structurally identical leaf schemas, including vector dimensions. Missing or NULL leaves are skipped; incompatible declarations are rejected even for empty input and by `EXPLAIN`. Derived queries and CTEs must retain the vector or its polymorphic envelope: projecting it away does not leave a searchable field.
+<a id="top-k-nearest"></a>
+<a id="syntax-vector-top-k-search"></a>
 
-Vector paths use the source's ordinary field scope. For example, `[r].[Body].[Embedding]` names a child of a stored `Body` field when that root is declared, even if its requested child is absent. `Body` acts as shorthand only when the selected source has no `Body` field. An explicit source alias takes precedence over another source's collection name, including its short name; `EXPLAIN` applies the same binding rules.
+## NEAREST
 
-The engine always has an exact bounded top-k scan. Snapshot reads bypass ANN. For current APPROXIMATE reads, the core validates a provider result against the same collection incarnation and mutation state that the provider searched. If no compatible ANN index exists, validation loses a race, the candidate payload is malformed or too large, the provider fails or returns stale identities, or too few candidates remain after authoritative filtering, the engine runs the exact path. When ANN is used, it returns document identities only: the core re-reads the current documents, applies visibility and `WHERE`, recomputes exact distances, and reranks before returning rows. ANN can therefore affect recall and latency, but cannot expose stale, invisible, or predicate-violating rows. Memory exhaustion and modeled process death propagate instead of falling back. Independent terminal Vamana page-read failures remain visible together through search and generation retirement, including reads outliving cancelled callers. Provider query-vector preprocessing also cannot change the original query value, its exact fallback ranking, or the caller's bound vector parameter. Mutable BYTES filter hints are likewise isolated from the original WHERE predicate and bound parameters. Their combined snapshot payload and array overhead are capped by `EngineOptions.MaxInMemoryStreamingState`; hints that do not fit are omitted before copying, and a provider requiring them declines to the exact path. Duplicate candidates are collapsed with the primary key's actual equality rules (including case-insensitive STRING identity); too few unique candidates falls back before scanning candidate rows.
+`NEAREST` keeps the `TOP <k>` rows whose vector is nearest to a query vector, after `WHERE` and before the clauses that follow it.
 
-## Optional Vamana index
-
-The `Mnemic.Engine.Indexing.Vector.Vamana` plugin adds managed SSD-aware Vamana graph acceleration:
-
-```mql
-CREATE VECTOR INDEX [documents_embedding]
-ON [Search].[Documents] ([Embedding]) USING VAMANA
-WHERE [Active] = TRUE
-WITH (
-  METRIC = COSINE,
-  MAX_DEGREE = 64,
-  BUILD_LIST = 100,
-  ALPHA = 1.2,
-  FILTER_FIELDS = ([TenantId])
-);
-
-DROP VECTOR INDEX [documents_embedding] ON [Search].[Documents];
-
-LIST VECTOR INDEXES;
-LIST VECTOR INDEXES ON [Search].[Documents];
+```
+FROM <source> [WHERE <condition>]
+NEAREST [APPROXIMATE] <vector field> TO <vector> USING { COSINE | L2 | DOT } TOP <k>
+[WITH (SEARCH_LIST = <n>)]
+[GROUP BY <expression> [, ...]] [HAVING <condition>]
+[ORDER BY <key> [ASC | DESC] [, ...]] [SKIP <n>] [LIMIT <n>]
+[SELECT [DISTINCT] <item> [, ...]]
 ```
 
-Vector-index DDL commits independently and is rejected while a transaction or migration is active. Commit or roll back that scope before creating or dropping a vector index. Once DROP removes the catalog definition, later page/delta reclamation failure is reported as degraded health rather than making the completed DROP ambiguous; startup or a same-incarnation, same-name CREATE retries cleanup. Index identity follows the collection incarnation rather than its mutable name: after a collection rename, a newly created collection may reuse the old name and the same vector-index name without replacing the renamed collection's index. Pending mutations are isolated by incarnation too, so work on the recreated collection does not force exact fallback on the renamed original.
+`ORDER BY`, `SKIP` and `LIMIT` work over the `TOP` nearest rows, and change which of them the query returns, never which rows are nearest:
 
-A vector index on a materialized view follows the view. `REFRESH MATERIALIZED VIEW`, `ALTER MATERIALIZED VIEW` and a source change that rebuilds the view each replace its backing; the replacing migration rebuilds every vector index of the view on the replacement, as `CREATE VECTOR INDEX` would build it there, and commits, rolls back and recovers it with the replacement, so `LIST VECTOR INDEXES` names the view, and `NEAREST APPROXIMATE` uses the index, before and after the migration and after a reopen or crash. A replacement whose rows no longer satisfy an index, such as an ALTER that stops selecting its vector field, is refused with `DEPENDENT_OBJECTS_EXIST` naming the index; drop the index first and declare it again afterwards. While a migration replaces a view, `CREATE VECTOR INDEX` and `DROP VECTOR INDEX` on it from another session fail with the transient `MIGRATION_CONFLICT`; retry them after the migration commits or rolls back.
+```sql
+FROM [Shop].[Products]
+WHERE [Stock] > 0
+NEAREST [Embedding] TO VECTOR[1, 0, 0] USING L2 TOP 3
+ORDER BY [Sku]
+SKIP 1
+LIMIT 1
+SELECT [Sku];
+```
 
-The `WHERE` predicate is optional. A partial vector index is selected only when its canonical predicate exactly matches the query `WHERE` predicate. An unfiltered index may serve a filtered query because core filtering and exact underfill fallback remain authoritative.
+Returns:
 
-A vector index holds what it read from the stored rows: its vectors, its `FILTER_FIELDS` labels and the fields its `WHERE` reads. A schema change that converts such a field's stored values, `ALTER FIELD ... SET TYPE` including a vector's dimension, or that makes it virtual computed, is refused with `DEPENDENT_OBJECTS_EXIST` naming the index, as `SET PRIMARY KEY` is while an index labels the documents by their key: drop the index, change the field in a migration, and create the index again.
+| Sku |
+|---|
+| 'CMP-1102' |
 
-`FILTER_FIELDS` is optional and accepts one through four stored scalar field paths. A query can use such an index only when its top-level conjunctive `WHERE` has equality for every listed field (literal or bound parameter). Traversal is label-aware and admits only matching labels; the core still rechecks the complete predicate. `FILTER_FIELDS` handles varying equality values such as tenants or categories. It is independent of the index `WHERE`, which fixes membership to one canonical predicate. A `PINNED REFERENCES` filter field labels the referenced identifier; the pinned revision does not participate, so equality on the identifier can use the index.
+### Rules
 
-`STRING` equality labels use the canonical parameter text for native scalars: round-trip dates and times, base64 byte arrays, and the wire value's invariant numeric text. Case-insensitive STRING comparison still applies. Empty byte-array parameters stringify as present empty text, distinct from `NULL`.
+- `TOP <k>` or `TOP @k` is required and is a positive `INT32`. `SKIP` and `LIMIT` are optional, take parameters, and their sum is a positive `INT32`.
+- The query vector is a `VECTOR[...]` literal or a vector parameter. A parameter of another type fails with [`TYPE_MISMATCH`](errors.md#type_mismatch), and a vector of another dimension than the field's with [`INVALID_VALUE`](errors.md#invalid_value).
+- The metric is `COSINE`, `L2` or `DOT`. A cosine search refuses a query vector whose components are all zero with [`INVALID_VALUE`](errors.md#invalid_value), and a stored vector whose components are all zero is never a candidate.
+- The search is exact by default. `APPROXIMATE` lets a [vector index](#optional-vamana-index) find the candidates, and the result is still checked and ranked exactly.
+- `SEARCH_LIST`, from 1 to 1,000,000 and 100 by default, sets how widely an index searches, and goes only with `APPROXIMATE`. A larger value usually finds more of the true neighbours and takes longer. It is no row count.
+- Grouping, `HAVING`, windows, projection, `DISTINCT`, `ORDER BY` and paging read only the `TOP` rows, so an aggregate summarizes them and `DISTINCT` can return fewer than `LIMIT` rows. The `TOP` rows arrive in distance order.
+- `NULL` vectors, including those a join pads with NULL, are skipped.
 
-Numeric equality labels are available only when the operand has an exact key at the field's storage width. Integer text accepts integral decimal and exponent forms such as `'1.0'` and `'100e-2'`. Floating and Decimal text retain the ordinary numeric comparison domain, and bound numerics retain their source kind. Lossy conversions decline label filtering and leave the original predicate to exact execution.
+### Errors
 
-`BOOL` text labels accept exactly `'true'` / `'false'` (case-insensitive) and `'1'` / `'0'`. Numeric equality operands receive a Bool label only when they equal exactly zero or one; other numeric values cannot supply a truthy label. Ordinary field parameter validation still applies.
+| Code | When | Fix |
+|---|---|---|
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | `NEAREST` without `TOP`, or `SEARCH_LIST` without `APPROXIMATE`. | Write `TOP <k>`, and `APPROXIMATE` before a `SEARCH_LIST`. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | A query vector of another dimension, with a component that is not finite or, for `COSINE`, all zero, and a `TOP` or `SEARCH_LIST` out of its range. | Pass a vector of the field's dimension, and values in range. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | The query vector is a parameter of another type, or the field's declarations differ between subtypes. | Bind a vector, or declare one vector type in every subtype. |
+| [`RESOURCE_PRESSURE`](errors.md#resource_pressure) | The `TOP` rows do not fit the statement's in-memory query state limit. | Reduce `TOP`, project fewer fields in a derived source, or raise the limit. |
 
-`BYTES` equality labels accept base64 text and native byte-array parameters and compare the decoded payload. An empty payload, including empty base64 text, remains distinct from `NULL`.
+```sql
+-- fails with INVALID_VALUE
+FROM [Shop].[Products]
+NEAREST [Embedding] TO VECTOR[1, 2] USING L2 TOP 1
+SELECT [Sku];
+```
 
-Temporal equality labels follow the ordinary scalar conversion rules. An offset-less timestamp means UTC for `DATETIME`; an explicit offset compares by UTC instant. `DATEONLY` and `TIMEONLY` use the timestamp's written date or clock components, including offset-bearing timestamp text. Native date-only and time-only parameters retain their own logical types rather than supplying an implicit `DATETIME` anchor.
+### Details
 
-Options and defaults:
+- `NEAREST` reads collections, derived queries and `WITH` queries, joins and lateral joins, and temporal `AS OF`, `IN BETWEEN` and `LAST PER` sources. The source, the joins and the whole `WHERE` run before the ranking, which a temporal clause still needs a source with history for.
+- A derived source may leave the primary key out and keep the vector. A derived query or a `WITH` query must keep the vector, or its polymorphic envelope, since projecting it away leaves nothing to search.
+- `WHERE`, including scalar expressions and `NOT`, filters the source before ranking, and the source scan pages nothing of its own, so a row the filter removes never keeps the next qualifying vector out of `TOP`. A native condition can still use the source's ordinary indexes.
+- Equal distances rank by the primary key's identity, a `STRING` key's case fold, so `'a'` ranks before `'B'`, and every other key type's stored bytes. Versions that share an identity, and derived or joined rows, which need no unique key, rank by their encoded rows, and identical rows stay separate.
+- A subtype's vector field works, including a leaf of one type beneath parent `OBJECT`s whose shapes differ by subtype. Repeated declarations need one schema, including the dimension, and a missing or NULL leaf is skipped, while incompatible declarations fail with [`TYPE_MISMATCH`](errors.md#type_mismatch), also over an empty input and in `EXPLAIN`.
+- A vector path reads the source's ordinary field scope: `[r].[Body].[Embedding]` names a child of a declared `Body` even when that child is missing, the `Body` shorthand applies only to a source without a `Body` field, and an alias takes precedence over another source's collection name.
+- `DISTINCT` after a correlated `WHERE` compares the columns it has without that `WHERE`: a plain `DISTINCT` its keys' last parts, such as `Width` for `[Dimensions].[Width]`, and a computed, aggregate or grouped one its whole projection. Its count and page describe those distinct values among the `TOP` rows.
+- The exact ranking keeps at most `TOP` rows in memory, within the statement's in-memory query state limit, 64 MiB by default ([limits](../configuration.md#limits-and-background-work)). `EXPLAIN` shows a `Nearest` row with the strategy `VectorTopK` above the source's access ([EXPLAIN](explain.md)).
+- With `AS OF`, a physical inner relation of a join reads at the inherited instant while the composed relation is ranked.
 
-| Option | Default | Valid values | Effect |
-|--------|---------|--------------|--------|
-| `METRIC` | `COSINE` | `COSINE`, `L2`, `DOT` | Must match the query metric. |
-| `MAX_DEGREE` | `64` | 2–512 | Maximum outgoing graph degree; higher values use more memory and build work. |
-| `BUILD_LIST` | `100` | `MAX_DEGREE`–1,000,000 | Candidate-list width during construction; higher values normally improve graph quality. |
-| `ALPHA` | `1.2` | 1–4 | Vamana pruning factor. |
-| `FILTER_FIELDS` | none | 1–4 stored scalar paths | Builds label-aware edges and query entry postings for equality filters. |
+<a id="optional-vamana-index"></a>
 
-Each option may appear at most once. The same validation runs at execution, so a programmatically constructed AST cannot bypass these ranges, the finite `ALPHA` requirement, or case-insensitive `FILTER_FIELDS` uniqueness.
+## Vector indexes
 
-`LIST VECTOR INDEXES` returns one row per vector index of the database, or with `ON` of one collection, ordered by collection and name. The definitions live in the plugin's own catalog, which `FROM` cannot read. It needs only read permission, changes nothing, and runs inside a transaction or migration; `ON` a collection the database does not have reports `COLLECTION_NOT_FOUND`.
+A vector index finds approximate nearest neighbours fast, for `NEAREST APPROXIMATE`. The Vamana vector-index plugin provides one, which the standalone server loads.
+
+```
+CREATE VECTOR INDEX <name> ON <collection> (<vector field>) USING VAMANA
+  [WHERE <condition>]
+  [WITH (<option> = <value> [, ...])]
+DROP VECTOR INDEX <name> ON <collection>
+LIST VECTOR INDEXES [ON <collection>]
+```
+
+Create an index on the products' embeddings, list it, search through it and drop it:
+
+```sql
+CREATE VECTOR INDEX [products_embedding]
+ON [Shop].[Products] ([Embedding]) USING VAMANA
+WITH (METRIC = COSINE, MAX_DEGREE = 64, BUILD_LIST = 100, ALPHA = 1.2);
+```
+
+```sql
+LIST VECTOR INDEXES ON [Shop].[Products];
+```
+
+Returns:
+
+| Name | CollectionName | FieldPath | Metric | Dimensions | MaxDegree | BuildList | Alpha | FilterFields | FilterText |
+|---|---|---|---|---|---|---|---|---|---|
+| 'products_embedding' | '[Shop].[Products]' | 'Embedding' | 'COSINE' | 3 | 64 | 100 | 1.2 | NULL | NULL |
+
+```sql
+FROM [Shop].[Products]
+NEAREST APPROXIMATE [Embedding] TO VECTOR[0.2, 0.8, 0.3] USING COSINE TOP 2
+WITH (SEARCH_LIST = 50)
+SELECT [Sku];
+```
+
+Returns:
+
+| Sku |
+|---|
+| 'CMP-1102' |
+| 'CMP-1101' |
+
+```sql
+DROP VECTOR INDEX [products_embedding] ON [Shop].[Products];
+```
+
+The options of `WITH`:
+
+| Option | Default | Values | Effect |
+|---|---|---|---|
+| `METRIC` | `COSINE` | `COSINE`, `L2`, `DOT` | The metric a query must use to read the index. |
+| `MAX_DEGREE` | `64` | 2 to 512 | The most edges a point keeps. More use more memory and build work. |
+| `BUILD_LIST` | `100` | `MAX_DEGREE` to 1,000,000 | How widely the build searches. Wider usually builds a better graph. |
+| `ALPHA` | `1.2` | 1 to 4 | How much the build prunes edges. |
+| `FILTER_FIELDS` | None | 1 to 4 stored scalar paths | Labels points for equality filters on those fields. |
+
+### Rules
+
+- `CREATE VECTOR INDEX` and `DROP VECTOR INDEX` commit on their own, so they fail inside a transaction or a migration with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state): commit or roll back first. A collection the database does not hold fails with [`COLLECTION_NOT_FOUND`](errors.md#collection_not_found), as `LIST VECTOR INDEXES ON` does.
+- Each option appears at most once, and a value outside its range, a non-finite `ALPHA` or a `FILTER_FIELDS` that repeats a path, without regard to case, fails with [`INVALID_VALUE`](errors.md#invalid_value).
+- A partial index, one with `WHERE`, serves only a query whose `WHERE` is the same condition, written in canonical form. An index without `WHERE` may serve a filtered query, since every candidate is checked.
+- `FILTER_FIELDS` lets a query use the index when its top-level `AND`ed `WHERE` compares every listed field with a literal or parameter by `=`, as for tenants or categories that vary. It is independent of the index's `WHERE`, which fixes the members to one condition.
+- An index's vectors, labels and the fields its `WHERE` reads come from stored fields: a virtual computed field, or a field inside one, must be declared `STORED` first. Its `WHERE` calls no function that a plugin or host can replace, so filter on a stored computed field instead.
+- An index follows its collection through a rename. A new collection that takes the old name may take the index's name too, without touching the renamed collection's index, and their pending changes stay apart.
+- `LIST VECTOR INDEXES` needs read permission only, changes nothing, runs inside a transaction or migration, and returns one row per index of the database, or of one collection, ordered by collection and name. The definitions live in the plugin's own catalog, which `FROM` cannot read.
 
 | Column | Type | Meaning |
-|--------|------|---------|
+|---|---|---|
 | `Name` | `STRING` | The index's name. |
-| `CollectionName` | `STRING` | The collection, by the name it has now; an index follows its collection through a rename, and a materialized view through every replacement of its backing. |
-| `FieldPath` | `STRING` | The indexed vector field, as a dotted path. |
+| `CollectionName` | `STRING` | The collection, by its current name. |
+| `FieldPath` | `STRING` | The vector field, as a dotted path. |
 | `Metric` | `STRING` | `COSINE`, `L2` or `DOT`. |
-| `Dimensions` | `INT32` | The vector field's dimensions. |
+| `Dimensions` | `INT32` | The field's dimension. |
 | `MaxDegree` | `INT32` | `MAX_DEGREE`. |
 | `BuildList` | `INT32` | `BUILD_LIST`. |
 | `Alpha` | `FLOAT64` | `ALPHA`, as written. |
-| `FilterFields` | `STRING` nullable | `FILTER_FIELDS`, comma-joined dotted paths; NULL for none. |
-| `FilterText` | `STRING` nullable | The partial index's `WHERE` condition; NULL for a full index. |
+| `FilterFields` | `STRING`, nullable | `FILTER_FIELDS` as comma-joined dotted paths, NULL for none. |
+| `FilterText` | `STRING`, nullable | The partial index's `WHERE`, NULL for a full index. |
 
-The compact identity/four-bit-code directory stays resident while checksummed adjacency pages are read asynchronously through a page cache that every vector index of the database shares. Its budget is the plugin's `PageCacheBytes`, by default an eighth of a buffer-pool capacity the engine was given (`BufferPoolBytes`) and never below 4 MiB, or 32 MiB when that is 0 and the pool is automatic; an embedding application passes it as `VamanaPluginOptions.PageCacheBytes`, and the standalone server takes it from `MNEMIC_VAMANA_PAGE_CACHE_BYTES` for every database it opens ([configuration](../configuration.md#standalone-server-environment)). Committed writes append durable deltas and update a bounded in-memory overlay, which searches read beside the base generation. Consolidating the overlay into a new base generation is due once it holds a sixteenth of the base generation's points, at most half the points the index's 64 MiB overlay budget holds (a point counting its compact code, its prepared query, a neighbour list of 1.3 × `MAX_DEGREE` entries and fixed overhead), and never fewer than 1,024 deltas. The plugin's background worker then rebuilds the base from the committed rows while searches keep using the current base and overlay, and publishes it with an overlay of the deltas committed meanwhile; a commit that would grow the overlay to twice that threshold rebuilds the base on that commit instead. A clean reopen loads the compact directory, replays the overlay's deltas, and consolidates an overlay already past its threshold in the background. After an unclean shutdown, the first MQL vector query rebuilds from authoritative rows before ANN is reused. Corrupt or incomplete directory, page, or delta state likewise recovers or leaves exact search available. A different provider can implement the same candidate-identity seam without changing MQL.
+### Errors
 
-Mutation capture is bounded. If its high safety limit is exceeded, the current engine is quarantined with `PLUGIN_RECOVERY_REQUIRED`, its clean-shutdown marker is withheld, and reopen rebuilds the vector index from authoritative rows. This fails closed instead of allowing a clean reopen to trust a graph that may have missed a committed source mutation.
+| Code | When | Fix |
+|---|---|---|
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | `CREATE` or `DROP VECTOR INDEX` inside a transaction or migration. | Commit or roll back first. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | An option out of its range, repeated or not finite. | Pass each option once, in range. |
+| [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) | A schema change converts a field the index reads, or a view's replacement stops giving the index its rows. | Drop the index, change the schema, and create it again. |
+| [`MIGRATION_CONFLICT`](errors.md#migration_conflict) | `CREATE` or `DROP VECTOR INDEX` on a materialized view that another session's migration is replacing. | Retry once that migration commits or rolls back. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | `CREATE VECTOR INDEX` after the plugin's change capture passed its bound. | Reopen the database. |
 
-The same recovery path is used when post-commit reconciliation, delta persistence, or a rebuild on a commit fails after the authoritative row has committed. A background consolidation that fails before it publishes instead leaves the overlay and its durable deltas authoritative, reports a degraded `VAMANA_CONSOLIDATION_DEFERRED` fault, and runs again when the next commit leaves the overlay due.
-
-
-
-Computed VECTOR fields use the same exact dimensions and finite-component rules as ordinary vectors. `COSINE_DISTANCE`, `L2_DISTANCE`, and `DOT_PRODUCT` infer FLOAT64 results in schema-owned expressions. Vamana index vectors, filter labels, and membership predicates must use stored inputs; virtual computed fields (including children of a virtual computed container) require STORED before indexing.
-
-Scalar WHERE expressions and unary NOT filter the source before NEAREST admits rows to its bounded top-k state. The source scan has no paging of its own; removing a nearer row cannot prevent the next qualifying vector from filling TOP. Native conjuncts remain eligible for ordinary source access paths.
-
-Persistent vector-index membership cannot call runtime-replaceable functions, including built-in names that an embedded host can replace. Define the expression as a STORED computed field and filter that field instead. Stored computations bind immutable built-in implementations, so membership changes only when the source row changes and index maintenance can reconcile it.
-
-### Vector defaults
-
-`ALTER COLLECTION ... ADD FIELD [V] VECTOR(n) DEFAULT VECTOR[...]` backfills existing rows with the literal. `ALTER FIELD [V] SET DEFAULT VECTOR[...]` sets a default for the fields an inserted document, or an object a later write assigns, leaves out, without rewriting existing rows; `DROP DEFAULT` removes it. These forms also work through `ALTER TYPE`. A vector default must have exactly the declared number of finite FLOAT32 components. DDL rejects mismatches before mutation; executor startup validates persisted defaults again. Backfill and metadata changes roll back with the migration.
-
-## Detailed syntax and execution
-
-
-<a id="syntax-vector-top-k-search"></a>
-
-### Vector top-k search
-
-```mql
-FROM [Search].[Documents]
-WHERE [Active] = TRUE
-NEAREST APPROXIMATE [Embedding] TO @query USING COSINE TOP 10
-WITH (SEARCH_LIST = 200)
-LIMIT 10
-SELECT [Id];
+```sql
+-- fails with INVALID_TRANSACTION_STATE
+BEGIN MIGRATION 1;
+CREATE VECTOR INDEX [in_migration] ON [Shop].[Products] ([Embedding]) USING VAMANA;
 ```
 
-`NEAREST` accepts a `VECTOR[...]` literal or `float[]` parameter and one of `COSINE`, `L2`, or `DOT`. `TOP n` or `TOP @k` is mandatory; `SKIP` and `LIMIT` are optional final paging. `SEARCH_LIST` defaults to 100 and is from 1 through 1,000,000; increasing it normally trades latency for ANN recall. Vamana treats it as the fixed candidate, expansion, and requested per-query distinct adjacency-page budget. The final beam plus expanded set retains at most `2 * SEARCH_LIST` distinct graph identities. It declines acceleration when the configured page cache cannot bound that working set, when `SEARCH_LIST` exceeds the managed reader's 65,536-entry beam ceiling, or when its bounded candidate materialization cannot cover `TOP`. The language still accepts values through 1,000,000 for exact execution and other providers. The core always has an exact bounded top-k path. Snapshot reads bypass ANN. For current reads, provider candidates are accepted only while their collection-incarnation and mutation validation token remains current. The provider returns primary-key candidates only; the core re-reads current rows, applies `WHERE`, recomputes exact distances, and reranks. Missing, corrupt, oversized, stale, underfilled, raced, or failed ANN state falls back to exact search. Cosine rejects a zero-norm query and omits zero-norm stored vectors. Candidate identities are deduplicated with the primary key's authoritative equality, including case-insensitive STRING identity; unique underfill falls back before candidate-row scanning. Ranking accepts collection, derived-query and CTE sources, ordinary and lateral joins, and temporal `AS OF`, `IN BETWEEN` and `LAST PER` sources. Source selection, joins and the complete WHERE run first. Ranking retains `TOP` rows, with zero default SKIP; grouping, HAVING, windows, projection, DISTINCT, explicit ordering and final paging then consume that neighborhood. ORDER BY rearranges that selected neighborhood; the ranked input arrives in distance order. Both pagination values accept parameters and their sum must fit a positive INT32. Aggregates summarize only the neighborhood; DISTINCT can leave fewer than LIMIT rows. DISTINCT after a correlated WHERE keeps the layout it has without that WHERE (a plain DISTINCT's leaf key columns, a computed, aggregate or grouped DISTINCT's completed projection) once WHERE and ranking have completed. Its exact count and final page describe those distinct neighborhood values. Null vectors, including null-padded join values, are skipped. Derived results need no primary key. AS OF remains the inherited instant for physical JOIN inners when ranking a composed relation. Current non-temporal physical sources can use ANN; other relations use exact ranking. Equal distances use compact primary-key bytes on physical sources, then encoded row bytes for multiple versions of one identity. Derived/joined rows use encoded row bytes; identical rows retain multiplicity. EXPLAIN exposes VectorTopK above the source plan. Retained exact top-k rows are bounded by `MaxInMemoryStreamingState`. If `TOP > SEARCH_LIST`, Vamana declines before adjacency-page traversal and the exact path runs because the ANN candidate budget cannot fill the neighbourhood.
+### How ANN results stay exact
+
+- An index returns candidate identities only. The engine reads the current documents again, applies visibility and `WHERE`, computes exact distances and ranks them, so an index affects recall and speed and never returns a stale, invisible or filtered-out row.
+- A read at a snapshot, as every engine reads by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), skips the index when its collection changed after the snapshot was taken, since an index describes only the latest committed state. A collection unchanged since then is read through it.
+- An approximate read checks the index's candidates against the collection incarnation and the changes the index searched. The exact path runs instead where no compatible index exists, that check loses a race, the candidates are malformed or too many, the plugin fails or returns stale identities, or too few candidates are left after filtering.
+- Candidates are deduplicated by the primary key's equality, including a `STRING` key's case-insensitive identity, so too few unique candidates turn to the exact path before any candidate row is read.
+- A search never changes the query vector, the exact ranking or a bound vector parameter, and filter labels copied from parameters never change the `WHERE`. Their copies count against the statement's in-memory limit, and labels that do not fit are left out, so an index that needs them yields to the exact path.
+- An index yields to the exact path where `SEARCH_LIST` is above 65,536, where the pages a search would read exceed the plugin's page cache, where its bounded candidate set cannot cover `TOP`, and where `TOP` is larger than `SEARCH_LIST`. MQL accepts `SEARCH_LIST` values up to 1,000,000 for exact search and other plugins.
+- Memory exhaustion and the end of the process are never turned into the exact path, and failed reads of the index's pages stay visible together, also for reads that outlive a cancelled caller.
+
+### Details
+
+- `FILTER_FIELDS` accepts one to four stored scalar paths, and traversal admits only matching labels while the engine still checks the whole `WHERE`. A `PINNED REFERENCES` filter field labels the referenced identifier, so equality on the identifier uses the index whatever the revision.
+- A `STRING` label is the canonical text of a parameter: round-trip dates and times, Base64 for bytes, and invariant number text, compared without regard to case. An empty byte array is present empty text, apart from NULL.
+- A numeric label applies only when the value has an exact key at the field's width. Integer text such as `'1.0'` and `'100e-2'` works, floating-point and `DECIMAL` text keep the numeric comparison, and a conversion that would lose digits leaves the condition to exact execution.
+- A `BOOL` label takes exactly `'true'`, `'false'`, `'1'` and `'0'`, in any case, and a number only when it is exactly 0 or 1. A `BYTES` label takes Base64 text and byte-array parameters, and an empty value is apart from NULL.
+- A time label follows the ordinary conversions: an offset-less timestamp is UTC for a `DATETIME`, an offset compares by its UTC instant, and a `DATEONLY` or `TIMEONLY` reads the timestamp's written date or clock. A date-only or time-only parameter keeps its own type.
+- A schema change that converts a field an index reads, its vectors, labels or the fields its `WHERE` reads, including `ALTER FIELD ... SET TYPE` of the vector's dimension, making it virtual computed and `SET PRIMARY KEY` while an index labels points by their key, fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), naming the index.
+- A vector index on a materialized view follows the view. A `REFRESH MATERIALIZED VIEW`, an `ALTER MATERIALIZED VIEW` or a source change that rebuilds the view rebuilds each of its vector indexes with it, so `LIST VECTOR INDEXES` names the view and `NEAREST APPROXIMATE` uses the index before and after, also after a reopen or a crash.
+- A replacement whose rows do not meet an index, such as an `ALTER` that stops selecting its vector, fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist): drop the index first and create it again afterwards.
+- Once `DROP VECTOR INDEX` removes the definition, a failure to reclaim its pages shows as degraded health, never as an unfinished `DROP`, and the cleanup runs again at the next open or at a `CREATE` of the same name on the same collection ([health](health.md)).
+
+### Memory and recovery
+
+- The index's compact directory of points stays in memory, and its graph's checksummed pages are read through a page cache that every vector index of the database shares, by default an eighth of the buffer pool's capacity and at least 4 MiB, or 32 MiB with an automatic pool. The standalone server takes the budget from `MNEMIC_VAMANA_PAGE_CACHE_BYTES` ([vector-index cache](../configuration.md#vector-index-cache)).
+- A commit appends durable changes and updates an overlay in memory, which searches read beside the index's base. The plugin rebuilds the base in the background once the overlay holds a sixteenth of the base's points, at most half of what the index's 64 MiB overlay budget holds and at least 1,024 changes, and a commit that would grow the overlay to twice that rebuilds it at once.
+- A clean reopen loads the directory, replays the overlay's changes, and starts a rebuild already due. After an unclean shutdown, or an open that rebuilds the derived indexes because the server's case mappings belong to another Unicode version than the database's ([string case-sensitivity](queries.md#string-case-sensitivity)), the first vector query rebuilds the index from the stored rows before it is used again.
+- A damaged or incomplete directory, page or change log recovers, or leaves exact search available. When the plugin's change capture passes its safety bound, or keeping the index up to date fails after a row committed, the database is quarantined with [`PLUGIN_RECOVERY_REQUIRED`](errors.md#engine-faults), and the reopen rebuilds the index from the stored rows.
+- A background rebuild that fails before it publishes leaves the overlay and its durable changes in charge, reports the degraded fault `VAMANA_CONSOLIDATION_DEFERRED` ([engine faults](errors.md#engine-faults)), and runs again when the next commit leaves the overlay due.
 
 <a id="syntax-vector-defaults"></a>
 
-### Vector defaults
+## VECTOR defaults
 
-`ALTER COLLECTION ... ADD FIELD [V] VECTOR(n) DEFAULT VECTOR[...]` backfills existing rows with the literal. `ALTER FIELD [V] SET DEFAULT VECTOR[...]` sets a default for the fields an inserted document, or an object a later write assigns, leaves out, without rewriting existing rows; `DROP DEFAULT` removes it. These forms also work through `ALTER TYPE`. A vector default must have exactly the declared number of finite FLOAT32 components. DDL rejects mismatches before mutation; executor startup validates persisted defaults again. Backfill and metadata changes roll back with the migration.
+A `VECTOR` field may have a literal default of its dimension. `ADD FIELD` with a default fills the existing rows:
 
-## Usage pitfalls
+```sql
+BEGIN MIGRATION 1;
+ALTER COLLECTION [Shop].[Products] ADD FIELD [Style] VECTOR(2) DEFAULT VECTOR[0, 1];
+COMMIT MIGRATION;
 
+FROM [Shop].[Products]
+WHERE [Sku] = 'HOM-3002'
+SELECT [Style];
+```
+
+Returns:
+
+| Style |
+|---|
+| VECTOR[0, 1] |
+
+- `ALTER FIELD [Embedding] SET DEFAULT VECTOR[...]` sets the value for the field a later insert, or an object a later write builds, leaves out, without rewriting rows, and `DROP DEFAULT` removes it. The same forms work through `ALTER TYPE`.
+- A default has exactly the declared number of finite `FLOAT32` components, and a mismatch fails with [`INVALID_VALUE`](errors.md#invalid_value) before the schema changes. A database checks its stored defaults again when it opens.
+- Filling existing rows and the schema change roll back with the migration.
+
+## Common mistakes
 
 <a id="pitfall-vector-dimensions-and-finite-values-are-strict"></a>
 
-### Vector dimensions and finite values are strict
+### A vector's dimension and components are strict
 
-`VECTOR(n)` fixes the component count in the schema. A `VECTOR[...]` literal or bound `float[]` written to the field (INSERT, UPDATE, upsert) must have exactly that count and every component must be finite, else the write is `INVALID_VALUE`, as a wrong-shaped DEFAULT or NEAREST query vector is; unlike scalar `FLOAT32` / `FLOAT64`, vectors reject NaN and infinity. The two operands of a distance function must also have equal dimensions. A null operand returns null, but cosine rejects any present zero-norm operand.
+A `VECTOR[...]` literal or a bound array written to a `VECTOR(<n>)` field, by `INSERT`, `UPDATE` or an upsert, has exactly `<n>` finite components, or the write fails with [`INVALID_VALUE`](errors.md#invalid_value), as a default or a `NEAREST` query vector of the wrong shape does. A distance function's two vectors need the same dimension, or it fails with [`TYPE_MISMATCH`](errors.md#type_mismatch), and `COSINE_DISTANCE` refuses a vector whose components are all zero with [`INVALID_VALUE`](errors.md#invalid_value).
 
 <a id="pitfall-nearest-needs-top-ann-is-never-authoritative"></a>
 <a id="pitfall-nearest-needs-limit-ann-is-never-authoritative"></a>
 
-### `NEAREST` needs `TOP`; ANN is never authoritative
+### `NEAREST` needs `TOP`, and an index never decides a result
 
-Place `NEAREST` after `WHERE`, use `COSINE`, `L2`, or `DOT`, and always give the neighbourhood size as `TOP k`. `SKIP` and `LIMIT` are optional final paging over those `TOP` rows. ORDER BY sorts that nearest neighborhood; GROUP BY and aggregates summarize only its rows. Derived sources, CTEs, joins and historical sources all work; they use exact ranking when no current non-temporal collection can supply ANN candidates. A derived projection may omit its primary key. Equal-score joined rows use encoded-row tie-breaking and retain duplicates. `SEARCH_LIST` is an ANN exploration width, not the number of rows returned; Vamana treats it as the fixed candidate, expansion, and requested distinct-page I/O budget. Its final beam plus expanded set retains at most twice that many graph identities, and exact fallback applies when the configured page cache cannot bound the requested working set. Managed Vamana also declines widths above 65,536 before allocating its beam, although MQL accepts values through 1,000,000 for exact search and other providers. When `TOP` is larger than `SEARCH_LIST`, Vamana declines before page I/O and the exact path runs; the hard ANN candidate budget cannot fill that result. A compatible provider can improve latency at approximate recall, but snapshot reads bypass ANN and the core validates current-read candidates against the searched collection incarnation and mutation state. The core re-reads candidates, applies `WHERE`, and exactly reranks them. Provider failure, malformed or oversized candidates, a validation race, stale candidates, or too few usable candidates triggers an exact scan. Candidate identities are deduplicated with authoritative primary-key equality (including case-insensitive STRING identity), so duplicates cannot postpone underfill until after candidate-row scanning. A partial Vamana index requires a canonically identical query predicate; use an unfiltered index when query filters vary. For varying tenant/category equality, declare `FILTER_FIELDS = ([TenantId], [Category])`; every listed path must have a top-level conjunctive equality in the query, and at most four paths are allowed. If the provider's high mutation-capture safety bound is exceeded, the engine is quarantined with `PLUGIN_RECOVERY_REQUIRED`; reopen reconstructs the graph from authoritative rows. Post-commit ANN maintenance failures follow the same path, except a background consolidation that fails before it publishes, which leaves the update overlay authoritative, reports a degraded `VAMANA_CONSOLIDATION_DEFERRED` fault, and runs again when the next commit leaves the overlay due. Exact top-k retention is bounded by `MaxInMemoryStreamingState`; a large `TOP` neighborhood or wide source rows can return resource pressure. Use a derived source to project away unneeded large fields before ranking when appropriate.
-
-`CREATE VECTOR INDEX` and `DROP VECTOR INDEX` publish plugin state independently; naming a collection the database does not hold is `COLLECTION_NOT_FOUND`, as `LIST VECTOR INDEXES ON` reports it. They are rejected while a transaction or migration is active; commit or roll back that scope first. Their execution boundary repeats option validation for direct programmatic ASTs, including finite alpha, build-list/degree ordering, and case-insensitive filter-field uniqueness.
+`TOP <k>` sets how many neighbours a query ranks, and `SKIP` and `LIMIT` page those rows. `SEARCH_LIST` is how widely an index searches, never a row count, and an index's candidates are always checked and ranked exactly, so a missing or failing index only makes a query slower ([how ANN results stay exact](#how-ann-results-stay-exact)). A partial index serves only its own `WHERE`, so use an unfiltered index, or `FILTER_FIELDS`, when queries filter on values that vary.
 
 <a id="pitfall-vector-defaults-retain-the-declared-dimension"></a>
 
-### Vector defaults retain the declared dimension
+### A vector default keeps the declared dimension
 
-Use VECTOR[...] for VECTOR(n) defaults; scalar or wrong-width values are rejected. ALTER ADD DEFAULT backfills existing rows, while SET DEFAULT applies to the fields later writes leave out of the documents and objects they build whole ([defaults](dml.md#defaults)). Named-type propagation follows the same rules.
+A `VECTOR(<n>)` default is a `VECTOR[...]` literal of `<n>` components, and a scalar or a vector of another width fails with [`INVALID_VALUE`](errors.md#invalid_value). `ADD FIELD` with a default fills existing rows, while `SET DEFAULT` applies only to the fields later writes leave out of the documents and objects they build ([defaults](dml.md#defaults)).
+
+## See also
+
+- [Functions and operators](functions.md#vector-functions) — the distance functions among the others
+- [Collections and fields](ddl.md) — declaring `VECTOR` fields
+- [EXPLAIN](explain.md) — the `VectorTopK` stage
+- [Configuration](../configuration.md#vector-index-cache) — the vector-index page cache

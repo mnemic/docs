@@ -1,363 +1,550 @@
 # Array queries
 
-> **In this section** — the `[]` ANY-element semantics and the correlated `MATCH` predicate.
+Find rows by their arrays' elements, test several conditions on one element with `MATCH`, count matching elements, and edit an array in place.
 
-## ANY-element semantics
-
-Use `[]` suffix to query array elements. An explicit trailing `ANY` or `ALL` selects the quantifier; omission means ANY. Each predicate uses ANY-element semantics — it matches if **any** element satisfies the condition:
-
-Element paths remain row-resolved at every nesting depth. If an ARRAY OBJECT element, or an Object nested inside it, is polymorphic, `[]`, `IN`, `LENGTH(predicate)`, and `MATCH` decode the leaf with that element's active subtype schema. A same-named sibling field with a different type cannot affect the comparison or literal/parameter admission. Each scalar value—or each individual `IN` member—must be valid for at least one candidate subtype; a value valid for none is a query error. Materialized `IN (FROM …)` members use the same per-member, per-candidate conversion rule.
-
-An element path is a predicate operand, never a single per-row value. A projected column (`SELECT [Items][]`, `RETURNING [Items][].[Sku]`), a `GROUP BY`, `ORDER BY` or window key, an aggregate argument (`COUNT([Tags][])`), a function or operator operand (`UPPER([Tags][])`), a `SET` value and a computed column are all rejected with `FEATURE_NOT_SUPPORTED`, naming the position; select the array field `[Items]` or test its elements in a predicate instead (see [element paths read no single value](queries.md#array-element-paths-read-no-single-value)). The element predicates on this page — comparisons, `IN`, `LIKE`, `BETWEEN`, `IS NULL`, `MATCH` and a counted `LENGTH` — keep their meaning in every predicate and expression position, as do wildcard `REPLACE` element targets and array-element indexes.
-
-A present empty Object (`()`) is distinct from NULL in ANY/ALL, `MATCH`, `IN (NULL)` / `NOT IN (NULL)`, and predicate `LENGTH`. This includes Object fields inside polymorphic elements; an absent subtype field or NULL parent remains NULL. Whole `ARRAY OBJECT ()` elements are present values, so `LENGTH([Items][] != NULL)` counts them. The same rule applies through repeated `[]` boundaries, and empty arrays contribute no matching elements.
-
-`IS NULL` and `IS NOT NULL` are synonyms for `= NULL` and `!= NULL` in native array predicates, `MATCH` bodies, and predicate `LENGTH`. They retain the same element scope and trailing quantifiers: `[Items][] IS NOT NULL ALL` tests every element, and `LENGTH([Items][] IS NOT NULL)` counts present elements.
+`[Tags][]` reads the elements of the array `[Tags]`, and a condition on it holds when any element meets it. The examples on this page run on the [sample database](sample-database.md):
 
 ```sql
--- Any tag equals 'urgent' (scalar array)
-FROM [App].[Tasks] WHERE [Tags][] = 'urgent';
-
--- Any station has Power > 100 (array of objects)
-FROM [Facility].[Hubs] WHERE [Stations][].[Power] > 100;
-
--- Nested array field (scalar array inside an object)
-FROM [Test].[Orders] WHERE [Details].[Tags][] = 'tag-guid';
-
--- Null / not-null checks on array element fields
-FROM [Facility].[Hubs] WHERE [Stations][].[Label] = NULL;
-FROM [Facility].[Hubs] WHERE [Stations][].[Label] != NULL;
-
--- Combine array and scalar filters (independent — see MATCH for same-element)
-FROM [Facility].[Hubs]
-WHERE [Country] = 'US' AND [Stations][].[Power] > 100;
-
--- Pinned-FK array: `[]` matches against the id-half of each element. The
--- per-element [id][rev:8] tail is laid out at stride elemSize + 8.
-FROM [App].[Invoices] WHERE [TariffRefs][] = '<tariff-id>';
-
--- `[].[Id]` is the explicit synonym for the bare `[]` shorthand above.
-FROM [App].[Invoices] WHERE [TariffRefs][].[Id] = '<tariff-id>';
-
--- `[].[Revision]` reads the per-element 8-byte LE int64 tail. ANY-element
--- semantics — true if any element pins that revision.
-FROM [App].[Invoices] WHERE [TariffRefs][].[Revision] = 7;
-FROM [App].[Invoices] WHERE [TariffRefs][].[Revision] >= 5;
-FROM [App].[Invoices] WHERE [TariffRefs][].[Revision] IN (1, 2, 3);
+FROM [Shop].[Products]
+WHERE [Tags][] = 'wireless'
+ORDER BY [Sku]
+SELECT [Sku], [Tags];
 ```
 
-The `[Revision]` and `[Id]` pseudo-fields are only valid on `PINNED REFERENCES` arrays — the per-element revision tail does not exist on plain `ARRAY <type> REFERENCES`. Using `[].[Revision]` on a non-pinned array is rejected at predicate-build time. To correlate id and revision on the *same* element use `MATCH` (next section). Like ordinary schema fields, both pseudo-field names are case-insensitive in ANY and `MATCH` forms (`[iD]` and `[rEvIsIoN]` are equivalent spellings). Query validation assigns `[Id]` the array element's key type (including String and Bytes) and `[Revision]` the `INT64` type in both forms, so invalid literals fail before execution instead of being compared against the packed pinned-reference bytes.
+Returns:
 
-Array indexes can serve negative predicates, ALL, and explicit NULL comparisons through value/coverage candidates with an authoritative residual check; see [indexes](indexes.md).
+| Sku | Tags |
+|---|---|
+| 'CMP-1102' | ['wireless', 'usb-c'] |
+| 'ELE-2001' | ['wireless'] |
 
-Consecutive dimensions and arrays in separate Object fields both require explicit markers: `[Matrix][][] = 7` and `[Groups][].[Values][] = 7` match any reached scalar equal to 7. Separate comparisons may match different inner arrays or values. A trailing `ALL` quantifies every explicit array boundary; nested `MATCH` expresses different quantifiers or several conditions on the same element.
-
-### Nested array-element predicates inside `MATCH`
-
-`MATCH` sub-predicates may themselves be array-element predicates on *inner* arrays reached through the outer element. The outer `MATCH` binds an element of `[Outer][]`; inside the body, `[Inner][] OP value` is the existential predicate over that element's inner array. Mirrors the LINQ nested-`.Any()` chain.
-
-```sql
--- "Hubs that have at least one station with at least one 'urgent' tag."
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ([Tags][] = 'urgent');
-
--- Combined with sibling per-element predicates on the outer element.
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ([Connector] = 'CCS' AND [Tags][] STARTSWITH 'prio:');
-```
-
-The trailing `ALL` quantifier still applies to whichever scope it sits on: `[Outer][] MATCH ALL ([Inner][] = X)` reads as "every outer element has at least one inner element equal to X", whereas `[Outer][] MATCH ([Inner][] = X ALL)` reads as "some outer element has every inner element equal to X". Stacking both quantifiers (`MATCH ALL ([Inner][] = X ALL)`) gives the universal-over-universal.
-
-
-A body can combine comparisons, nested `MATCH` / `MATCH ALL`, and predicate `LENGTH` with AND, OR, NOT, and parentheses. Every nested path is relative to its enclosing element. NOT preserves UNKNOWN for ordered/text NULL comparisons. Write `MATCH ANY (...)` or `MATCH ALL (...)`; omission of ANY is accepted. The canonical printer always emits the quantifier. Use a nested MATCH when several conditions must hold on one inner element:
+Shopping carts hold an array of objects, each with an array of its own, and an array of pinned prices. This page's examples also need:
 
 ```sql
-FROM [App].[Items]
-WHERE [Groups][] MATCH (
-  [Enabled] = true AND
-  [Children][] MATCH ([Score] >= 10 AND [Kind] = 'good')
+BEGIN MIGRATION 1;
+CREATE COLLECTION [Shop].[Carts] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY,
+  [Items] ARRAY OBJECT (
+    [Sku] STRING NOT NULL,
+    [Quantity] INT32 NOT NULL,
+    [Labels] ARRAY STRING NOT NULL DEFAULT []
+  ) NOT NULL DEFAULT [],
+  [Quotes] ARRAY STRING PINNED REFERENCES [Shop].[Prices]
 );
+COMMIT MIGRATION;
 
-FROM [App].[Items]
-WHERE [Groups][] MATCH (
-  [Enabled] = true AND
-  LENGTH([Children][] MATCH ([Score] >= 10 AND [Kind] = 'good')) >= 2
+INSERT INTO [Shop].[Carts] (
+  ([Id]: 1,
+   [Items]: [([Sku]: 'ELE-2001', [Quantity]: 1, [Labels]: ['gift']),
+             ([Sku]: 'CMP-1102', [Quantity]: 3)],
+   [Quotes]: [PIN('ELE-2001', 2), PIN('CMP-1102', 2)]),
+  ([Id]: 2,
+   [Items]: [([Sku]: 'CMP-1101', [Quantity]: 2, [Labels]: ['gift', 'urgent'])],
+   [Quotes]: [PIN('CMP-1101', 1)]),
+  ([Id]: 3)
 );
 ```
 
-`LENGTH([Array][] MATCH (...))` counts matching elements of that named array, not matches inside deeper arrays. Its MATCH wrapper has no outer ALL; inner predicates may use ALL over their own arrays. Empty arrays contribute zero to counts, while MATCH ALL on an empty array remains true.
+<a id="any-element-semantics"></a>
 
-Array paths resolve through the active subtype's schema. Sibling subtypes may use different element types or array dimensions at the same logical field name. Write each `[]` needed by the shape you intend to traverse; a row with another shape does not contribute matching leaves to that path. Scalar element predicates, correlated `MATCH`, and predicate `LENGTH` keep their field types and layouts bound to the active array owner.
+## Element predicates
 
-## MATCH — correlated array predicates
+An element predicate compares the elements of an array, or a field of each object in it, with a value, and holds when any element matches.
 
-`MATCH` requires all sub-predicates to be satisfied by the **same** array element:
-
-```sql
--- Find hubs where the SAME station has Power > 100 AND Connector = 'CCS'
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ([Power] > 100 AND [Connector] = 'CCS');
+```
+<array>[] <operator> <value> [ANY | ALL]
+<array>[].<field> <operator> <value> [ANY | ALL]
 ```
 
-Paths inside `MATCH` are relative to that element. For example, `MATCH ([Body].[Code] = 7)` reads the element's real `Body` object; it does not drop `Body` to read a sibling `Code`. Nested MATCH array paths follow the same rule.
-
-One `MATCH` body accepts at most 16,382 same-element predicates. The parser and direct AST validation enforce the bound before reading or traversing another predicate. Nested MATCH bodies share the parser nesting limit of 100; direct AST validation enforces the same MATCH bound.
-
-Without `MATCH`, individual `[]` predicates are independent — one element could satisfy `Power > 100` while a different element satisfies `Connector = 'CCS'`.
-
-`MATCH` can be combined with scalar filters:
+The operator is `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `LIKE`, `NOT LIKE`, `BETWEEN`, `CONTAINS`, `STARTSWITH`, `IS NULL` or `IS NOT NULL`. Without a quantifier, `ANY` applies, and [`ALL`](#all--every-element-must-satisfy) asks for every element:
 
 ```sql
-FROM [Facility].[Hubs]
-WHERE [Country] = 'US' AND [Stations][] MATCH ([Power] > 100 AND [Connector] = 'CCS');
+FROM [Shop].[Carts]
+WHERE [Items][].[Quantity] > 2
+SELECT [Id];
 ```
 
-### More MATCH patterns
+Returns:
+
+| Id |
+|---|
+| 1 |
+
+Each `[]` reaches one array level, so `[Items][].[Labels][]` reads the labels of every item:
 
 ```sql
--- MATCH with NULL comparison
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ([Label] != NULL AND [Power] > 50);
-
--- MATCH on a polymorphic ARRAY OBJECT extension field — SUBTYPE IS tests
--- each element's subtype; an unknown name errors instead of matching nothing.
-FROM [App].[Plants]
-WHERE [Components][] MATCH (SUBTYPE IS [battery] AND [Capacity] > 4000);
-
--- MATCH with parameters
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ([Power] >= @minPower AND [Connector] = @connector);
-
--- MATCH with IN / NOT IN. The value source may be a literal list or a
--- non-correlated/correlated one-column subquery.
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ([Connector] IN ('CCS', 'NACS'));
-
--- LIKE keeps its complete pattern contract inside MATCH, including ESCAPE.
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ([Label] LIKE '50\%' ESCAPE '\');
-
--- MATCH on a pinned-FK array: `[Id]` and `[Revision]` resolve against the
--- per-element pseudo-fields, correlating both halves on the same element.
--- "Find invoices that pin tariff @t at revision >= 7."
-FROM [App].[Invoices]
-WHERE [TariffRefs][] MATCH ([Id] = @t AND [Revision] >= 7);
+FROM [Shop].[Carts]
+WHERE [Items][].[Labels][] = 'urgent'
+SELECT [Id];
 ```
 
-## `ALL` — every element must satisfy
+Returns:
 
-The default array shorthand (`[Field][] OP value`) and `MATCH` are **existential** — they match the row when *at least one* element satisfies. The trailing `ALL` keyword flips the quantifier to **universal** — every element must satisfy. This also applies to negative operators: an array `['a', 'b']` matches `[Tags][] NOT IN ('a')` because `'b'` satisfies the predicate, even though another element is in the list. Adding `ALL` requires every element to be outside the list.
+| Id |
+|---|
+| 2 |
+
+### Rules
+
+- Two element predicates are independent: in `[Items][].[Sku] = 'ELE-2001' AND [Items][].[Quantity] = 3` one item may meet the first and another the second. Use [`MATCH`](#match--correlated-array-predicates) where one element must meet both.
+- A negative operator is existential too: `['a', 'b']` matches `[Tags][] NOT IN ('a')`, since `'b'` lies outside the list, so the rows it returns are not the complement of `[Tags][] IN ('a')`. Add `ALL` to ask that every element lie outside it.
+- `IS NULL` and `IS NOT NULL` are synonyms of `= NULL` and `!= NULL`, also inside `MATCH` and a counting `LENGTH`, with the same quantifiers: `[Items][] IS NOT NULL ALL` tests every element.
+- A present empty `OBJECT` `()` is a value, apart from NULL, under `ANY`, `ALL`, `MATCH`, `IN (NULL)`, `NOT IN (NULL)` and a counting `LENGTH`, so `LENGTH([Items][] != NULL)` counts it. A field a subtype lacks, and a NULL parent, read NULL.
+- An empty array has no element that matches, and a NULL array matches no element predicate, under either quantifier.
+- `LIKE` and `NOT LIKE` keep their whole pattern rules, including `ESCAPE` ([LIKE](queries.md#pattern-matching-with-like)), and a quantifier applies to each element's match.
+- An element path is a predicate's operand, never a value of its own ([element paths read no single value](queries.md#array-element-paths-read-no-single-value)). Select the array `[Items]`, or test its elements in a predicate.
+
+### Errors
+
+| Code | When | Fix |
+|---|---|---|
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | An element path stands where one value is read: a `SELECT` or `RETURNING` item (`SELECT [Items][]`), a `GROUP BY`, `ORDER BY` or window key, an aggregate argument (`COUNT([Tags][])`), a function's operand (`UPPER([Tags][])`), a `SET` value or a computed field. | Select the array, or test its elements in a predicate. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | `[Id]` or `[Revision]` of an array that holds no pinned references: ``[Tags][].[Revision]` is only valid on pinned-FK arrays. `Tags` is a non-pinned array — filter on element values directly.`` | Compare the elements, as `[Tags][] = 'x'`. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | A literal that names no value of the element's type, as `NOW` against a numeric element in `[Items][].[Quantity] = NOW` ([orderings and literals](queries.md#orderings-and-literals)). | Write a value of the element's type. |
 
 ```sql
--- Bare scalar form. "Hub where every station is CCS."
-FROM [Facility].[Hubs]
-WHERE [Stations][].[Connector] = 'CCS' ALL;
-
--- Same shape on a plain scalar array. "Items whose tags are all 'approved'."
-FROM [App].[Items]
-WHERE [Tags][] = 'approved' ALL;
-
--- Compound form via MATCH ALL. "Hubs where every station is high-power CCS."
-FROM [Facility].[Hubs]
-WHERE [Stations][] MATCH ALL ([Connector] = 'CCS' AND [Power] > 100);
+-- fails with FEATURE_NOT_SUPPORTED
+FROM [Shop].[Products]
+SELECT [Tags][] AS [Tag];
 ```
 
-Empty arrays match vacuously — `[F][] = X ALL` on an empty `[F]` is `true`, mirroring LINQ's `.All()` convention. Operators applying: `=` / `!=` / `<` / `<=` / `>` / `>=` / `IN` / `LIKE` for the bare form, and the same set inside `MATCH ALL`. The default `ANY` semantic stays the same — only the trailing `ALL` keyword changes behaviour.
+### Details
 
-Empty-array vacuity also applies when an element predicate can never match, such as an ordered comparison with NULL or membership in an empty subquery. NULL arrays remain non-matches under either quantifier.
+- An array of arrays and an array inside each object need a `[]` at each level: `<array>[][] = 7` matches any inner element equal to 7, and `[Items][].[Labels][] = 'gift'` any label of any item. Separate comparisons may match in different inner arrays.
+- A trailing `ALL` quantifies every `[]` its path crosses. Write a nested `MATCH` for different quantifiers, or several conditions, on one inner element.
+- Each element path reads its row's own layout at every depth. Where an array's objects, or objects nested in them, have subtypes, `[]`, `IN`, a counting `LENGTH` and `MATCH` read the leaf with that element's subtype, so another subtype's field of the same name never changes the comparison.
+- Each value, and each `IN` member, must be valid for at least one subtype that declares the leaf. A value valid for none fails, and an `IN (FROM …)` list's members follow the same rule.
+- Sibling subtypes may give one field name different element types or dimensions. Write each `[]` of the shape you mean, and a row of another shape matches nothing there.
+- An index on an array's elements serves `=`, `IN`, a range, `ALL`, `!=`, `NOT IN` and NULL comparisons, and every candidate row is checked against the whole predicate ([indexes](indexes.md), [array indexes](#pitfall-array-element-gin-index-serves-any-membership--equality-in-range)).
 
-Array `LIKE` and `NOT LIKE` use the scalar pattern contract, including `ESCAPE`, for bare or nested element paths, `MATCH`, and predicate `LENGTH`. Quantifiers apply to each element's pattern result; a count includes only matching elements.
+<a id="match--correlated-array-predicates"></a>
 
-The typed-client surface is `Enumerable.All` in a LINQ `Where`: `r.Body.Tags.All(t => t == "approved")` translates to `[Tags][] = 'approved' ALL`.
+## MATCH
 
-## `LENGTH(... OP value)` — count matching array elements
+`MATCH` holds when one element meets every condition of its body, where separate element predicates may each match another element.
 
-`LENGTH` over a bare array field path returns the unconditional element count (next section). `LENGTH` may also wrap an array-element predicate to return the *count of elements matching the predicate*; this is a filter-form intended for `WHERE` clauses and translates the LINQ `.Count(predicate)` / `.Where(predicate).Count()` shape on array fields.
+```
+<array>[] MATCH [ANY | ALL] (<condition>)
+```
+
+Cart 1 holds three of `CMP-1102` in one item:
 
 ```sql
--- Items whose Tags array contains more than 2 'urgent' entries.
-FROM [App].[Items]
-WHERE LENGTH([Tags][] = 'urgent') > 2;
-
--- Hubs with at least one high-power station.
-FROM [Facility].[Hubs]
-WHERE LENGTH([Stations][].[Power] > 100) > 0;
-
--- Items where every priority-tagged entry is below the threshold.
-FROM [App].[Items]
-WHERE LENGTH([Tags][] STARTSWITH 'prio:') = 0;
+FROM [Shop].[Carts]
+WHERE [Items][] MATCH ([Sku] = 'CMP-1102' AND [Quantity] = 3)
+SELECT [Id];
 ```
 
-The inner-predicate side accepts the same operator set as `[Field][] OP value` (`=` / `!=` / `<` / `<=` / `>` / `>=` / `IN` / `LIKE` / `STARTSWITH` / `CONTAINS`, including the `IS NULL` / `IS NOT NULL` synonyms). The outer comparison against the count must be a relational operator (`=` / `!=` / `<` / `<=` / `>` / `>=`) against a literal, an `@parameter` or a one-column scalar subquery. The count is an `INT64`, and a literal meets it as it meets an `INT64` field: a number by its value (`> 1.5` holds for a count of 2), text as the number it names (`= '02'` matches a count of 2, `> '1.0'` holds for it), text naming no number as a non-match, `TRUE` and `FALSE` as 1 and 0, while a timestamp or `NOW` is refused (`TYPE_MISMATCH` under an ordering, `INVALID_VALUE` under `=` / `!=`). A caller's `@parameter` must name an integer, as for an `INT64` field (`TYPE_MISMATCH` otherwise). The scalar subquery may be non-correlated or correlated, must return at most one row, and zero rows supplies NULL (so the outer comparison does not match, under any operator). Its value, like an enclosing query's field a nested query's threshold reads, is a row's value: an integer is the threshold, and any other value meets the count as one row compares a number with it — a fractional number as a number (`> 1.5` holds for a count of 2), text as the count's canonical text (`= '02'` matches no count). A GUID, temporal, BYTES, ARRAY or OBJECT value has no order with a count: `<`, `<=`, `>` or `>=` against one is `TYPE_MISMATCH` when the statement is bound, by the value's type, whether a row's array, the value itself or the subquery's row is present or not. Empty arrays count as zero matches under any inner predicate. A NULL array, like for ANY and ALL, is a non-match whatever the comparison and threshold: `LENGTH([Tags][] = 'urgent') = 0` and `LENGTH([Tags][] = 'urgent') < 2` both leave out a row whose Tags is NULL, and `NOT (...)` selects it. Scalar `LENGTH([Tags])` of a NULL array is NULL instead. The scalar shorthand's inner predicate may not carry a trailing `ALL` — the count already encodes the bridge between "some" and "all" via the outer threshold (`LENGTH(p) = N` for "every element matches when there are N" or `LENGTH(p) > 0` for "at least one matches").
+Returns:
+
+| Id |
+|---|
+| 1 |
+
+Cart 1 also holds an `ELE-2001` and a quantity of 3, but in two items. The two separate element predicates each find an item, while `MATCH` finds no item that meets both:
+
+```sql
+FROM [Shop].[Carts]
+WHERE [Id] = 1
+SELECT [Items][].[Sku] = 'ELE-2001' AND [Items][].[Quantity] = 3 AS [TwoItems],
+       [Items][] MATCH ([Sku] = 'ELE-2001' AND [Quantity] = 3) AS [OneItem];
+```
+
+Returns:
+
+| TwoItems | OneItem |
+|---|---|
+| TRUE | FALSE |
+
+<a id="nested-array-element-predicates-inside-match"></a>
+
+A body may hold element predicates on an inner array of the element, which test that element's own inner array:
+
+```sql
+FROM [Shop].[Carts]
+WHERE [Items][] MATCH ([Quantity] >= 2 AND [Labels][] = 'urgent')
+SELECT [Id];
+```
+
+Returns:
+
+| Id |
+|---|
+| 2 |
+
+<a id="more-match-patterns"></a>
+
+`[Id]` and `[Revision]` name the two halves of a pinned reference, so `MATCH` reads them from one element:
+
+```sql
+FROM [Shop].[Carts]
+WHERE [Quotes][] MATCH ([Id] = 'ELE-2001' AND [Revision] >= 2)
+SELECT [Id];
+```
+
+Returns:
+
+| Id |
+|---|
+| 1 |
+
+### Rules
+
+- Paths in a body name the element's own fields: `MATCH ([Body].[Code] = 7)` reads the element's `Body` object, never a sibling `Code`.
+- A body combines comparisons, nested `MATCH` and `MATCH ALL`, and a counting `LENGTH` with `AND`, `OR`, `NOT` and parentheses. `NOT` keeps an ordered or text comparison with NULL unknown.
+- A body takes `IN` and `NOT IN` with a list or a one-column query, correlated or not, `LIKE` with `ESCAPE`, parameters, and `SUBTYPE IS [<name>]`, which tests each element's subtype: an unknown subtype name fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object) instead of matching nothing.
+- `MATCH ANY` and `MATCH` are the same, and a stored definition's text always writes the quantifier. `MATCH ALL` asks that every element meet the body.
+- A quantifier applies to the scope it follows: `[Outer][] MATCH ALL ([Inner][] = X)` means every outer element has an inner element equal to X, and `[Outer][] MATCH ([Inner][] = X ALL)` means some outer element has every inner element equal to X.
+- `[Id]` and `[Revision]` exist only on an array of pinned references, in any case, and take the element key's type and `INT64` ([pinned-array fields](#pitfall-pinned-array-id--revision-pseudo-fields-are-pinned-only)). `[Quotes][]` and `[Quotes][].[Id]` both compare the keys.
+- A body holds at most 16,382 conditions, and bodies nest at most 100 deep, the parser's limit.
+
+<a id="all--every-element-must-satisfy"></a>
+
+## ALL
+
+A trailing `ALL` asks that every element meet the predicate, where `ANY`, the default, asks for one:
+
+```sql
+FROM [Shop].[Carts]
+WHERE [Items][].[Quantity] >= 2 ALL
+ORDER BY [Id]
+SELECT [Id];
+```
+
+Returns:
+
+| Id |
+|---|
+| 2 |
+| 3 |
+
+An empty array meets `ALL`, since none of its elements fails the predicate, so cart 3, which holds no item, is returned. `ALL` also turns a negative operator's meaning around:
+
+```sql
+FROM [Shop].[Products]
+WHERE [Tags][] NOT IN ('wireless') ALL
+ORDER BY [Sku]
+SELECT [Sku];
+```
+
+Returns:
+
+| Sku |
+|---|
+| 'CMP-1101' |
+| 'HOM-3002' |
+
+- `ALL` works with every operator of an element predicate and inside `MATCH ALL`.
+- An empty array meets `ALL` also when no element could match, as with an ordered comparison with NULL or an empty `IN` query. A NULL array meets neither quantifier.
+- A trailing `ALL` or `ANY`, or a `MATCH` body, compares the elements with values fixed for the evaluation: literals, parameters and `NOW`, and in `WHERE` also subqueries and an enclosing query's fields ([operands](#quantifier-and-match-operands)).
+
+<a id="length-op-value--count-matching-array-elements"></a>
+
+## Counting matching elements
+
+`LENGTH(<element predicate>)` counts the elements that meet the predicate, and is compared with a count:
+
+```
+LENGTH(<array>[] <operator> <value>) <comparison> <count>
+LENGTH(<array>[] MATCH (<condition>)) <comparison> <count>
+```
+
+```sql
+FROM [Shop].[Carts]
+WHERE LENGTH([Items][].[Quantity] >= 1) >= 2
+SELECT [Id];
+```
+
+Returns:
+
+| Id |
+|---|
+| 1 |
+
+`LENGTH([Items][] MATCH (...))` counts the items whose body holds, not the matches inside their inner arrays:
+
+```sql
+FROM [Shop].[Carts]
+WHERE LENGTH([Items][] MATCH ([Labels][] = 'gift')) = 1
+ORDER BY [Id]
+SELECT [Id];
+```
+
+Returns:
+
+| Id |
+|---|
+| 1 |
+| 2 |
+
+### Rules
+
+- The inner predicate takes every operator of an element predicate, without a trailing `ALL`: the count already says "every" (`LENGTH(p) = <n>` for an array of `<n>` elements) or "some" (`LENGTH(p) > 0`).
+- The count is compared with `=`, `!=`, `<`, `<=`, `>` or `>=`, against a literal, a parameter or a one-column scalar subquery.
+- An uncompared `LENGTH(<element predicate>)` fails, with [`SYNTAX_ERROR`](errors.md#syntax_error) in `WHERE` and [`INVALID_STATEMENT`](errors.md#invalid_statement) in an expression, while `LENGTH([Tags])` is the array's length ([`LENGTH` of a condition](functions.md#pitfall-lengthpredicate-count-filter--lengthfield-scalar)).
+- An empty array counts zero under any inner predicate. A NULL array is a non-match whatever the comparison, so `LENGTH([Tags][] = 'urgent') = 0` and `< 2` both leave out a row whose `[Tags]` is NULL, and `NOT (...)` selects it. `LENGTH([Tags])` of a NULL array is NULL.
+- `LENGTH([Items][] MATCH (...))` takes no outer `ALL`, which fails with [`SYNTAX_ERROR`](errors.md#syntax_error) in `WHERE` and [`INVALID_STATEMENT`](errors.md#invalid_statement) in an expression, while the predicates inside may use `ALL` over their own arrays. `MATCH ALL` over an empty array holds.
+
+### Details
+
+- The count is an `INT64`, and a literal meets it as it meets an `INT64` field. A number compares by its value (`> 1.5` holds for 2), text as the number it names (`= '02'` matches 2, `> '1.0'` holds for 2), text naming no number as a non-match, and `TRUE` and `FALSE` as 1 and 0.
+- A timestamp or `NOW` fails: with [`TYPE_MISMATCH`](errors.md#type_mismatch) under an ordering and [`INVALID_VALUE`](errors.md#invalid_value) under `=` and `!=`. A parameter must name an integer, as for an `INT64` field, or fails with [`TYPE_MISMATCH`](errors.md#type_mismatch).
+- A scalar subquery returns at most one row, and no row reads NULL, so the comparison matches nothing. Its value, like an enclosing query's field the threshold reads, is a row's value: an integer is the threshold, and any other value meets the count as one row compares a number with it, a fraction as a number and text as the count's canonical text, so `= '02'` matches no count.
+- A `GUID`, a time, `BYTES`, an `ARRAY` or an `OBJECT` has no order with a count, so `<`, `<=`, `>` or `>=` against one fails with [`TYPE_MISMATCH`](errors.md#type_mismatch) when the statement is bound, whether or not a row's array or the value is present.
+- A body that nests `MATCH` or a counting `LENGTH` with `AND` keeps each inner `MATCH`'s own element, so independent inner comparisons may match different children, and parameters and subqueries keep those scopes.
+
+<a id="element-predicates-in-expressions"></a>
 
 ## Element predicates in expressions
 
-Element predicates keep their `WHERE` meaning in expression position — `CASE`, projections, computed columns, scalar `WHERE` expressions, and `CHECK` constraints. The existential forms (`=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `LIKE`, `CONTAINS`, `STARTSWITH`, `IS [NOT] NULL`, `BETWEEN`) and a compared `LENGTH(element predicate)` are evaluated by the same native evaluator as the filter, including coercion and the NULL rules. A `SELECT` item that leads with the element path is such an expression, as its parenthesized and mirrored spellings are: `SELECT [Tags][] = 'urgent' AS [Urgent]`, `SELECT ([Tags][] = 'urgent') AS [Urgent]` and `SELECT 'urgent' = [Tags][] AS [Urgent]` publish the same BOOL column, while `SELECT [Tags][]` alone stays a refused element-path projection:
+An element predicate keeps its `WHERE` meaning wherever an expression stands: in `CASE`, projections, computed fields, `CHECK` constraints and scalar conditions.
 
 ```sql
-FROM [App].[Items]
-SELECT [Id],
-       CASE WHEN [Tags][] = 'urgent' THEN 'urgent' ELSE 'normal' END AS [Kind],
-       CASE WHEN LENGTH([Tags][] STARTSWITH 'prio:') > 1 THEN 1 ELSE 0 END AS [Busy];
+FROM [Shop].[Products]
+ORDER BY [Sku]
+SELECT [Sku], [Tags][] = 'wireless' AS [Wireless],
+       CASE WHEN [Tags][] != 'usb-c' ALL THEN 'no' ELSE 'yes' END AS [UsbC],
+       CASE WHEN LENGTH([Tags][] != '') > 1 THEN 'several' ELSE 'few' END AS [Count];
 ```
 
-The value side may be a field of the same row or an expression over fields, on either side of the comparison, in `WHERE`, `HAVING`, aggregate `FILTER`, `CASE`, computed and `CHECK` expressions, a write's `WHERE` and a JOIN's `WHERE` or APPLY `ON`. Each element is compared with that row's value:
+Returns:
+
+| Sku | Wireless | UsbC | Count |
+|---|---|---|---|
+| 'CMP-1101' | FALSE | 'yes' | 'few' |
+| 'CMP-1102' | TRUE | 'yes' | 'several' |
+| 'ELE-2001' | TRUE | 'no' | 'few' |
+| 'HOM-3002' | FALSE | 'no' | 'few' |
+
+The value side may be a field of the same row, or an expression over fields, on either side, and each element is compared with that row's value:
 
 ```sql
-FROM [App].[Orders]
-WHERE [Tags][] = [Category]                -- some tag equals the category
-   OR [Lines][].[Qty] > [MinQty] + 1       -- some line exceeds the row's bound
-   OR LENGTH([Tags][] = [Category]) > 1;   -- the category appears twice
+FROM [Shop].[Carts]
+WHERE [Items][].[Quantity] > [Id]
+SELECT [Id];
 ```
 
-A completed quantifier is TRUE or FALSE, never UNKNOWN: a NULL or empty array has no matching element, so `NOT ([Tags][] = 'x')` selects it and `CASE WHEN [Tags][] = 'x' THEN … ELSE …` takes its `ELSE` branch. `BETWEEN` tests its two bounds independently, as in `WHERE`, and `v op [A][]` reads as `[A][]` with the mirrored operator. `LENGTH(element predicate)` must be compared with a count; as a standalone value it is rejected.
+Returns:
 
-A trailing `ALL` / `ANY` and a `MATCH` body are read by the `WHERE` grammar in expression position as well, and keep their `WHERE` quantifier, element scope, and NULL rules: an empty array satisfies `ALL`, and a NULL array matches neither `ANY` nor `ALL`. A quantified comparison may name the element path on either side: `'hold' != [Tags][] ALL` and `0 < [Lines][].[Qty] ALL` mean `[Tags][] != 'hold' ALL` and `[Lines][].[Qty] > 0 ALL`, with the same operand rules, and print in that element-side spelling.
+| Id |
+|---|
+| 1 |
 
-```sql
-FROM [App].[Orders]
-SELECT [Id],
-       CASE WHEN [Lines][] MATCH ALL ([Qty] > 0) THEN 'valid' ELSE 'check' END AS [State],
-       CASE WHEN [Tags][] != 'hold' ALL THEN 1 ELSE 0 END AS [Releasable];
-```
+### Rules
+
+- A `SELECT` item that begins with an element path is such an expression, as are its parenthesized and mirrored spellings: `[Tags][] = 'urgent' AS [Urgent]`, `([Tags][] = 'urgent') AS [Urgent]` and `'urgent' = [Tags][] AS [Urgent]` return one `BOOL` column, while `SELECT [Tags][]` alone fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+- A completed quantifier is `TRUE` or `FALSE`, never unknown: a NULL or empty array has no matching element, so `NOT ([Tags][] = 'x')` selects it and `CASE WHEN [Tags][] = 'x'` takes its `ELSE`.
+- `BETWEEN` tests its two bounds independently, as in `WHERE`, and `1 < [Items][].[Quantity]` reads as `[Items][].[Quantity] > 1`, with the mirrored operator.
+- A row's field as the value works in `WHERE`, `HAVING`, an aggregate `FILTER`, `CASE`, computed and `CHECK` expressions, a write's `WHERE` and a join's `WHERE` or `APPLY` `ON`.
+- A trailing `ALL` or `ANY` and a `MATCH` body read with the `WHERE` grammar in an expression too, and keep its quantifier, element scope and NULL rules. A quantified comparison may put the element path on either side: `'hold' != [Tags][] ALL` means `[Tags][] != 'hold' ALL`, and is written in that form.
 
 <a id="quantifier-and-match-operands"></a>
 
-A trailing `ANY` / `ALL` or a `MATCH` body tests the elements against values fixed for the evaluation: literals, parameters and `NOW`, and in `WHERE` also subqueries and an enclosing query's fields, as the compared value, on either side, or as an `IN` list member (`[Tags][] = [o].[Code] ALL`, `[o].[Code] = [Tags][] ALL` and `[Tags][] IN ([o].[Code], 'x') ALL` inside a nested query of `[o]`). A field of the filtered row as its operand (`[Tags][] = [Name] ALL`, `[Name] = [Tags][] ALL`, `[Lines][] MATCH ([Sku] = [Name])`) is rejected with `FEATURE_NOT_SUPPORTED` while the statement is read, with one message in every position, a stored definition's included; in expression position a subquery operand is rejected the same way. Write the comparison without the quantifier to compare each element with the row's value (`[Tags][] = [Name]`), or count matching elements with `LENGTH([Tags][] = [Name])`. An arithmetic operand of a quantified predicate is a syntax error.
+### Operands of a quantifier or MATCH
 
-## `LENGTH` on array fields
+- A trailing `ANY` or `ALL`, and a `MATCH` body, compare the elements with values fixed for the evaluation: literals, parameters and `NOW`, and in `WHERE` also subqueries and an enclosing query's fields, as the value, on either side, or as an `IN` member. In a nested query of `[p]`, `[Items][].[Sku] = [p].[Sku] ALL` and `[Items][].[Sku] IN ([p].[Sku], 'HOM-3002') ALL` work.
+- A field of the filtered row as such an operand, as in `[Tags][] = [Name] ALL`, `[Name] = [Tags][] ALL` or `[Items][] MATCH ([Sku] = [Name])`, fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) while the statement is read, with one message in every position, including a stored definition's. In an expression a subquery operand fails the same way.
+- Write the comparison without the quantifier to compare each element with the row's value (`[Tags][] = [Name]`), or count the matching elements with `LENGTH([Tags][] = [Name])`. An arithmetic operand of a quantified predicate fails with [`SYNTAX_ERROR`](errors.md#syntax_error).
 
-`LENGTH([ArrayField])` returns the element count, including in `CHECK` predicates and computed projections:
+<a id="length-on-array-fields"></a>
+
+## The length of an array
+
+`LENGTH([Tags])` is the number of elements in `[Tags]`, in projections, conditions, computed fields and `CHECK` constraints, so `WITH CHECK (LENGTH([Tags]) > 0)` requires one tag at least ([CHECK constraints](ddl.md#check-constraints)):
 
 ```sql
--- "must have at least one tag"
-CREATE COLLECTION [App].[Items] WITH SCHEMA (
-  [Id] INT32 PRIMARY KEY,
-  [Tags] ARRAY STRING
-)
-WITH CHECK [tags_non_empty] (LENGTH([Tags]) > 0);
-
--- Element count surfaces in projections too
-FROM [App].[Items] SELECT [Id], LENGTH([Tags]) AS [TagCount];
+FROM [Shop].[Products]
+WHERE LENGTH([Tags]) > 0
+ORDER BY [Sku]
+SELECT [Sku], LENGTH([Tags]) AS [TagCount];
 ```
 
-`LENGTH` on STRING returns its UTF-16 code-unit count, including trailing spaces, matching .NET `string.Length`. Characters outside the Basic Multilingual Plane count as two code units. On ARRAY it returns the element count; on BYTES it returns the raw byte count.
+Returns:
 
-`OCTET_LENGTH` accepts STRING and BYTES. Strings use their strict UTF-8 encoded byte count, without allocating the encoded buffer; binary values use their raw byte count. Both functions return INT64 and propagate NULL. For example, `LENGTH('å😀')` is 3 and `OCTET_LENGTH('å😀')` is 6. Use `WITH CHECK (OCTET_LENGTH([Data]) <= 1024)` to bound a binary payload. Casting BYTES through `TO_STRING` counts Base64 characters instead of bytes.
+| Sku | TagCount |
+|---|---|
+| 'CMP-1101' | 1 |
+| 'CMP-1102' | 2 |
+| 'ELE-2001' | 1 |
+
+`LENGTH` of a text counts UTF-16 code units, and `OCTET_LENGTH` counts bytes ([text functions](functions.md#text-functions)).
+
+<a id="editing-arrays"></a>
 
 ## Editing arrays
 
-Use `ALTER [name] (...)` inside an `UPDATE SET` or `ON CONFLICT DO UPDATE SET` block. The same operations work in temporal and ordinary collections.
+`ALTER <array> (<operation>, ...)` in an `UPDATE`'s or `ON CONFLICT DO UPDATE`'s `SET` edits an array in place, in standard and temporal collections:
 
-```mql
-UPDATE [App].[Items] SET (
-    ALTER [Tags] (APPEND ['last'], INSERT AT 0 ['first'], DELETE AT 1)
-) WHERE [Id] = 1
+```
+UPDATE <collection> SET (ALTER <array> (<operation> [, <operation> ...]) [, ...]) [WHERE <condition>]
 ```
 
-Operations run in the written order. Positions are zero-based and refer to the array produced by preceding operations. INSERT accepts positions from zero through length; DELETE, REPLACE, UPDATE, and nested ALTER require an existing position. Negative, fractional, NULL, and out-of-range positions fail the statement. NULL arrays and NULL object ancestors fail rather than becoming empty arrays. To initialize an array, assign `[]` with an ordinary SET before editing it.
+```sql
+UPDATE [Shop].[Products]
+SET (ALTER [Tags] (APPEND ['ergonomic'], DELETE AS [t] WHERE [t] = 'usb-c'))
+WHERE [Sku] = 'CMP-1102'
+RETURNING [Sku], [Tags];
+```
 
-| Operation | Behavior |
+Returns:
+
+| Sku | Tags |
 |---|---|
-| `APPEND [value, ...]` | Add values at the end. |
-| `INSERT AT index [value, ...]` | Add values before a position, or at the end. |
-| `DELETE AT index` | Remove one element. |
-| `DELETE AS [e] WHERE expression` | Remove every matching element. |
-| `REPLACE AT index WITH value` | Replace one complete element. |
-| `UPDATE AT index [AS [e]] SET (...)` | Partially update one object element. |
-| `UPDATE AS [e] WHERE expression SET (...)` | Partially update every matching object. |
-| `ALTER AT index [AS [e]] (...)` | Edit one inner array. |
-| `ALTER AS [e] WHERE expression (...)` | Edit matching inner arrays. |
+| 'CMP-1102' | ['wireless', 'ergonomic'] |
 
-Values use existing array-element literal syntax, including parameters, objects, inner arrays, and PIN references. Predicate and index expressions are scalar MQL; subqueries and window expressions are unavailable inside array edits. A NULL predicate does not match; a non-Boolean predicate fails. Element NULLs follow the array schema's existing restrictions. Empty append/insert lists are permitted, although the insertion position must still be valid. The objects an edit adds and the SET list of an element update are admitted as a SET list's values are, before any row is read and alike by static `EXPLAIN` and a trigger body's validation: the objects are built with their [declared defaults](dml.md#defaults), and a NOT NULL field left out without a default, set to NULL or given `DEFAULT` without one is refused with `NOT_NULL_VIOLATION`. A path into a polymorphic object, or into a polymorphic element's subtype fields, takes the declaration of the subtype the element's object holds.
+| Operation | What it does |
+|---|---|
+| `APPEND [<value>, ...]` | Adds values at the end. |
+| `INSERT [<value>, ...] AT <index> [AS <alias>]` | Adds values before a position, or at the end. |
+| `DELETE AT <index>` | Removes one element. |
+| `DELETE AS <alias> WHERE <condition>` | Removes every element that meets the condition. |
+| `REPLACE [<value>] AT <index> [AS <alias>]` | Replaces one whole element. |
+| `UPDATE AT <index> [AS <alias>] SET (...)` | Changes fields of one object element. |
+| `UPDATE AS <alias> WHERE <condition> SET (...)` | Changes fields of every object element that meets the condition. |
+| `ALTER AT <index> [AS <alias>] (...)` | Edits one inner array. |
+| `ALTER AS <alias> WHERE <condition> (...)` | Edits every inner array that meets the condition. |
 
-An alias identifies the current element. Outer aliases remain visible in nested edits. Ordinary row fields refer to the original containing document; EXCLUDED refers to the prepared insert candidate. Assignments inside one object update read the same original element, while the next array operation sees their result.
+Each client writes and reads nested documents, and edits their arrays, in its own way: [.NET](../Clients/DotNet/queries.md#nested-documents), [TypeScript](../Clients/TypeScript/queries.md#nested-documents), [Python](../Clients/Python/queries.md#nested-documents), [Go](../Clients/Go/queries.md#nested-documents), [Java](../Clients/Java/queries.md#nested-documents), [Rust](../Clients/Rust/queries.md#nested-documents) and [PHP](../Clients/PHP/queries.md#nested-documents).
 
-```mql
-UPDATE [App].[Items] SET (
-    ALTER [Details].[Tags] (APPEND ['new']),
-    ALTER [Lines] (
-        UPDATE AS [line] WHERE [line].[Quantity] > 0 SET (
-            [Quantity]: [line].[Quantity] + 1,
-            ALTER [Labels] (DELETE AS [label] WHERE [label] = 'old')
-        )
-    ),
-    ALTER [Matrix] (ALTER AT 0 (APPEND [3]))
-) WHERE [Id] = 1;
+An element `UPDATE` may edit an inner array of its own, and an upsert's `DO UPDATE` edits the conflicting row's array:
 
-INSERT INTO [App].[Items] ([Id]: 1, [Tags]: [])
-ON CONFLICT DO UPDATE SET (ALTER [Tags] (APPEND ['seen']));
+```sql
+UPDATE [Shop].[Carts]
+SET (ALTER [Items] (
+  UPDATE AS [i] WHERE [i].[Sku] = 'CMP-1102'
+  SET ([Quantity]: [i].[Quantity] + 1, ALTER [Labels] (APPEND ['bulk']))
+))
+WHERE [Id] = 1
+RETURNING [Items];
 ```
 
-Dotted targets traverse object fields and preserve siblings. Object literals still replace their whole target; put nested array edits on explicit paths or in element UPDATE SET. Polymorphic object updates preserve the existing subtype; use REPLACE AT to change it. Computed element fields can be read but cannot be assigned.
+Returns:
 
-The final document goes through normal constraints, indexes, triggers, RETURNING, and transaction handling. Temporal history records the resulting row version, not intermediate operations. Errors roll back the statement. Upsert conflict edits only run when a row conflicts; a miss inserts the proposed document. Array ALTER is unavailable in INSERT candidates, REPLACE documents, defaults, and projections. Editing state has a descriptor bound as well as the document-byte bound, so very large arrays of tiny elements can be rejected even if their encoded payload fits.
+| Items |
+|---|
+| [([Sku]: 'ELE-2001', [Quantity]: 1, [Labels]: ['gift']), ([Sku]: 'CMP-1102', [Quantity]: 4, [Labels]: ['bulk'])] |
 
-ALTER entries can be mixed with ordinary assignments in the same SET block, such as `SET ([Status]: 'active', ALTER [Tags] (APPEND ['new']))`. Each target occurs once; overlapping mutation paths remain invalid. A bracketed `[ALTER]: value` is an ordinary assignment to a field named `ALTER`. Top-level `ALTER COLLECTION` continues to modify schemas; array ALTER is scoped to a SET entry or an inner array operation.
+```sql
+INSERT INTO [Shop].[Carts] ([Id]: 3)
+ON CONFLICT DO UPDATE SET (ALTER [Items] (APPEND [([Sku]: 'HOM-3002', [Quantity]: 1)]))
+RETURNING [Id], [Items];
+```
 
-`ALTER [name] (...)` and nested `ALTER ... (...)` are the only accepted array mutation spellings. `ARRAY_EDIT(...)` assignments and `EDIT ... USING` operations are rejected, including inside stored trigger bodies. The printer and typed client emit the same ALTER syntax.
+Returns:
 
-## See also
+| Id | Items |
+|---|---|
+| 3 | [([Sku]: 'HOM-3002', [Quantity]: 1, [Labels]: [])] |
 
-- [Basic queries](queries.md)
-- [Polymorphism](polymorphism.md) — discriminator fields and the `SUBTYPE` keyword
-- [Schema definition (DDL)](ddl.md) — declaring `ARRAY` and `ARRAY OBJECT` fields
+### Rules
 
-## Usage pitfalls
+- Operations run in the order written. Positions count from zero and name the array the operations before them produced, so `INSERT ['first'] AT 0, REPLACE ['second'] AT 1` replaces the element that was first.
+- `INSERT` takes a position from zero to the array's length, and `DELETE`, `REPLACE`, `UPDATE` and `ALTER` an existing one. A negative, fractional, NULL or out-of-range position fails the statement.
+- A NULL array, or a NULL object above it, fails rather than becoming an empty array. Assign `[]` with an ordinary `SET` before editing it.
+- `APPEND`, `INSERT` and `REPLACE` take an array literal right after the verb, a list of exactly one value for `REPLACE`. `APPEND 5`, `APPEND '1, 2'`, `INSERT AT 0 [...]` and `REPLACE AT 0 WITH ...` fail, the last two with a message that names `INSERT [...] AT 0` or `REPLACE [...] AT 0`.
+- Values take the array literal syntax, including parameters, objects, inner arrays and `PIN` references. Conditions and positions are scalar MQL, with no subquery or window function.
+- A NULL condition matches no element, and a condition that is not a `BOOL` fails with [`TYPE_MISMATCH`](errors.md#type_mismatch). An element may be NULL only where the array's schema allows it, and an empty `APPEND` or `INSERT` list is valid at a valid position.
+- An alias names the current element, and an outer alias stays visible in a nested edit. A row's field reads the document before the update, and `EXCLUDED` the proposed insert. The assignments of one element `UPDATE` read the element as it was, while the next operation sees their result.
+- A `SET` block may mix `ALTER` entries and ordinary assignments, as `SET ([Stock]: 10, ALTER [Tags] (APPEND ['new']))`. Each target appears once, and paths that overlap fail with [`DUPLICATE_NAME`](errors.md#duplicate_name). A bracketed `[ALTER]: <value>` assigns a field named `ALTER`.
 
+### Errors
+
+| Code | When | Fix |
+|---|---|---|
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | A value that is no array literal, as in `APPEND 'x'`, or an `EDIT ... USING` operation. | Write `APPEND ['x']`, and edit with `ALTER [<array>] (...)`. |
+| [`UNKNOWN_FUNCTION`](errors.md#unknown_function) | An `ARRAY_EDIT(...)` assignment: `Unknown function 'ARRAY_EDIT'.` | Edit with `ALTER [<array>] (...)`. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | The target is no array: `ALTER target 'Dimensions' must be an ARRAY.` | Edit an array field. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | A position outside the array, a fractional or NULL position, or a NULL array or object above it: `ALTER target 'Quotes' is NULL.` | Name an existing position, or assign `[]` first. |
+| [`NOT_NULL_VIOLATION`](errors.md#not_null_violation) | An added object, or an element `UPDATE`, leaves a `NOT NULL` field without a value or a default. | Give the field a value. |
+
+```sql
+-- fails with NOT_NULL_VIOLATION
+UPDATE [Shop].[Carts]
+SET (ALTER [Items] (APPEND [([Sku]: 'HOM-3002')]))
+WHERE [Id] = 2;
+```
+
+### Details
+
+- The objects an edit adds and an element `UPDATE`'s `SET` list are checked as a `SET` list's values are, before any row is read, and in the same way by `EXPLAIN` and a trigger body's validation. An added object gets its fields' [declared defaults](dml.md#defaults), and a `NOT NULL` field left out without one, set to NULL or given `DEFAULT` without one fails.
+- A path into a polymorphic object, or into a polymorphic element's subtype fields, takes the declaration of the subtype the element holds. An update keeps an object's subtype, so use `REPLACE [<value>] AT <index>` to change it, and a computed element field can be read but never assigned.
+- A dotted target, such as `ALTER [Details].[Tags]`, keeps its sibling fields. An object literal replaces its whole target, so put nested array edits on explicit paths or in an element `UPDATE`'s `SET`.
+- The final document meets every constraint, index, trigger, `RETURNING` and the transaction's rules, and a temporal collection records the resulting version, never the steps. A failure rolls the statement back.
+- An upsert's edits run only when a row conflicts, and a row that does not conflict inserts the proposed document. `ALTER` is unavailable in an `INSERT`'s document, a `REPLACE` document, a default and a projection.
+- An edit's state is bounded by its number of elements as well as the document's size, so a very large array of tiny elements can fail with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) where its bytes would fit.
+- `ALTER [<array>] (...)` and a nested `ALTER ... (...)` are the only spellings, also in a stored trigger body, and a stored definition's text writes them. `ALTER COLLECTION` at the top of a statement still changes a schema.
+
+## Common mistakes
 
 <a id="pitfall-array-element-gin-index-serves-any-membership--equality-in-range"></a>
 
-### Array-element (GIN) index serves ANY membership — equality, IN, range
+### An array index serves element membership
 
-`CREATE INDEX ON [C] ([Tags][])` indexes a scalar-element array; `CREATE INDEX ON [C] ([Items][].[Sku])` indexes a scalar sub-field within each `ARRAY OBJECT` element. Both accelerate the ANY-membership shapes (all show `EXPLAIN Strategy = ArrayMembership`): `WHERE [Tags][] = v` (the default ANY quantifier), `WHERE [Tags][] IN (a, b)` (union of per-value seeks), and a one-sided `WHERE [Vals][] >= lo` (range scan of the ordered element keys) — and the same on the nested form (`WHERE [Items][].[Sku] = v`); IN/range return each matching doc once. Array membership precedes scalar compound/equality candidates both at runtime and in EXPLAIN when a query contains both shapes. Compound array indexes also keep full row predicates: their per-path postings do not prove that two values came from one element. Intersections combine independent predicates, including two predicates on one array path; repeated matching keys cannot substitute for a different predicate. Compound ALL and negative plans union necessary coverage rather than subtracting matching document sets. Runtime membership retains the same typed set and NULL policy as heap evaluation. UNIQUE compares independent component value domains across rows, not element positions; an empty or null-only component owns no value tuple. Two predicates on one array path are independent existentials: `[Vals][] > 5 AND [Vals][] < 10` may use different elements. The planner can index one compatible side and recheck the other; treating them as one interval would be incorrect. `ALL`, `!=`, `NOT IN`, and explicit NULL comparisons also use value/coverage candidates with an authoritative residual. A null scalar leaf can satisfy a negative non-null comparison; a null array container supplies no elements. Empty arrays remain vacuously true for ALL. Null-bearing `IN` / `NOT IN` lists retain index candidates and full residuals. A NULL list member matches a NULL leaf in IN and excludes it in NOT IN. Present leaves compare against the present list members. Uncorrelated runtime IN-subquery lists can also use the array index: execution probes its ordered distinct values through the spill-backed typed set, then rechecks candidate rows. Static EXPLAIN describes this access without running the subquery; an empty runtime IN set may instead short-circuit. Index definitions and ANY predicates can cross multiple explicit array boundaries. Use nested `MATCH` bodies when several predicates must bind the same inner element. A scalar `CREATE INDEX ON [C] ([Tags])` (no `[]`) on an array field is rejected: add the `[]` marker for an array-element index. A partial `WHERE` filter is supported (the planner uses it only when the query implies the filter, like scalar partial indexes), and FK arrays are indexable (`WHERE [TagIds][] = id`; pinned FK arrays key on the id, revision-agnostic). Array `INCLUDE` stores base-row scalar values per posting; it cannot reconstruct an array from one element key. Polymorphic elements and nested subtype-extension leaves are indexable when all declaring subtypes supply stored scalar types; each declared type owns a separate ordered domain, and absent subtype fields contribute no scalar-value posting. Arrays inside Object containers also work, including polymorphic extensions: `CREATE INDEX ON [C] ([Profile].[Tags][])` and `CREATE INDEX ON [C] ([Profile].[Items][].[Sku])`. The active container owns the array's element layout; null or absent containers add no key. Collection subtype extensions may own these arrays too. UNIQUE ownership is per declared type and canonical value, so INT32 7 and INT64 7 do not conflict with each other. A scoped rename preserves an index at the old path while sibling declarations remain; otherwise the index follows the rename. Dropping its last declaration retires it. Schema abort restores the original index and rows. Stored foreign-key leaves inside array objects are supported, including `[Items][].[Sub].[Ref]`. Pins index the identifier; `.Id` and `.Revision` can have separate indexes. Pinned String/Bytes values use the same contract. Reference validation and removal traverse object segments between arrays and active subtype envelopes. Scalar SetNull preserves sibling fields and array boundaries; packed-array Cascade removes matching identifiers, and pinned packed-array SetNull removes only the cancelled key/revision pair. The default ANY quantifier also applies to `!=` and `NOT IN`: `['a', 'b']` matches `[] NOT IN ('a')` because `'b'` is outside the list. This is not the complement of documents matching `[] IN ('a')`.
+`CREATE INDEX ON [Shop].[Products] ([Tags][])` indexes the elements of a scalar array, and `CREATE INDEX ON [Shop].[Carts] ([Items][].[Sku])` a field of each object, and `EXPLAIN` shows `Strategy = ArrayMembership` for the queries they serve ([indexes](indexes.md)):
 
-`CREATE UNIQUE INDEX ON [C] ([Tags][])` enforces uniqueness **across documents**; repeated canonical values inside one document are allowed. A null/missing/empty array contributes coverage but no uniqueness claim; an empty string or byte sequence does claim a value. Partial filters limit the documents subject to the constraint. Pinned references claim an id across revisions. Any conflicting element rejects the complete write with `UNIQUE_VIOLATION`. Online builds can reject conflicting writes before becoming query-visible. On a temporal collection an element belongs to one document at every instant of valid time: a document's versions share their elements, and another document conflicts only over an overlapping interval ([UNIQUE on a temporal collection](indexes.md#unique-on-a-temporal-collection)). An array index cannot identify a single `ON CONFLICT` target; ordinary primary-key and unique-index upserts still obey its constraint.
-
-`ARRAY BYTES` and a `BYTES` leaf inside an `ARRAY OBJECT` are valid index domains. The literal `''` is an empty byte sequence, not `NULL`; it contributes a typed value posting, while a nullable nested leaf set to `NULL` contributes a null-leaf coverage posting without claiming a unique scalar value. The nested leaf must be stored: a virtual computed element field cannot be an array-index key because its value exists only after query-time materialization.
+- `[Tags][] = 'wireless'`, `[Tags][] IN ('wireless', 'usb-c')` and a one-sided range such as `[Items][].[Sku] >= 'ELE'` find each matching row once, and so do the nested forms. `ALL`, `!=`, `NOT IN` and NULL comparisons use the index too, and every candidate row is checked against the whole predicate.
+- Two predicates on one array are independent: `[Items][].[Quantity] > 1 AND [Items][].[Quantity] < 3` also matches cart 1, whose quantities 3 and 1 each meet one side, so an index on the path serves one side and the other is checked. Use `MATCH` where one element must meet both.
+- A compound array index keeps each path's values apart, so it never proves that two values came from one element. `UNIQUE` compares values across rows, never element positions.
+- An index on an array field without `[]`, as `CREATE INDEX ON [Shop].[Products] ([Tags])`, fails with [`TYPE_MISMATCH`](errors.md#type_mismatch): add the `[]`. A partial index serves a query that implies its filter.
+- Reference arrays are indexable, and a pinned array is keyed by the identifier, whatever its revision, while `.Id` and `.Revision` may have indexes of their own. Arrays inside `OBJECT`s and subtype fields are indexable where every declaring subtype stores a scalar type, each type keeping values of its own.
+- An uncorrelated `IN (<query>)` list also uses the index: the run reads the distinct values and checks each candidate row, while `EXPLAIN` describes the access without running the query.
+- `INCLUDE` stores the row's scalar values per element key, and cannot rebuild an array from one element.
+- `CREATE UNIQUE INDEX ON [Shop].[Carts] ([Items][].[Sku])` makes each SKU unique across carts, while one cart may repeat it. A conflicting element fails the whole write with [`UNIQUE_VIOLATION`](errors.md#unique_violation), an empty `STRING` or `BYTES` claims a value, and a NULL, missing or empty array claims none.
+- On a temporal collection, an element belongs to one document at every instant, so another document conflicts only over an overlapping interval ([UNIQUE on a temporal collection](indexes.md#unique-on-a-temporal-collection)). An array index is never an `ON CONFLICT` target.
+- `ARRAY BYTES` and a `BYTES` field of an array's objects are indexable, and `''` is an empty byte sequence, never NULL. An indexed field of an array's objects must be stored, never a virtual computed field.
 
 <a id="pitfall-nested-array-element-predicates-inside-match-are-correlated-outer--existential-inner"></a>
 
-### Nested array-element predicates inside MATCH are correlated outer / existential inner
+### A nested predicate in MATCH tests that element's inner array
 
-`[Outer][] MATCH ([Inner][] OP value)` reads as "some outer element has at least one inner element matching the predicate" — the outer MATCH is correlated (binds one element of `[Outer][]`), the inner `[]` is existential over that element's inner array. Mix with `ALL` quantifiers carefully:
+`[Items][] MATCH ([Labels][] = 'gift')` means some item of the cart has the label `'gift'`. Place each `ALL` on the scope it should quantify:
 
-- `[Outer][] MATCH ALL ([Inner][] = X)` — every outer element has some inner element equal to X.
-- `[Outer][] MATCH ([Inner][] = X ALL)` — some outer element has every inner element equal to X.
-- Combining both keywords gives the universal-over-universal form.
+- `[Items][] MATCH ALL ([Labels][] = 'gift')` means every item has the label `'gift'`, which carts 2 and 3 meet, cart 3 having no item.
+- `[Items][] MATCH ([Labels][] = 'gift' ALL)` means some item has only the label `'gift'`, which an item with no label meets, as cart 1's second item does.
+- `[Items][] MATCH ALL ([Labels][] = 'gift' ALL)` means every item has only the label `'gift'`, which carts 1 and 3 meet.
 
 <a id="pitfall-pinned-array-id--revision-pseudo-fields-are-pinned-only"></a>
 
-### Pinned-array `[Id]` / `[Revision]` pseudo-fields are pinned-only
+### `[Id]` and `[Revision]` exist only on pinned arrays
 
-`[Field][].[Id]` and `[Field][].[Revision]` resolve to the per- element id-half and 8-byte LE int64 revision tail **only** on `PINNED REFERENCES` arrays. Pinned-FK array elements are scalar (INT8 / INT16 / INT32 / INT64 / GUID / STRING / BYTES) so they have no real `Id` / `Revision` nested fields to shadow. On a plain `ARRAY <type> REFERENCES`, the revision tail does not exist — using `[].[Revision]` is rejected at predicate-build time. Using `[].[Id]` on a non-pinned array errors through the standard "no such field" path. To correlate id and revision on the *same* element, use `MATCH` rather than independent ANY predicates: `[TariffRefs][] MATCH ([Id] = @t AND [Revision] = 7)`.
+`[Quotes][].[Id]` and `[Quotes][].[Revision]` read a pinned reference's key and revision, which an array of plain references or of values does not have, so `[Tags][].[Revision]` fails with [`TYPE_MISMATCH`](errors.md#type_mismatch). A pinned element is a scalar key, so it has no fields of its own these names could hide. Write `MATCH` where one element's key and revision must both match, as `[Quotes][] MATCH ([Id] = @sku AND [Revision] = 2)`, since two separate predicates may each match another element.
 
 <a id="pitfall-nested-wildcard-modifiers-retain-their-containing-object-and-array"></a>
 
-### Nested wildcard modifiers retain their containing Object and Array
+### Nested wildcard modifiers keep their object and array
 
-`SELECT * EXCLUDE ([Address].[Zip])` removes Zip while retaining Address and its other children. `REPLACE (UPPER([Address].[City]) AS [Address].[City])` updates a child, and `RENAME ([Address].[City] AS [Town])` changes its name inside Address. Null parents stay null; replacing a child does not create its missing parent. All expressions read the original input, and rename sources use original paths even when their parent is also renamed. A replaced parent cannot also have child modifiers. Renaming or replacing an excluded child or one below an excluded parent is an error.
+A wildcard's `EXCLUDE`, `REPLACE` and `RENAME` may name nested fields and array elements ([wildcard projection](queries.md#wildcard-projection-exclude-replace-and-rename)):
 
-An Array needs explicit `[]` traversal: use `[Items][].[Price]`, not `[Items].[Price]`. Each replacement reads the current original element and may also read original outer fields, so replacing or excluding an outer field does not change the input seen by its element expressions. Repeated Array dimensions need repeated `[]`. Empty Arrays stay empty, null parents stay null, and polymorphic elements retain their subtype payloads. A window in REPLACE runs over source rows and broadcasts the row's value to an Array-child target.
-
-For scalar Arrays, target the element directly: `REPLACE ([Values][] * [Factor] AS [Values][])`. Consecutive Arrays use `[Matrix][][]`. Replacements infer the output element type and preserve count and order; NULL or unrepresentable element results fail instead of becoming zero or empty values. EXCLUDE and RENAME need a named field, so they cannot target anonymous `[Values][]` elements. Replacing pinned-reference elements returns ordinary values, not references to their original revisions. Qualify an outer element reference inside a subquery when the inner collection declares the same field name.
-
-Unknown EXCLUDE/REPLACE/RENAME targets and an EXCLUDE list that removes every field are rejected for CTEs and system collections exactly as they are for stored collections; derived sources do not relax these schema checks.
+- `SELECT * EXCLUDE ([Dimensions].[Depth])` removes `Depth` and keeps `Dimensions` and its other children, `REPLACE ([Dimensions].[Width] + 10 AS [Dimensions].[Width])` changes a child, and `RENAME ([Dimensions].[Width] AS [Breadth])` renames it inside `Dimensions`.
+- A NULL parent stays NULL, and replacing a child never creates a missing parent. Every expression reads the original row, and a child modifier of a replaced parent, and renaming or replacing an excluded child, fail with [`INVALID_STATEMENT`](errors.md#invalid_statement).
+- An array needs its `[]`: write `[Items][].[Quantity]`, since `[Items].[Quantity]` fails with [`TYPE_MISMATCH`](errors.md#type_mismatch). Each replacement reads its original element and the original outer fields, and an empty array stays empty, a NULL parent NULL, and a polymorphic element keeps its subtype.
+- A scalar array's elements are targeted directly, as `REPLACE (UPPER([Tags][]) AS [Tags][])`, and an array of arrays' inner elements as `<array>[][]`. A replacement keeps the count and order, and a NULL or unrepresentable element result fails with [`INVALID_VALUE`](errors.md#invalid_value) rather than becoming a zero or an empty value.
+- `EXCLUDE` and `RENAME` need a named field, so naming the elements `[Tags][]` fails with [`INVALID_STATEMENT`](errors.md#invalid_statement). Replacing pinned elements returns plain values, and a window in `REPLACE` gives its row's value to every element.
+- An unknown target fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), and an `EXCLUDE` that removes every field with [`INVALID_STATEMENT`](errors.md#invalid_statement), over a `WITH` query, a system collection and a derived table as over a collection.
 
 <a id="pitfall-stored-row-corruption-never-degrades-to-null-or-a-non-match"></a>
 
-### Stored row corruption never degrades to NULL or a non-match
+### A damaged row fails, never reads as NULL
 
-Every row-consuming query validates the complete binary document before WHERE, ORDER BY, aggregation, projection, or result delivery. Invalid offset/String/ Array/Object/polymorphic framing, invalid strict UTF-8 or scalar bit patterns, NULL in a non-nullable field, and disagreement between the body PK and slot PK raise `DOCUMENT_PAYLOAD_CORRUPT` and quarantine the collection. Do not expect a damaged row to be skipped or sorted under an empty key. An unfiltered scalar `COUNT(*)` may use the catalog's transactional row counter; it counts live rows without reading bodies and is not an integrity scan. The lower expression-field decoder still requires exact widths for fixed-width scalars, canonical `0`/`1` Boolean bytes, exact String framing, and strict UTF-8 for synthetic/transformed buffers; it never ignores trailing scalar bytes, turns malformed bytes into U+FFFD replacement text, or constructs Decimal/date/time values from impossible bit patterns. Durable rows fail at the validator before that defensive decoder is reached. The transactional row counter is recovered from the same WAL commit group as the row mutation; startup does not rebuild it by scanning slots.
+Every query that reads rows checks each whole stored document before `WHERE`, `ORDER BY`, aggregation, projection or delivery. Invalid framing of a `STRING`, `ARRAY`, `OBJECT` or subtype, invalid UTF-8 or bit patterns, a NULL in a field that does not allow one and a key that differs from its slot's fail with [`DOCUMENT_PAYLOAD_CORRUPT`](errors.md#engine-faults) and quarantine the collection, so a damaged row is never skipped or sorted under an empty key.
 
-The direct binary engine write API rejects the same shapes before persistence as User-class `DOCUMENT_PAYLOAD_INVALID`. Normal MQL serialization produces canonical bodies, so seeing this code through an MQL-backed integration points to a caller/plugin that supplied raw binary bytes.
-
-Stored rows are decoded only with their exact cataloged layout generation. `DOCUMENT_LAYOUT_GENERATION_UNKNOWN`, `DOCUMENT_LAYOUT_TRANSLATION_FAILED`, `CATALOG_LAYOUT_HISTORY_MISSING`, and `CATALOG_LAYOUT_HISTORY_CORRUPT` mean the engine cannot prove the historical-schema-to-active-schema interpretation and therefore returns no row. `SLOT_PAGE_TYPE_INVALID` and `SLOT_INDEX_OUT_OF_RANGE` similarly reject an impossible physical row locator. Do not retry these structural-corruption errors as empty or non-matching query results; inspect health state and restore from a known-good source.
+- An unfiltered scalar `COUNT(*)` may read the collection's row counter, which counts committed rows without reading them and is no integrity check. The counter is recovered with the same commits as the rows.
+- Writing raw bytes through the engine's binary write interface refuses the same shapes before they are stored, with [`DOCUMENT_PAYLOAD_INVALID`](errors.md#document_payload_invalid), so seeing that code through MQL points to a caller or plugin that supplied the bytes.
+- A row is read only with its exact catalogued layout. `DOCUMENT_LAYOUT_GENERATION_UNKNOWN`, `DOCUMENT_LAYOUT_TRANSLATION_FAILED`, `CATALOG_LAYOUT_HISTORY_MISSING` and `CATALOG_LAYOUT_HISTORY_CORRUPT` mean the engine cannot prove how to read a row and returns none, and `SLOT_PAGE_TYPE_INVALID` and `SLOT_INDEX_OUT_OF_RANGE` refuse an impossible row location ([engine faults](errors.md#engine-faults)).
+- Never retry these as empty results: check the database's health and restore from a good backup ([health](health.md)).
 
 <a id="pitfall-array-statistics-count-postings-separately-from-source-rows"></a>
 
-### Array statistics count postings separately from source rows
+### Array statistics count elements apart from rows
 
-`IsArrayComponent = TRUE` marks row-distinct typed value and coverage postings. Repeated equal values in a row count once. Each MCV frequency cannot exceed `CollectionDocCountAtAnalyze`, but sums across distinct values can. Empty sources have no postings. Subtype omissions contribute coverage after the partial filter is evaluated against the complete subtype row.
+`ANALYZE` of an array index marks its statistics with `IsArrayComponent = TRUE`, counting each distinct value of a row once ([analysis](analyze.md)). A frequent value's count never exceeds `CollectionDocCountAtAnalyze`, while the counts of all values together can, and an empty source has none.
 
-ANALYZE can make one selective component cheaper than a larger intersection. EXPLAIN and execution use the same costed choice, retaining full row checks. Component statistics are not joint tuple statistics or correlation proofs.
+These statistics can make one selective path cheaper than a larger intersection, and `EXPLAIN` and the run make the same choice while checking every row in full. They describe each path alone, never values that occur together.
+
+## See also
+
+- [Queries](queries.md) — `WHERE`, element paths and wildcard projection
+- [Functions and operators](functions.md) — `LENGTH` and the other functions
+- [Subtypes](polymorphism.md) — discriminators and the `SUBTYPE` keyword
+- [Collections and fields](ddl.md) — declaring `ARRAY` and `ARRAY OBJECT` fields
+- [Indexes](indexes.md) — indexes on array elements

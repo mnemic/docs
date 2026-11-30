@@ -1,27 +1,75 @@
 # Compatibility
 
-What Mnemic 1.0 runs on, and the versions of the formats and protocols it reads and writes.
+Check what Mnemic 1.x runs on, which client packages speak to it, and what every later 1.x release keeps working.
 
 ## Platforms
 
-- The server runs on Linux x64, in its [container image](installation.md#server-container).
-- Applications use the [.NET client](Clients/DotNet/README.md) on .NET 11.
+- The server runs on Linux, in its [container image](installation.md#server-container), for `linux/amd64` and `linux/arm64`.
+- Applications connect through a client in .NET, TypeScript, Python, Go, Java, Rust or PHP, on the runtimes [client packages](#client-packages) lists.
 - Studio's desktop application and embedded databases run on Windows x64.
+
+## Compatibility within 1.x
+
+An upgrade within 1.x keeps your data and your clients working. Every 1.x release:
+
+- opens the data directory any earlier 1.x release wrote, with the backups and the WAL archive it took, and answers from them as that release did;
+- keeps each database's catalog, rows, indexes, temporal history and migration history, the master database's users, grants and audit chain, and the server's certificate, whose fingerprint stays the same;
+- serves the clients of every earlier 1.x release;
+- gives a statement an earlier 1.x release accepted the same meaning and the same answer: the same rows, the same columns by name and type, and the same error code for a refusal;
+- adds statements, clauses, functions, options and system collections, but no column or field to an answer an earlier release gave, so a client's typed rows keep decoding.
+
+What an answer reports about the engine rather than your data, such as a plan, a measurement or an identifier the server generated, keeps its columns and not its values. An error's message is for people and may be reworded. A fix may refuse what a defect accepted, or correct what a defect answered, and the release notes of the release that makes it name it.
+
+Going back to an earlier 1.x release is supported only by restoring the backup taken before the upgrade, because a later release may write data an earlier one refuses to read ([roll back](upgrade.md#roll-back)). A new major may change any of this, and its release notes give the upgrade path.
+
+Plugins are outside the promise. The plugin API keeps a version of its own, and a server refuses a plugin written against another ([clients, servers and plugins](#clients-servers-and-plugins)).
+
+## Client packages
+
+Every client speaks protocol version `1`, the version Mnemic 1.x speaks ([clients, servers and plugins](#clients-servers-and-plugins)):
+
+| Client | Package | Registry | Runtimes | Protocol |
+|---|---|---|---|---|
+| [.NET](Clients/DotNet/README.md) | `Mnemic.Client.Remote`, and `Mnemic.Client.InProcess` for an embedded database | NuGet | .NET 11 | `1` |
+| [TypeScript](Clients/TypeScript/README.md) | `@mnemic/client` | npm and JSR | Node.js 22.12 or later, Bun, Deno and Cloudflare Workers | `1` |
+| [Python](Clients/Python/README.md) | `mnemic` | PyPI | CPython 3.11 or later | `1` |
+| [Go](Clients/Go/README.md) | `mnemic.io/go` | The Go module proxy | Go 1.26 or later | `1` |
+| [Java](Clients/Java/README.md) | `io.mnemic:mnemic-client` | Maven Central | Java 21 or later, and Kotlin through `io.mnemic:mnemic-client-kotlin`, built with Kotlin 2.4 and kotlinx.coroutines 1.11 | `1` |
+| [Rust](Clients/Rust/README.md) | `mnemic` | crates.io | Rust 1.88 or later | `1` |
+| [PHP](Clients/PHP/README.md) | `mnemic/client` | Packagist | PHP 8.3 or later, 64-bit | `1` |
+
+The .NET packages carry the version of the Mnemic release they come with. Every other package is released on its own, with a version of its own. Its major is the major of the Mnemic release whose protocol it speaks, 1 for Mnemic 1. Its minor and patch are its own, a feature raising the minor and a fix the patch, so its API does not break within a Mnemic major. The packages beside a client, such as its OpenTelemetry module or its code generator, are versioned by the same rule.
 
 ## One version for each format and protocol
 
-Each format and protocol Mnemic owns carries a version of its own, and Mnemic 1.0 reads and writes version `1` of each: the wire protocol, the plugin API, the database file and its storage layout, the WAL and its archive, backups, storage encryption, the catalog, vector-index data, the migration history, authentication records, audit chains, and Studio's settings. The versions are independent, so one boundary can change without the others.
+Each format and protocol Mnemic owns carries a version of its own. Mnemic 1.0 reads and writes version `1` of each:
 
-A file, a record or a message of any other version is refused rather than interpreted, and so is one whose version is missing or malformed. Mnemic never guesses at bytes another layout wrote, since reading them as its own could produce a database that looks right and is not.
+- the wire protocol and the plugin API;
+- the database file and its storage layout, the WAL and its archive, backups, and storage encryption;
+- the catalog, vector-index data and the migration history;
+- authentication records, audit chains, and Studio's settings.
+
+The versions are independent, so one boundary can change without the others.
+
+A 1.x release that changes a format writes it under a new version of that format's own marker, and keeps reading every version an earlier 1.x release wrote. The wire protocol stays at version `1` for all of 1.x.
+
+A file, a record or a message of a version no 1.x release wrote is refused rather than interpreted, and so is one whose version is missing or malformed. Mnemic never guesses at bytes another layout wrote, since reading them as its own could produce a database that looks right and is not.
 
 ## Clients, servers and plugins
 
-A client and a server both speak protocol version `1`. Every field and operation of the protocol is mandatory, and a connection does not negotiate versions or capabilities: a server answers a client of another protocol version with `PROTOCOL_VERSION_UNSUPPORTED` ([connecting](MqlReference/connecting.md)).
+A client and a server both speak protocol version `1`. Every field and operation of the protocol is mandatory, and a connection does not negotiate versions or capabilities: a server answers a client of another protocol version with [`PROTOCOL_VERSION_UNSUPPORTED`](MqlReference/errors.md#protocol_version_unsupported) ([protocol version](Protocol/connection.md#protocol-version)).
 
 A plugin declares API version `1` and implements the whole plugin interface. The server loads no plugin written against another version.
 
 ## Versions that are not Mnemic's
 
-TLS 1.2 and 1.3, the package versions of the NuGet packages and the container image, the versions an extension gives its own payloads, and the counters Mnemic keeps (commit sequence numbers, log positions, temporal revisions, key generations and archive generations) are not format versions. Neither are the schema and migration levels of your own database, which your application owns ([migrations](MqlReference/migrations.md)).
+These are not format versions: TLS 1.2 and 1.3, the versions of the client packages and the container image, and the versions an extension gives its own payloads. Neither are the counters Mnemic keeps: commit sequence numbers, log positions, temporal revisions, key generations and archive generations. Nor are the schema and migration levels of your own database, which your application owns ([migrations](MqlReference/migrations.md)).
 
 A user's password hash is strengthened to the current work factor when the user next signs in. That is security maintenance inside version `1` of the authentication record, not a change of format.
+
+## See also
+
+- [Upgrade](upgrade.md)
+- [Installation](installation.md#server-container)
+- [Clients](Clients/README.md)
+- [Release notes for 1.0.0](release-notes/1.0.0.md)

@@ -1,217 +1,395 @@
 # Transactions
 
-> **In this section** — `BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK`, failed-statement abort (the transaction becomes abort-only), first-writer-wins conflict detection, snapshot isolation, the opt-in `SERIALIZABLE` isolation tier, distributed (cross-connection) transactions.
+Run several statements as one with `BEGIN TRANSACTION` and `COMMIT`, so their writes take effect together or not at all.
 
-## Single-connection transactions
+A transaction reads one snapshot of the database, taken at `BEGIN`, and commits its writes together at `COMMIT`. A statement outside a transaction runs as a transaction of its own. The examples run in order on the [sample database](sample-database.md).
+
+Each client's way to run a transaction, and to run it again after a conflict: [.NET](../Clients/DotNet/transactions.md), [TypeScript](../Clients/TypeScript/transactions.md), [Python](../Clients/Python/transactions.md), [Go](../Clients/Go/transactions.md), [Java](../Clients/Java/transactions.md), [Rust](../Clients/Rust/transactions.md), [PHP](../Clients/PHP/transactions.md).
+
+<a id="single-connection-transactions"></a>
+<a id="syntax-7-transactions"></a>
+
+## BEGIN TRANSACTION
+
+`BEGIN TRANSACTION` opens a transaction on the session, `COMMIT` makes its writes durable together, and `ROLLBACK` discards them:
+
+```
+BEGIN TRANSACTION [ ISOLATION { SNAPSHOT | SERIALIZABLE } ]
+COMMIT
+ROLLBACK
+```
+
+Add a line to an order and take the item out of stock, as one change:
 
 ```sql
--- Minimal commit
 BEGIN TRANSACTION;
-INSERT INTO [Store].[Products] ([Id]: '...', [Name]: 'Widget', [Price]: 10);
-UPDATE [Store].[Inventory] SET ([Count]: 100) WHERE [ProductId] = '...';
-COMMIT;
 
--- Explicit rollback
+INSERT INTO [Shop].[Lines] (
+  [OrderId]: '10000000-0000-4000-8000-000000000004',
+  [Sku]: 'CMP-1102', [Quantity]: 1, [UnitPrice]: 690
+);
+UPDATE [Shop].[Products] SET ([Stock]: [Stock] - 1) WHERE [Sku] = 'CMP-1102';
+
+COMMIT;
+```
+
+Both writes are now there for every session:
+
+```sql
+FROM [Shop].[Products] WHERE [Sku] = 'CMP-1102' SELECT [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'CMP-1102' | 44 |
+
+`ROLLBACK` discards every write of the transaction:
+
+```sql
 BEGIN TRANSACTION;
-DELETE FROM [App].[Drafts] WHERE [UserId] = @userId;
+UPDATE [Shop].[Products] SET ([Stock]: 0) WHERE [Sku] = 'CMP-1101';
 ROLLBACK;
+
+FROM [Shop].[Products] WHERE [Sku] = 'CMP-1101' SELECT [Sku], [Stock];
 ```
 
-All operations between `BEGIN TRANSACTION` and `COMMIT` / `ROLLBACK` are atomic; `COMMIT` and `ROLLBACK` take no `TRANSACTION` keyword. First-writer-wins conflict detection is per page. Logical snapshot visibility does not hold a writer for the transaction's lifetime, but physical page and relocation safety can still cause bounded waits.
+Returns:
 
-Queries inside a transaction include its own inserts, updates, and deletes. This applies to ordered scans and indexed predicates as well as primary-key lookups. The access path can change while index updates remain uncommitted; filtering, ordering, and paging still apply to the transaction's current rows.
+| Sku | Stock |
+|---|---|
+| 'CMP-1101' | 30 |
 
-Lazy query results may be consumed after a successful `COMMIT`. A `ROLLBACK` instead invalidates every still-open result created in that transaction; starting or resuming its row stream then fails before another row is decoded. Drain or dispose transaction-owned results before rolling back. Completion drains reads already executing, including their nested reference lookups, before publishing the outcome. Independently started row pulls wait for that outcome; canceling a pre-decision commit reopens read admission.
-
-`ROLLBACK` reports success only after every load-bearing undo completes. If an eager index/count/catalog undo fails, the statement returns an error, clears the session transaction state, records recovery-required `ROLLBACK_CLEANUP_FAILED` in `[Mnemic].[Health]`, and refuses non-diagnostic MQL until close + reopen. Never retry work in the same process after this outcome. The same terminal-state rule applies to `COMMIT`: outcome publication and transaction disposal are both attempted, session state is cleared even when either fails, and a commit failure plus cleanup failure is preserved together under `ROLLBACK_CLEANUP_FAILED` rather than leaving a dead transaction attached to the session.
-
-Plugin/executor recursion does not create a second terminal authority. If a nested helper attempts `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION`, or `ABORT MIGRATION` while its parent statement still owns an operation on the same transaction, the child returns `TRANSACTION_COMPLETION_INSIDE_OPERATION`. This is a pre-terminal rejection: the transaction or migration remains active and no distributed outcome is published. If an ordinary nested DML error is ignored by a plugin, the parent still returns `TX_ABORTED`; for a migration, the rollback is deferred only until the parent operation exits and then the entire migration is rolled back.
-
-### Session statement ownership
-
-One `MqlExecutor` — one TCP connection or one embedded session; an embedded database opens more with `OpenSessionAsync` — is one logical session, and statements on different sessions run and commit concurrently. If multiple callers submit top-level statements to the same session at once, the executor runs them single-flight so transaction, migration, cancellation, snapshot, stage-observation, and `SET` state cannot overlap. Acquisition order between truly simultaneous callers is unspecified; await one statement before submitting the next whenever application order matters (especially around `BEGIN`, `COMMIT`, and `ROLLBACK`). A caller canceled while waiting receives the normal `Statement cancelled.` error without entering executor state.
-
-Internal same-flow statements (trigger bodies, IVM maintenance, EXPLAIN, CTE, and set-operation helpers) are reentrant and remain inside the outer execution flow. The single-flight lease ends when the `MqlResult` is returned, before a `RowsAsync` stream is drained, so consuming a slow result stream does not hold the session gate.
-
-### Isolation levels
-
-```sql
-BEGIN TRANSACTION;                          -- snapshot isolation (the default)
-BEGIN TRANSACTION ISOLATION SNAPSHOT;       -- explicit snapshot
-BEGIN TRANSACTION ISOLATION SERIALIZABLE;   -- opt-in serializable
-```
-
-`BEGIN TRANSACTION` defaults to the **snapshot conflict mode**: writers conflict first-writer-wins per page, preventing lost updates, but write skew is still possible when transactions read a shared set and write disjoint parts. Repeatable-read visibility is controlled separately by the host's opt-in `EngineOptions.SnapshotIsolation`. When enabled, every collection read in the explicit transaction observes its transaction-start snapshot (plus its own writes), for both in-process and TCP clients. This includes the target-selection read for `UPDATE`, `REPLACE`, and `DELETE`: a row committed after `BEGIN` is not eligible for mutation by that transaction. Each matching primary key appears at most once in a snapshot result, including when a concurrent update physically relocates the row. Temporal segment identity additionally includes `ValidFrom`: body and validity metadata resolve at the transaction CSN before `AS OF`, `IN BETWEEN`, or current-time filtering is applied. The same membership guarantees apply to auto-commit read statements when snapshot isolation is enabled, including temporal primary-key lookups and history ranges with lock-free reads: concurrent commits cannot add post-snapshot rows or duplicate an already observed segment. When disabled (the no-version-capture default), each read observes its own committed read window and a later statement may see a concurrent commit; the isolation clause still controls write-conflict and serializable validation behavior. A read statement still returns every row that stays committed while it runs exactly once, as PostgreSQL's `READ COMMITTED` does, outside an explicit transaction and inside one alike, and with `EngineOptions.LockFreeReads` on or off: a concurrent `UPDATE` or `REPLACE` that commits while the statement runs, and moves the row to another page or changes the value its index finds it by, neither hides the row nor returns it twice. The statement returns the row in its before image or its after image, each evaluated against its `WHERE`, so a row whose new value no longer matches can be absent. A row a concurrent statement inserts or deletes may or may not appear.
-
-While a snapshot is open, the engine keeps in memory every version it can still read, up to `EngineOptions.MaxSnapshotHistoryBytes`. A commit whose superseded versions would cross that budget fails with `SNAPSHOT_HISTORY_LIMIT` (`ResourcePressure`) and changes nothing; end long-running transactions and retry. The history is never written to the database file, so no snapshot outlives the engine process.
-
-`BEGIN TRANSACTION ISOLATION SERIALIZABLE` adds **commit-time read-set validation**: the transaction records the latest committed mutation identity of every collection it reads and re-checks it at commit. If any collection it read was written by another committed transaction, the `COMMIT` aborts with a transient `TX_CONFLICT_SERIALIZABLE` error — retry the whole transaction. With `SnapshotIsolation` enabled, a collection mutation newer than the transaction-start snapshot also conflicts even when the transaction delays its first read until after that mutation commits. This eliminates write skew among serializable transactions. Snapshot transactions pay no serializable read-set or decision-gate cost; only serializable transactions pay the validation.
-
-Validation is **collection-grain**: a serializable transaction conflicts if any write touched a collection it read, even a write to a *different* row — so a serializable read of a hot collection can be aborted by unrelated concurrent writes to it. Keep serializable transactions short and retry on `TX_CONFLICT_SERIALIZABLE` (its error class is `Conflict`, the same retry contract as `TX_CONFLICT_FWW`).
-
-### Money-transfer pattern
-
-Multi-document mutation with atomic rollback on business-rule failure:
+A read inside the transaction sees the transaction's own writes before they commit:
 
 ```sql
 BEGIN TRANSACTION;
+UPDATE [Shop].[Customers] SET ([Email]: 'chen@example.com') WHERE [Id] = 3;
 
-UPDATE [Bank].[Accounts] SET ([Balance]: 900)  WHERE [Id] = @from EXPECTED REVISION @fromRev;
-UPDATE [Bank].[Accounts] SET ([Balance]: 1100) WHERE [Id] = @to   EXPECTED REVISION @toRev;
-INSERT INTO [Bank].[Ledger] ([Id]: @txId, [From]: @from, [To]: @to, [Amount]: 100, [At]: NOW);
-
-COMMIT;
--- Any failing EXPECTED REVISION aborts the whole sequence — no partial state on disk.
+FROM [Shop].[Customers] WHERE [Id] = 3 SELECT [Name], [Email];
 ```
 
-Cannot nest transactions. Cannot begin a transaction while a migration is active, or vice versa; inside a migration the refused `BEGIN TRANSACTION` ends the migration, as any failed statement does ([migrations](migrations.md#a-failed-statement-ends-the-migration)). `ANALYZE`, `BACKUP`, `RESTORE … VERIFY`, `DEFRAGMENT`, `SHRINK`, `RECLAIM ORPHAN PAGES`, and the [DIAGRAM statements](diagrams.md#diagram-statements-stand-alone) also require no transaction or migration in flight.
+Returns:
 
-### A failed statement aborts the transaction
-
-A DML statement (`INSERT` / `UPDATE` / `REPLACE` / `DELETE` / `CANCEL VERSION`) that **fails inside an explicit transaction marks the transaction abort-only** — the PostgreSQL contract (SQLSTATE 25P02 `in_failed_sql_transaction`):
-
-```sql
-BEGIN TRANSACTION;
-INSERT INTO [App].[Items] ([Id]: 2, [Name]: 'ok');     -- staged
-INSERT INTO [App].[Items] ([Id]: 1, [Name]: 'dup');    -- Error: duplicate PK
-FROM [App].[Items];
--- Error: Current transaction is aborted — commands ignored until ROLLBACK …
-COMMIT;
--- Error: COMMIT refused — the transaction was aborted by an earlier failed
--- statement and has been rolled back. …
-```
-
-- Every statement after the failure is refused with error code `TX_ABORTED` until the transaction ends. `ROLLBACK` is the clean exit; `COMMIT` is also accepted but **acts as a rollback** and reports the refusal — it never persists partial work.
-- The rule is uniform across all DML failures (constraint violation, FK violation, type mismatch, cancellation mid-statement): there is no per-statement undo for the transaction's buffered writes, so after any failed DML the only safe exit is rolling back the whole transaction.
-- **Statement text that does not parse aborts too.** Text that fails to parse (`SYNTAX_ERROR`, or `LIMIT_EXCEEDED` / `INVALID_VALUE` from the parser) could have been any statement, a write included, so it marks the transaction abort-only exactly like a failed DML statement, over TCP and in-process alike; the writes before the typo never commit.
-- **A request the server did not run aborts too.** A client can send statements behind ones it has not seen answered, so over TCP every request the server does not run — refused because the connection's pending budget was full (`REQUEST_QUEUE_FULL`), refused by authorization, malformed, or cancelled before it started — marks the open transaction abort-only (an open migration rolls back) exactly like text that does not parse, once every request sent before it ran. The refusal's answer may arrive before the answers of earlier requests; its effect never lands before them. A `COMMIT` sent behind such a request therefore commits nothing, whatever the request was ([connecting](connecting.md#session-execution-ownership)).
-- **A transaction the session lost refuses every statement until `ROLLBACK`.** When the server rolls an idle transaction back, or the creator of a transaction the session joined ends it, the session's statements are refused with `TX_ABORTED`, naming why the transaction was lost, until its `ROLLBACK` ends the lost transaction (`COMMIT` ends it too, reporting that nothing was committed); a statement sent behind one the client has not seen answered never runs in autocommit outside the transaction it was sent into. This is a rule of TCP sessions, where idle rollback exists and statements can be pipelined.
-- **Failed reads do not abort** — a query that parses and runs but fails (unknown collection, unknown field, a type error) stages no writes, and the transaction continues. This is the one deliberate divergence from PostgreSQL, which aborts on read errors too.
-- Auto-commit DML (no explicit transaction) is unaffected: a failed statement rolls back its own implicit mini-transaction.
-- If that implicit rollback itself cannot complete an eager index/count/catalog cleanup step, the statement returns `IMPLICIT_ROLLBACK_CLEANUP_FAILED` instead of retrying. The engine becomes recovery-required: the direct `[Mnemic].[Health]` diagnostic plus rollback, migration-abort, and query-cancellation controls remain available until close + reopen.
-- If a multi-match statement failure and its rollback/disposal both fail, the returned error preserves the statement failure together with every cleanup failure. After a durable WAL commit marker, the engine never reports or attempts rollback; reopen recovery completes the committed work.
-- Structural DDL uses the same rule: an incomplete rollback/disposal is never hidden behind the original DDL error, and work past a durable commit marker is recovery-owned rather than reported as rolled back. `DROP FIELD` restores removed indexes only for an abort before that decision; recovery completes durable field and index removals together even if apply or publication fails.
-- The abort applies to the shared transaction in distributed (`JOIN TRANSACTION`) sessions too: a joiner's failed DML poisons the transaction for every bound connection, and the creator's `COMMIT` is refused.
-
-## Distributed (cross-connection) transactions
-
-`BEGIN TRANSACTION` returns the transaction's identity (`TransactionId`, a Guid) to the issuing connection. It is the one identity a client sees for the transaction: `TX_CONFLICT_SERIALIZABLE` and `DEADLOCK` messages, `[Mnemic].[Transactions]`, `[Mnemic].[Locks]` and `[Mnemic].[SlowQueries]` all name the transaction by it. A second connection of the same user can bind to the same uncommitted transaction with `JOIN TRANSACTION`:
+| Name | Email |
+|---|---|
+| 'Chen Wei' | 'chen@example.com' |
 
 ```sql
--- Connection A (creator):
-BEGIN TRANSACTION;
--- returns { TransactionId: 'b1c5…9f' }
-INSERT INTO [Store].[Orders] ([Id]: '...', [Total]: 100);
-
--- Connection B (joiner):
-JOIN TRANSACTION 'b1c5…9f';
--- returns { TransactionId: 'b1c5…9f' } like BEGIN; the answer reports
--- the session holding a joined transaction, which connection pools
--- read to reset the connection before another tenant leases it
-INSERT INTO [Store].[LineItems] ([OrderId]: '...', [Qty]: 1);
-
--- Connection A:
-COMMIT;
+ROLLBACK;
 ```
 
 ### Rules
 
-- The handle is the transaction's identity, not a secret, so joining is bound to the user that began the transaction (compared case-insensitively, as user names are): `JOIN TRANSACTION` from another user fails with `INSUFFICIENT_PRIVILEGE` and binds nothing. Sessions without a user, such as an embedded engine's executors, join each other's transactions.
-- The identity is non-empty and registered with checked uniqueness: an engine identity that is empty or already registered fails closed with `DISTRIBUTED_TRANSACTION_IDENTITY_CONFLICT` and never replaces the registered transaction.
-- Only the **creator** can issue `COMMIT` or `ROLLBACK`. A joiner's attempt is refused with `INVALID_TRANSACTION_STATE`: `"COMMIT can only be issued by the transaction creator."` or `"ROLLBACK can only be issued by the transaction creator."`
-- Any bound connection can read and write — the engine serializes concurrent ops across connections via a per-transaction lock. If a joiner statement is already queued behind the creator's `COMMIT`, `ROLLBACK`, or disconnect cleanup, it re-checks the outcome after acquiring that lock and reports the terminal message below; it never dispatches against the completed transaction, and a plugin execution interceptor is consulted only after that check, under the same lock. Waiting for this lock is part of the statement lifetime: caller cancellation, `SET STATEMENT TIMEOUT`, `CANCEL QUERY`, creator-side cancellation, and migration-drain cancellation can retire the waiter before the current owner releases the lock, and the cancelled statement never dispatches.
-- Legitimate trigger/plugin/query recursion on the same logical call chain reuses the already-owned transaction lock. That ownership is exact and flow-local; once its parent phase ends, delayed work with a captured context must queue normally and re-check the transaction outcome rather than bypass the lock.
-- A joiner disconnect detaches silently and leaves the transaction intact.
-- After the creator finishes (commit, rollback, or disconnect), any subsequent `JOIN TRANSACTION` on that handle returns `"Transaction '<id>' not found."`. An in-flight joiner's next statement reports the actual outcome with `INVALID_TRANSACTION_STATE`, and over TCP every later statement of that joiner is refused with `TX_ABORTED` naming the same outcome until the joiner's `ROLLBACK` ([a lost transaction](#a-failed-statement-aborts-the-transaction)):
-  - `"The distributed transaction was committed by the creator; no further statements may be submitted."`
-  - `"The distributed transaction was rolled back by the creator."`
-  - `"Transaction has been aborted by the creator."` (on creator disconnect)
+- `COMMIT` and `ROLLBACK` take no `TRANSACTION` keyword: `COMMIT TRANSACTION` fails with [`SYNTAX_ERROR`](errors.md#syntax_error).
+- A session holds one transaction at a time, and transactions do not nest: a second `BEGIN TRANSACTION` fails with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) and leaves the first open.
+- A transaction and a migration exclude each other, and a refused `BEGIN MIGRATION` leaves the transaction open ([migrations](migrations.md#rules)).
+- Some statements run only outside a transaction or a migration, and inside one fail with `INVALID_TRANSACTION_STATE`, such as `Cannot analyze while a transaction is active. COMMIT or ROLLBACK first.` They are the [maintenance statements](maintenance.md) other than `SET`, `SHOW` and `SET CREATEDBY`, [`ANALYZE`](analyze.md), the [diagram statements](diagrams.md#diagram-statements-stand-alone), and `MERGE MIGRATION` and `SCRIPT MIGRATION` ([MERGE MIGRATION](migrations.md#merge-migration)).
+- A read in a transaction sees its inserts, updates and deletes whatever path it takes: a key lookup, an index or an ordered scan. Filters, ordering and paging apply to the transaction's current rows.
+- A session runs one statement at a time, so send each statement of a transaction after the answer to the one before it ([session execution ownership](connecting.md#session-execution-ownership)).
 
-  Joiner retry logic can use this distinction to avoid double-applying committed work.
-- The durable WAL commit marker is the outcome boundary. If the creator's `COMMIT` returns an error after that marker because page apply or flush failed, the engine enters recovery-required quarantine and reopen recovery completes the commit. In-flight joiners still receive the **committed** terminal message; never retry that transaction as rolled back. The failed commit also remains a hole in the process's snapshot watermark, so a higher disjoint commit cannot make the incomplete page state visible as a valid snapshot before reopen.
-- The typed .NET client exposes this as `MnemicDatabase.BeginDistributedTransactionAsync()` / `JoinTransactionAsync(handle)`; the returned `TransactionHandle` is a simple record struct around the Guid.
+### Errors
 
-## See also
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | `BEGIN TRANSACTION` while a transaction is open (`A transaction is already in progress. COMMIT or ROLLBACK before starting a new one.`) or inside a migration, which ends the migration. `COMMIT` and `ROLLBACK` with none open (`No transaction in progress.`). A statement that runs only outside a transaction inside one, such as `BACKUP` (`Cannot backup while a transaction is active. COMMIT or ROLLBACK first.`). | End the open transaction or migration first, or open one. Run such a statement on its own. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | `COMMIT TRANSACTION` or `ROLLBACK TRANSACTION`, or an isolation level Mnemic does not have (`Expected SNAPSHOT or SERIALIZABLE after ISOLATION at position <n>; got 'READ'.`). | Write `COMMIT` or `ROLLBACK` alone, and name `SNAPSHOT` or `SERIALIZABLE`. |
+| [`TX_ABORTED`](errors.md#tx_aborted) | A statement failed earlier in the transaction ([a failed statement aborts the transaction](#a-failed-statement-aborts-the-transaction)). | `ROLLBACK`, then run the whole transaction again. |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | Another transaction changed or removed a row this one writes after `BEGIN`, or an open one wrote its data page first ([what a server transaction gets](#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
+| [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable) | A `SERIALIZABLE` transaction's `COMMIT` found a collection it read changed ([SERIALIZABLE](#serializable)). | Run the whole transaction again. |
+| [`SNAPSHOT_TOO_OLD`](errors.md#snapshot_too_old) | The transaction held its snapshot while later commits needed its history ([the history budget](#the-history-budget)). | `ROLLBACK`, then run the whole transaction again, shorter. |
+| [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) | A migration changed a collection's schema after `BEGIN`, and the transaction read the collection. | `ROLLBACK`, then run the whole transaction again. |
 
-- [DML](dml.md) — `EXPECTED REVISION`, `SKIP IF UNCHANGED`, `FORCE WRITE`
-- [Migrations](migrations.md) — DDL transaction context
+### Details
 
-## Detailed syntax and execution
+- `ROLLBACK` answers success only after every undo of the transaction completed. When an undo fails, `ROLLBACK` fails with [`ROLLBACK_CLEANUP_FAILED`](errors.md#rollback_cleanup_failed) and still ends the transaction. The database is then quarantined until it is reopened ([what a quarantine refuses](health.md#what-a-quarantine-refuses)), so never run the work again in place.
+- `COMMIT` ends the session's transaction even when it fails. A commit refusal together with a failed cleanup is reported as [`ROLLBACK_CLEANUP_FAILED`](errors.md#rollback_cleanup_failed), with both causes in its message.
+- A transaction whose commit reached the write-ahead log is committed, even when `COMMIT` then fails because applying its pages failed. The database refuses ordinary statements with [`COMMIT_APPLY_FAILED_AFTER_MARKER`](errors.md#commit_apply_failed_after_marker) until it is reopened, and reopening completes the commit, so never run that transaction again.
+- A trigger or plugin that runs `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` while the statement that called it still runs fails with [`TRANSACTION_COMPLETION_INSIDE_OPERATION`](errors.md#transaction_completion_inside_operation), and that statement keeps the outcome. Called from an ordinary statement, the transaction or migration stays open. Called from the `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` itself, as a plugin's hook is, that statement goes on to commit or roll back as it would have. A plugin that ignores a failed write it ran still leaves the transaction abort-only.
+- The rows of a read inside a transaction hold what the statement read: the transaction's snapshot with its writes before the statement. An embedded session can read them after `COMMIT`, while `ROLLBACK` ends them, so the next row fails with `The query stream is no longer valid because its transaction rolled back.` Read or close them before `ROLLBACK`.
+- A write can wait briefly while another statement physically changes a page it needs or moves a row to another page, which is no conflict. A write of a unique key another transaction is removing waits for that transaction's outcome ([unique indexes](indexes.md)).
 
+## What a server transaction gets
 
-<a id="syntax-7-transactions"></a>
+Every transaction on a server reads at `SNAPSHOT` by default: one snapshot of the database pinned at `BEGIN`, plus the transaction's own writes. Writers conflict first-writer-wins, so lost updates cannot happen, while write skew can:
 
-### Transactions
+| Situation | `SNAPSHOT`, the default | `SERIALIZABLE` |
+|---|---|---|
+| A read in the transaction | Sees the database as it stood at `BEGIN`, plus the transaction's own writes. A second read of a row returns what the first returned. | The same. |
+| A statement outside a transaction | Reads one snapshot of its own across every collection it reads, so it never sees half of a commit that spans two collections. | Not applicable: such a statement always runs at `SNAPSHOT`. |
+| An `UPDATE`, `REPLACE`, `DELETE` or `ON CONFLICT DO UPDATE` of a row that another transaction changed or removed and committed after `BEGIN` | Fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) before it writes anything, in a standard and a temporal collection. | The same. |
+| A write to a data page that another open transaction has written | Fails with `TX_CONFLICT_FWW` at once, even for another row on that page. | The same. |
+| Two transactions that each read the same rows and write different ones | Both commit, which can break a rule that spans the rows (write skew). Foreign-key and `CREATEDBY` references are the exception: a reference and a concurrent removal of its target never both commit ([concurrent removal](ddl.md#pitfall-a-reference-and-a-concurrent-removal-cannot-both-commit)). | The second `COMMIT` fails with [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable). |
+| A snapshot held while later commits outgrow the history budget | The snapshot's next read fails with [`SNAPSHOT_TOO_OLD`](errors.md#snapshot_too_old). Writers are never refused for it. | The same. |
+| A migration that changed a collection's schema after `BEGIN` | The transaction's next read of that collection fails with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed). | The same. |
+
+Every code in the table is of class `Conflict`. Roll the transaction back and run all of it again from `BEGIN`: read again, decide again and write again. A new transaction reads a new snapshot. Each client has a function that runs a transaction again for you ([.NET](../Clients/DotNet/transactions.md), [TypeScript](../Clients/TypeScript/transactions.md), [Python](../Clients/Python/transactions.md), [Go](../Clients/Go/transactions.md), [Java](../Clients/Java/transactions.md), [Rust](../Clients/Rust/transactions.md), [PHP](../Clients/PHP/transactions.md)).
+
+Two sessions that change one product's stock show the first-writer-wins rule:
+
+| Step | Session A | Session B |
+|---|---|---|
+| 1 | `BEGIN TRANSACTION;` | |
+| 2 | `FROM [Shop].[Products] WHERE [Sku] = 'CMP-1101' SELECT [Stock];` returns 30. | |
+| 3 | | `UPDATE [Shop].[Products] SET ([Stock]: 29) WHERE [Sku] = 'CMP-1101';` commits on its own. |
+| 4 | The same read returns 30 again: the snapshot is the one pinned at `BEGIN`. | |
+| 5 | `UPDATE [Shop].[Products] SET ([Stock]: [Stock] - 1) WHERE [Sku] = 'CMP-1101';` fails with `TX_CONFLICT_FWW`, so session B's change is not lost. | |
+| 6 | `ROLLBACK;`, then the whole transaction again: its read now returns 29. | |
+
+A statement outside a transaction is held to no snapshot: it writes the row as the last commit left it, and retries a conflict with another transaction's write itself, before it fails with [`WRITE_CONTENTION`](errors.md#write_contention) ([statements outside a transaction](#statements-outside-a-transaction)).
+
+### The history budget
+
+While a snapshot is open, the server keeps in memory every version of a document that the snapshot can still read. The databases of a process share one budget for that history: `MNEMIC_SNAPSHOT_HISTORY_BYTES` on a standalone server ([configuration](../configuration.md#standalone-server-environment)), and by default the lower of 2 GiB and 10% of the memory available to the process.
+
+A commit that would carry the history past the budget still commits. It revokes the oldest open snapshots instead, as many as it needs, and each revoked snapshot's next read fails with `SNAPSHOT_TOO_OLD`, whatever it reads:
+
+- Roll a transaction back and run it again.
+- A statement outside a transaction keeps its snapshot until its client has read every row, so a client that reads a large result slowly can receive rows and then the error. Run the statement again.
+
+Keep transactions short, and read large results promptly. The history lives only in memory, so no snapshot outlives the server process.
+
+### Schema changes
+
+A snapshot holds data, not schema, so a transaction never reads its snapshot's rows under a schema a migration published after its `BEGIN`. That read fails with `SNAPSHOT_SCHEMA_CHANGED` instead, and the transaction runs again as for any conflict.
+
+### Embedded engines
+
+An embedded engine reads snapshots by default too, and its host turns them off with `EngineOptions.SnapshotIsolation = false`, which gives each read what was committed when it ran ([.NET embedded databases](../Clients/DotNet/embedded.md#snapshot-reads)).
+
+## Isolation levels
+
+`ISOLATION` chooses what a transaction's `COMMIT` checks. Without it, a transaction reads at `SNAPSHOT`:
 
 ```sql
-BEGIN TRANSACTION;                          -- snapshot isolation (default)
-  -- multi-statement work
-COMMIT;
-ROLLBACK;
-
-BEGIN TRANSACTION ISOLATION SNAPSHOT;       -- explicit snapshot (same as bare)
-BEGIN TRANSACTION ISOLATION SERIALIZABLE;   -- opt-in serializable
-
--- distributed: BEGIN returns Guid, JOIN binds; only creator commits.
--- Both BEGIN and JOIN return { TransactionId }; every answer reports the
--- session state the issuing connection holds (connecting.md).
-BEGIN TRANSACTION;
-JOIN TRANSACTION '<guid>';
+BEGIN TRANSACTION ISOLATION SNAPSHOT;
+FROM [Shop].[Products] WHERE [Sku] = 'CMP-1101' SELECT [Sku], [Stock];
 ```
 
-The returned handle is the transaction's own non-empty identity, registered with checked uniqueness; an empty or already-registered identity returns `DISTRIBUTED_TRANSACTION_IDENTITY_CONFLICT` and never replaces a live transaction. Only the user that began the transaction can join it (`INSUFFICIENT_PRIVILEGE` otherwise).
+Returns:
 
-Distributed statements are serialized across bound connections. A joiner statement queued behind the creator's `COMMIT`, `ROLLBACK`, or disconnect cleanup observes that terminal outcome after it reaches the gate and fails with the corresponding committed/rolled-back/aborted message; it does not run against the completed transaction. The gate wait is itself cancellable by the caller token, statement timeout, `CANCEL QUERY`, creator-terminal signal, or migration drain; a cancelled waiter never dispatches and never releases a gate it did not acquire. The durable WAL commit marker is the outcome boundary: a later page-apply/flush failure may make `COMMIT` return an error and quarantine the engine, but joiners still observe **committed** because reopen recovery will finish that work. Its LSN remains a hole in the process's gap-free snapshot watermark, so a higher disjoint commit cannot make the incomplete apply a valid read cut. Never retry it as rolled back.
+| Sku | Stock |
+|---|---|
+| 'CMP-1101' | 30 |
 
-`BEGIN TRANSACTION` uses the **snapshot conflict mode** (first-writer-wins per page, prevents lost updates but NOT write skew; foreign-key and created-by references are the exception, see [concurrent removal](ddl.md#pitfall-a-reference-and-a-concurrent-removal-cannot-both-commit)). Repeatable-read visibility is the separate host option `EngineOptions.SnapshotIsolation`: when enabled, every collection read reuses the transaction-start snapshot (plus own writes), identically over in-process and TCP execution. DML target selection is part of that read contract: `UPDATE`, `REPLACE`, and `DELETE` cannot target a row committed after `BEGIN`. Each matching primary key appears at most once in a snapshot result, including when a concurrent update physically relocates the row. Temporal segment identity additionally includes `ValidFrom`; its body and validity metadata resolve at the CSN before valid-time filtering. When disabled, each statement observes its own committed read window and may see a concurrent commit. `BEGIN TRANSACTION ISOLATION SERIALIZABLE` adds commit-time read-set validation: the transaction records the latest committed mutation identity of every collection it reads and aborts the `COMMIT` with a transient `TX_CONFLICT_SERIALIZABLE` if any read collection was written under it — retry the whole transaction. With `SnapshotIsolation` enabled, a mutation newer than the transaction-start snapshot conflicts even when the first read of that collection happens after the mutation commits. Validation is collection-grain (a write to any row in a read collection conflicts), so keep serializable transactions short. The clause defaults to the engine's `DefaultIsolationLevel` (Snapshot) when omitted.
+```sql
+COMMIT;
+```
 
-Logical snapshot visibility does not hold a writer for the transaction's lifetime, but physical page and relocation safety can still cause bounded waits, and a write whose unique key another transaction is removing waits for that transaction's outcome ([unique indexes](indexes.md)).
-
-A bare DML statement runs in an implicit mini-transaction (always snapshot). A multi-row INSERT without an explicit transaction runs all its rows in one implicit mini-transaction of the session, which commits once after its last row and is retried as a whole on a transient conflict before it commits ([multi-row INSERT](dml.md#multi-row-insert)). The engine retries an implicit transaction that fails transiently while it writes or commits, before its commit marker — a write-write conflict, a deadlock victim, an expired lock wait or another transient failure — up to eight times with a jittered pause, and only then fails the statement with `WRITE_CONTENTION`. An attempt refused by another transaction it can name — one writing the data page the statement needs, one owning the index state it changes, or one whose pending removal claims a unique key it inserts — instead waits for that transaction to commit or roll back and then runs again, without spending a retry; the wait is bounded by its lock-wait deadline (`LOCK_TIMEOUT`) and shows in `[Mnemic].[Locks]`. An explicit transaction's statement that meets another transaction's page write fails with `TX_CONFLICT_FWW`. Its client sees none of these retries, which count by cause in `[Mnemic].[Metrics]` and appear in the server log ([virtual collections](system-collections.md#virtual-collections)). Multi-match UPDATE without an explicit transaction is wrapped in an implicit engine transaction — mid-iteration failures roll back all earlier mutations. If eager cleanup itself fails, retries stop with `IMPLICIT_ROLLBACK_CLEANUP_FAILED`; the direct health diagnostic plus rollback, migration-abort, and query-cancel controls remain available until close + reopen. The returned error preserves both the statement failure and every failed rollback/disposal step. A transaction whose WAL commit marker is already durable is never rolled back; reopen recovery completes its committed work. Standalone structural DDL follows the same phase-aware cleanup and error aggregation rules.
-
-**A failed DML statement aborts the transaction** (PostgreSQL 25P02 posture): after any `INSERT` / `UPDATE` / `REPLACE` / `DELETE` / `CANCEL VERSION` error inside `BEGIN TRANSACTION`, the transaction is abort-only — every further statement errors with code `TX_ABORTED` until `ROLLBACK` (the clean exit) or `COMMIT` (accepted, but it rolls back and reports the refusal; partial work never persists). Statement text that does not parse aborts the same way, and so does a TCP request the server did not run (refused over the pending budget or by authorization, malformed, or cancelled before it started), in its place in the request order; a TCP session that lost its transaction (an idle rollback, a joined transaction its creator ended) refuses every statement with `TX_ABORTED` until `ROLLBACK`. Failed *reads* that parsed do not abort — the transaction continues (the one deliberate divergence from PostgreSQL). Retry pattern: `ROLLBACK`, then re-run the whole transaction. Lazy query rows remain consumable after a successful commit. Rollback invalidates still-open rows from that transaction; starting or resuming their stream fails before another row is decoded, so drain or dispose them first. `ROLLBACK` returns success only after every load-bearing undo completes. An undo failure returns an error, clears the session transaction, records recovery-required `ROLLBACK_CLEANUP_FAILED`, and retains only the direct health diagnostic plus rollback, migration-abort, and query-cancel controls until close + reopen.
-
-A recursively invoked terminal command is not a second transaction owner. `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION`, and `ABORT MIGRATION` return `TRANSACTION_COMPLETION_INSIDE_OPERATION` when a parent statement still owns an operation on that transaction; this leaves the transaction/migration active and publishes no distributed outcome. A plugin cannot hide a nested DML failure: the parent returns `TX_ABORTED`. In a migration, cleanup is deferred only until the parent operation exits and then rolls the entire block back.
-
-## Usage pitfalls
-
-
-<a id="pitfall-cancel-a-migration-with-abort-migration-a-transaction-with-rollback"></a>
-
-### Cancel a migration with `ABORT MIGRATION`, a transaction with `ROLLBACK`
-
-`ABORT MIGRATION` cancels the in-flight migration block (and atomically reverts every catalog mutation in it — created collections vanish, dropped collections + data return, renames/indexes/enums revert, `SET CREATEDBY` reverts to the prior mode; schema level unchanged). `ROLLBACK` cancels a `BEGIN TRANSACTION` data scope, and inside a migration it aborts the migration exactly as `ABORT MIGRATION` does. `ABORT MIGRATION` outside a migration errors with `"No migration in progress."`. You don't need `ABORT MIGRATION` on a statement error inside a block — any failed or refused statement rolls the whole migration back already; `ABORT MIGRATION` is for cancelling a still-valid migration you changed your mind about.
-
-Lazy rows created inside a transaction or migration may be drained after a successful commit. Rollback is not equivalent: it invalidates every still-open row stream from that transaction, and the next row request fails before decode. Drain or dispose those results before `ROLLBACK` / `ABORT MIGRATION`. For a schema-changing ALTER, successful `COMMIT MIGRATION` atomically retains an open owner stream's schema-generation pin, so a later rewrite waits until the stream is disposed. The private catalog overlay is rebound only for each iterator call and restored before returning control; it does not leak across consumer back-pressure into a later statement.
-
-<a id="pitfall-a-failed-dml-statement-aborts-the-explicit-transaction--rollback-and-retry-the-whole-thing"></a>
-
-### A failed DML statement aborts the explicit transaction — ROLLBACK and retry the whole thing
-
-Any `INSERT` / `UPDATE` / `REPLACE` / `DELETE` / `SEAL` / `UNSEAL` / `CANCEL VERSION` that fails inside `BEGIN TRANSACTION` (constraint violation, FK violation, type mismatch, cancellation) marks the transaction **abort-only** (PostgreSQL 25P02 posture). Every later statement — including reads — errors with code `TX_ABORTED` ("Current transaction is aborted — commands ignored until ROLLBACK …") until the transaction ends. `ROLLBACK` is the clean exit; `COMMIT` is accepted but **rolls back** and reports the refusal — partial work never persists. There is no "commit the statements that worked" — the engine has no per-statement undo, so retry means `ROLLBACK` + re-run the whole transaction. Statement text that does not parse aborts the same way, since it could have been a write, and over TCP so does every request the server did not run — refused over the pending budget or by authorization, malformed, cancelled while queued — even when its answer arrives before the answers of the statements sent ahead of it. Failed *reads* that parsed do NOT abort (the one divergence from PostgreSQL); auto-commit DML outside a transaction is unaffected (its implicit mini-transaction rolls back by itself).
-
-Structural quarantine normally refuses ordinary reads as well as mutations; only a direct `[Mnemic].[Health]` query and rollback/abort/cancel/resume controls remain. A lone `WAL_FLUSH_FAILED` retains bounded queries, metadata reads, and `VERIFY DATABASE` while refusing every mutation, backup, and subscription registration (`SUBSCRIBE`, plugin channels included) until reopen. Any second quarantining fault closes those reads. In-flight append/fsync uncertainty adds `WAL_WRITE_FAILED`; incomplete post-marker page apply adds `COMMIT_APPLY_FAILED_AFTER_MARKER`, so both fail ordinary reads closed until reopen recovery. The reported domain is diagnostic scope, not permission to query unrelated collections. `PAGE_CHECKSUM` therefore closes ordinary MQL globally when reported by a live engine. `PAGE0_CHECKSUM` instead means open found no usable current-format header slot, so no live engine or health row exists to query. Repair the reported domain before resume. If an auto-commit attempt cannot finish an eager index/count/catalog undo, the engine does not retry or continue serving user reads. It returns `IMPLICIT_ROLLBACK_CLEANUP_FAILED`, retains only the direct `FROM [Mnemic].[Health]` diagnostic plus rollback, migration-abort, and query-cancel controls, and requires close + reopen; `ALTER ENGINE RESUME` cannot clear this recovery-required fault.
-
-The same fail-closed rule applies to an explicit `ROLLBACK` and to connection or transaction disposal. If any eager-state undo fails, `ROLLBACK` returns an error instead of false success, clears the session transaction, records `ROLLBACK_CLEANUP_FAILED`, and retains only the direct health diagnostic plus rollback, migration-abort, and query-cancel controls until close + reopen. Do not retry the transaction in that process image. `COMMIT` also clears the session after terminal cleanup even when disposal or distributed-outcome publication fails. A primary commit refusal plus cleanup failure is returned as `ROLLBACK_CLEANUP_FAILED` with both causes preserved; the session never remains attached to the completed transaction.
-
-Plugin/executor recursion cannot own a second terminal transition. A nested `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION`, or `ABORT MIGRATION` attempted while the parent still owns an operation returns `TRANSACTION_COMPLETION_INSIDE_OPERATION`; it does **not** clear the session, publish a distributed outcome, or end the migration. If a plugin ignores an ordinary nested DML error, the parent still returns `TX_ABORTED`. Inside a migration, rollback waits only for the parent operation to exit and then destroys the whole migration; the ignored child error cannot become success.
-
-For a distributed transaction, "the statement was submitted before the creator's `COMMIT` returned" does not guarantee it runs first. Statements from all bound connections serialize on one transaction gate. A joiner queued behind the creator's terminal operation receives the accurate committed / rolled-back / creator-disconnected outcome without executing. Treat that result as terminal; do not resubmit the statement against the old handle. The durable WAL marker is the commit boundary: even when a later page-apply/flush failure makes the creator's `COMMIT` return an error and quarantines the engine, joiners receive the committed outcome because reopen recovery will finish the work. Retrying it as rolled back can double-apply the transaction. The recovery-owned commit also remains a hole in the process's snapshot watermark; a later disjoint commit cannot make that incomplete page state a valid read cut before reopen. Same-flow trigger/plugin/query recursion may reuse the already-owned distributed transaction gate, but delayed work cannot: ownership is exact and flow-local, retired before release, and stale captured work queues normally and re-checks the terminal outcome.
-
-Distributed handles are checked non-empty identities. If `DISTRIBUTED_TRANSACTION_IDENTITY_CONFLICT` is returned, no registry entry was published or replaced; treat it as an engine identity fault, not as a handle that can be retried with `JOIN TRANSACTION`.
+| Level | What it gives | What it costs |
+|---|---|---|
+| `SNAPSHOT`, the default | The table in [what a server transaction gets](#what-a-server-transaction-gets): one snapshot, first-writer-wins, no lost updates. | Write skew is possible. |
+| `SERIALIZABLE` | Everything `SNAPSHOT` gives, and no write skew between serializable transactions. | `COMMIT` can fail with `TX_CONFLICT_SERIALIZABLE`, also for a write to another row of a collection it read. |
 
 <a id="pitfall-isolation-serializable-can-abort-commit--always-retry-the-whole-transaction"></a>
 
-### `ISOLATION SERIALIZABLE` can abort `COMMIT` — always retry the whole transaction
+### SERIALIZABLE
 
-`BEGIN TRANSACTION` defaults to snapshot isolation, which does NOT prevent write skew (two transactions each read a shared invariant and write disjoint parts — both commit, the invariant breaks). Referential integrity is not exposed to it: a reference and a concurrent removal of its target cannot both commit. `BEGIN TRANSACTION ISOLATION SERIALIZABLE` fixes that by validating its read-set at commit, but the price is that `COMMIT` can fail with a transient `TX_CONFLICT_SERIALIZABLE` (error class `Conflict`). Callers MUST be idempotent across retries and re-run the whole transaction (re-read, re-decide, re-write) — exactly the same retry contract as `TX_CONFLICT_FWW`. Two extra traps: (1) validation is **collection-grain**, so a serializable transaction aborts if *any* row in a collection it read was written — even a row it didn't touch; a serializable read of a hot collection can be aborted by unrelated concurrent writes, so keep serializable transactions short. (2) Serializable is opt-in only — a bare `BEGIN TRANSACTION` (or any implicit single-statement write) is snapshot and gives no write-skew protection. (3) When the host enables `SnapshotIsolation`, delaying the first read does not adopt a concurrent writer's newer state: the read still uses the transaction-start snapshot and `COMMIT` conflicts if that collection changed after the snapshot. Do not treat a late read as a way to refresh a serializable transaction.
+`ISOLATION SERIALIZABLE` checks the transaction's reads at `COMMIT`. The transaction records each collection it reads, and its `COMMIT` fails with `TX_CONFLICT_SERIALIZABLE` when another transaction committed a write to one of them after the transaction's snapshot:
+
+```sql
+BEGIN TRANSACTION ISOLATION SERIALIZABLE;
+
+FROM [Shop].[Products] WHERE [Sku] IN ('CMP-1101', 'CMP-1102') SELECT [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'CMP-1101' | 30 |
+| 'CMP-1102' | 44 |
+
+```sql
+UPDATE [Shop].[Products] SET ([Stock]: 0) WHERE [Sku] = 'CMP-1101';
+COMMIT;
+```
+
+No other session wrote `[Shop].[Products]` meanwhile, so the `COMMIT` succeeds. Two sessions that each keep one of the two products in stock show the write skew this prevents:
+
+| Step | Session A | Session B |
+|---|---|---|
+| 1 | `BEGIN TRANSACTION ISOLATION SERIALIZABLE;` and the read above: both products are in stock. | `BEGIN TRANSACTION ISOLATION SERIALIZABLE;` and the same read. |
+| 2 | `UPDATE [Shop].[Products] SET ([Stock]: 0) WHERE [Sku] = 'CMP-1101';` and `COMMIT;` succeed. | |
+| 3 | | `UPDATE [Shop].[Products] SET ([Stock]: 0) WHERE [Sku] = 'CMP-1102';` succeeds, and `COMMIT;` fails with `TX_CONFLICT_SERIALIZABLE`. |
+
+At `SNAPSHOT`, session B's `COMMIT` succeeds too, and both products are out of stock, which neither session meant.
+
+- The check is per collection. A write by another transaction to any row of a collection the transaction read fails its `COMMIT`, also when the transaction never read that row. Keep serializable transactions short, and read hot collections only where the rule needs them.
+- A write committed after the transaction's snapshot fails the `COMMIT` also when the transaction reads the collection after that write committed: the read still sees the snapshot, and a late read refreshes nothing.
+- Only serializable transactions pay for the check.
+
+## Statements outside a transaction
+
+A statement sent outside `BEGIN TRANSACTION` runs as a transaction of its own, which commits when the statement succeeds and rolls back when it fails. What its reads see is in [what a server transaction gets](#what-a-server-transaction-gets):
+
+```sql
+UPDATE [Shop].[Products] SET ([Stock]: [Stock] + 10) WHERE [Sku] = 'HOM-3002';
+
+FROM [Shop].[Products] WHERE [Sku] = 'HOM-3002' SELECT [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'HOM-3002' | 10 |
+
+- A write that matches many rows, and a [multi-row INSERT](dml.md#multi-row-insert), is one transaction: a failure at the tenth row rolls back the first nine.
+- A write retries a transient failure before it commits: a write-write conflict, a deadlock victim, an expired lock wait. It runs up to nine times in all, and then fails with [`WRITE_CONTENTION`](errors.md#write_contention). Its client sees none of the retries.
+- Each pause between two attempts is random, from 1 ms up to a ceiling that doubles after each failed attempt: 2 ms after the first, 4 ms after the second, and 256 ms after the eighth.
+- A write that another open transaction holds up, by writing the page it needs, owning the index state it changes or removing a unique key it inserts, waits for that transaction to commit or roll back and runs again, without spending a retry. `[Mnemic].[Locks]` shows the wait. It lasts at most the lock timeout, 30,000 ms by default ([limits](../configuration.md#limits-and-background-work)), and past it the statement fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout).
+- The retries count by cause in `[Mnemic].[Metrics]` and appear in the server log ([virtual collections](system-collections.md#virtual-collections)).
+- A statement inside `BEGIN TRANSACTION` retries nothing: its conflict fails the statement with `TX_CONFLICT_FWW`, and the transaction runs again from `BEGIN`.
+- When the rollback of a failed statement cannot complete, the statement fails with [`IMPLICIT_ROLLBACK_CLEANUP_FAILED`](errors.md#implicit_rollback_cleanup_failed) instead of retrying, and the database is quarantined until it is reopened, as after a failed `ROLLBACK` ([what a quarantine refuses](health.md#what-a-quarantine-refuses)). A statement whose commit reached the write-ahead log is never rolled back, and reopening completes it.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`WRITE_CONTENTION`](errors.md#write_contention) | A write met a transient failure in each of its nine attempts. | Wait a moment and run the statement again. |
+| [`LOCK_TIMEOUT`](errors.md#lock_timeout) | A write waited for another open transaction past the lock timeout. | Run the statement again once that transaction ends, and keep transactions short. |
+| [`SNAPSHOT_TOO_OLD`](errors.md#snapshot_too_old) | Later commits revoked the snapshot of a read whose rows the client had not read yet, which can arrive after rows ([the history budget](#the-history-budget)). | Run the statement again, and read its rows promptly. |
+| [`IMPLICIT_ROLLBACK_CLEANUP_FAILED`](errors.md#implicit_rollback_cleanup_failed) | The rollback of a failed statement could not complete, and the database is quarantined. | Reopen the database before you run the statement again ([what a quarantine refuses](health.md#what-a-quarantine-refuses)). |
+
+<a id="pitfall-a-failed-dml-statement-aborts-the-explicit-transaction--rollback-and-retry-the-whole-thing"></a>
+
+## A failed statement aborts the transaction
+
+A write that fails inside a transaction makes the transaction abort-only: every later statement fails with [`TX_ABORTED`](errors.md#tx_aborted) until `ROLLBACK`, and nothing of the transaction commits. It is PostgreSQL's rule, SQLSTATE `25P02`:
+
+```sql
+BEGIN TRANSACTION;
+INSERT INTO [Shop].[Customers] (
+  [Id]: 4, [Name]: 'Dana Ek', [Country]: 'SE', [Since]: '2026-04-01'
+);
+```
+
+```sql
+-- fails with UNIQUE_VIOLATION
+INSERT INTO [Shop].[Customers] (
+  [Id]: 1, [Name]: 'Ada again', [Country]: 'SE', [Since]: '2026-04-01'
+);
+```
+
+```sql
+-- fails with TX_ABORTED
+FROM [Shop].[Customers] WHERE [Id] = 4 SELECT [Name];
+```
+
+```sql
+-- fails with TX_ABORTED
+COMMIT;
+```
+
+The `COMMIT` rolled the transaction back (`COMMIT refused — the transaction was aborted by an earlier failed statement and has been rolled back.`), so the first insert is gone too:
+
+```sql
+FROM [Shop].[Customers] WHERE [Id] = 4 SELECT [Name];
+```
+
+Returns:
+
+| Name |
+|---|
+
+- Each refused statement reads `Current transaction is aborted — commands ignored until ROLLBACK (or COMMIT, which rolls back).`, followed by the first failure.
+- `ROLLBACK` is the clean exit, and a `COMMIT` such as the one above ends the transaction the same way, with an error.
+- Any failure of a write counts: a constraint or foreign-key violation, a type mismatch, a cancellation while it ran. The server cannot undo one statement of a transaction, so the only safe exit is to roll all of it back.
+- Statement text that does not parse aborts the transaction too, with [`SYNTAX_ERROR`](errors.md#syntax_error) or a parser's [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) or [`INVALID_VALUE`](errors.md#invalid_value), since it could have been a write.
+- Over a connection, a request the server did not run aborts the transaction in its place among the requests: one refused over the pending budget or by authorization, one malformed and one cancelled before it ran ([requests the session does not run](connecting.md#requests-the-session-does-not-run)).
+- A session that lost its transaction refuses its statements with `TX_ABORTED`, naming why, until `ROLLBACK` ([a transaction the session lost](connecting.md#a-transaction-the-session-lost)). After the server rolled back a transaction left idle too long, every statement gets it. After the creator of a joined transaction ended it, the joiner's next statement fails with `INVALID_TRANSACTION_STATE`, naming the outcome, and each later one with `TX_ABORTED` ([JOIN TRANSACTION](#join-transaction)).
+- A read that parses and fails, such as one that fails with [`COLLECTION_NOT_FOUND`](errors.md#collection_not_found) or [`UNKNOWN_FIELD`](errors.md#unknown_field), writes nothing and leaves the transaction open. Here Mnemic differs from PostgreSQL, which aborts the transaction after a failed read too.
+- A failed write of a session that [joined](#join-transaction) the transaction aborts it for every session bound to it, and the creator's `COMMIT` fails with `TX_ABORTED`.
+- A statement outside a transaction rolls back only itself.
+
+A `COMMIT` that answers success committed the transaction. A `COMMIT` that does not commit it fails: with `TX_ABORTED` for an abort-only or lost transaction, with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) when no transaction is open or the session only joined it, and with a `Conflict` code when it met a conflicting transaction. Over a connection, the error's [session state](../Protocol/requests.md#session-state) says whether the session still holds the transaction ([pipelining and transactions](../Protocol/requests.md#pipelining-and-transactions)).
+
+<a id="distributed-cross-connection-transactions"></a>
+
+## JOIN TRANSACTION
+
+`JOIN TRANSACTION` binds a second session of the same user to an open transaction, so several connections write one transaction that commits once:
+
+```
+JOIN TRANSACTION { @<id> | '<id>' }
+```
+
+The answer to `BEGIN TRANSACTION` carries the transaction's identity, a `GUID` ([MqlOk](../Protocol/requests.md#mqlok)). A second connection joins with that identity, bound as a `GUID` [parameter](parameters.md) or written as a quoted literal, and only the creator commits:
+
+| Step | Connection A, the creator | Connection B, the joiner |
+|---|---|---|
+| 1 | `BEGIN TRANSACTION;` answers with the transaction's identity. | |
+| 2 | `INSERT INTO [Shop].[Orders] ([Id]: '10000000-0000-4000-8000-000000000005', [CustomerId]: 2);` | |
+| 3 | | `JOIN TRANSACTION @id;`, with `@id` bound to that identity, answers with the same identity. |
+| 4 | | `INSERT INTO [Shop].[Lines] ([OrderId]: '10000000-0000-4000-8000-000000000005', [Sku]: 'HOM-3002', [Quantity]: 1, [UnitPrice]: 290);` |
+| 5 | `COMMIT;` commits both inserts. | |
+
+### Rules
+
+- The identity names the transaction everywhere a client sees it: in `TX_CONFLICT_SERIALIZABLE` and `DEADLOCK` messages, and in `[Mnemic].[Transactions]`, `[Mnemic].[Locks]` and `[Mnemic].[SlowQueries]`.
+- Only the user who began the transaction can join it. The identity is no secret, so another user's `JOIN TRANSACTION` fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) and binds nothing. Sessions without a user, such as an embedded engine's, join each other's transactions.
+- Only the creator runs `COMMIT` or `ROLLBACK`, and a joiner's fails with `INVALID_TRANSACTION_STATE`. Every bound session reads and writes, one statement at a time across them.
+- A joiner that disconnects leaves the transaction as it is.
+- Once the creator commits, rolls back or disconnects, a joiner's next statement fails with `INVALID_TRANSACTION_STATE`, naming the outcome, and over a connection each later one fails with `TX_ABORTED` until the joiner's `ROLLBACK`:
+  - `The distributed transaction was committed by the creator; no further statements may be submitted.`
+  - `The distributed transaction was rolled back by the creator.`
+  - `Transaction has been aborted by the creator.`, when the creator disconnected.
+
+  Use the outcome to decide whether to run the work again, so committed work is not applied twice.
+- A `JOIN TRANSACTION` of a transaction that has ended, or never existed, fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object) (`Transaction '<id>' not found.`).
+- The joined answer reports that the session holds a joined transaction, which a connection pool reads to reset the connection before it leases it again ([session state](../Protocol/requests.md#session-state)).
+- Each client exposes the identity and the join: [.NET](../Clients/DotNet/transactions.md#distributed-transactions), [TypeScript](../Clients/TypeScript/transactions.md#distributed-transactions), [Python](../Clients/Python/transactions.md#distributed-transactions), [Go](../Clients/Go/transactions.md#distributed-transactions), [Java](../Clients/Java/transactions.md#distributed-transactions), [Rust](../Clients/Rust/transactions.md#distributed-transactions), [PHP](../Clients/PHP/transactions.md#distributed-transactions).
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | The parameter is not a `GUID`, as text holding the identity is not. | Bind the identity as a `GUID`, or write it as a quoted literal. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | The parameter is NULL. | Bind the identity `BEGIN TRANSACTION` returned. |
+| [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter) | The parameter is not bound. | Bind it. |
+| [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | Another user began the transaction. | Join as the user who began it. |
+| [`UNKNOWN_OBJECT`](errors.md#unknown_object) | No open transaction has the identity, as after it ended (`Transaction '<id>' not found.`). | Join an open transaction, with the identity its `BEGIN TRANSACTION` answered. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | The session already holds a transaction or a migration, or a joiner runs `COMMIT` or `ROLLBACK` (`COMMIT can only be issued by the transaction creator.`). | Join from a session without a transaction or migration, and commit from the creator. |
+| [`DISTRIBUTED_TRANSACTION_IDENTITY_CONFLICT`](errors.md#distributed_transaction_identity_conflict) | The engine produced an empty or already registered identity, and registered nothing. | It is an engine fault, not a handle to join again ([engine faults](errors.md#engine-faults)). |
+
+### Details
+
+- Statements of the bound sessions run one at a time, in the order they reach the transaction. A statement sent before the creator's `COMMIT` answered is not sure to run before it: a joiner's statement queued behind the creator's `COMMIT`, `ROLLBACK` or disconnect gets that outcome's message and never runs.
+- A statement's wait for its turn can be cancelled like the statement: by its caller, `SET STATEMENT TIMEOUT`, `CANCEL QUERY`, the creator's end or a migration's drain. A cancelled statement never runs.
+- A trigger, plugin or nested query of a statement that holds the transaction's turn runs in that turn. Work it leaves to run later waits for a turn of its own, and checks first whether the transaction ended.
+- The transaction is committed once its commit reached the write-ahead log. When the creator's `COMMIT` then fails because applying the pages failed, joiners still get the committed outcome, since reopening the database completes the commit: never run that work again as if it rolled back.
+
+## Common mistakes
+
+<a id="pitfall-cancel-a-migration-with-abort-migration-a-transaction-with-rollback"></a>
+
+### Mixing up ABORT MIGRATION and ROLLBACK
+
+`ABORT MIGRATION` ends a migration and `ROLLBACK` a transaction, so an `ABORT MIGRATION` meant for a transaction fails with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) (`No migration in progress.`) and leaves the transaction open. End a transaction with `ROLLBACK`, and a migration as [ABORT MIGRATION](migrations.md#abort-migration) says.
+
+### Committing the statements that worked
+
+A transaction with a failed write commits nothing: `COMMIT` rolls it back and fails with `TX_ABORTED`. Roll back and run the whole transaction again ([a failed statement aborts the transaction](#a-failed-statement-aborts-the-transaction)).
+
+### Running only the COMMIT again
+
+A conflict at `COMMIT` means the transaction decided on data that changed. Run the whole transaction again from `BEGIN`, so it reads what changed, not only its `COMMIT` ([SERIALIZABLE](#serializable)).
+
+### Holding a transaction open while you wait
+
+A transaction that waits on a person or a slow service keeps its snapshot, so later commits can revoke it with `SNAPSHOT_TOO_OLD`, and the server rolls back a transaction left idle past its limit ([idle limits](../Protocol/connection.md#idle-limits)). Gather what you need from the person or the service first, then open the transaction, read again and write, in one short go ([the history budget](#the-history-budget)).
 
 <a id="pitfall-wal-transaction-sequence-corruption-is-not-retryable"></a>
 
-### WAL transaction-sequence corruption is not retryable
+### Running statements again after a WAL structure fault
 
-Recovery that finds an impossible transaction structure in a checksum-valid WAL fails the open with a message naming the defect ([WAL transaction structure](errors.md#wal-transaction-structure)). Do not retry statements or resume the engine in place. Preserve the files for diagnosis.
+An open that finds an impossible transaction structure in a write-ahead log whose checksums are valid fails with a message that names the defect and no code of its own ([WAL transaction structure](errors.md#wal-transaction-structure)). Do not run statements or resume the engine in place. Keep the files for diagnosis.
 
-`TRANSACTION_LIFECYCLE_OBSERVER_FAILED` is a health-only structural signal raised when a rollback-completed or settled observer fails after the transaction outcome is authoritative; the engine quarantines because lifecycle ownership may remain retained.
+## See also
 
-The `CHECK_REGISTRY_*_OWNER_*` and `SCHEMA_BARRIER_PUBLICATION_ACQUISITION_MISSING` catalog entries are `ContractViolation` signals for missing durable collection or schema-generation ownership during DDL publication. They are engine defects, not invalid CHECK expressions or retryable catalog conflicts.
+- [Insert, update and delete](dml.md) — `EXPECTED REVISION`, `SKIP IF UNCHANGED` and `FORCE WRITE`
+- [Migrations](migrations.md) — schema changes in a transaction of their own
+- [Sessions](connecting.md#session-execution-ownership) — one statement at a time, and the requests a session does not run
+- [Errors](errors.md) — every code, and whether to retry it

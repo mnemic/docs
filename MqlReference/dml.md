@@ -1,851 +1,1104 @@
-# DML — INSERT, UPDATE, REPLACE, DELETE, SEAL, UNSEAL, CANCEL VERSION
+# Insert, update and delete
 
-> **In this section** — every data-modifying statement, plus the concurrency-control modifiers (`EXPECTED REVISION`, `SKIP IF UNCHANGED`, `FORCE WRITE`).
+Add, change and remove documents with `INSERT`, `UPDATE`, `REPLACE` and `DELETE`, and guard each write with a revision check.
 
-## INSERT
+A write names its collection and its documents as [document literals](document-literals.md), `[Field]: value` pairs, and answers with the number of documents it changed, or with the rows `RETURNING` names. The examples run in order on the [sample database](sample-database.md). If you know SQL:
 
-```
-INSERT INTO [Namespace].[Collection]
-  [SUBTYPE [discriminator_value]]
-  ([Field]: value | DEFAULT, ...)
-  | ( ([Field]: value | DEFAULT, ...) [<row clauses>], ... )
-  [FORCE ID]
-  [VALID FROM <instant> [TO <instant>]]
-  [ON CONFLICT [(target)] (DO NOTHING | DO UPDATE SET (...))]
-  [CREATEDAT <instant>]
-  [CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>]
-  [RETURNING ...]
-```
+- There is no `VALUES` list and no `INSERT … SELECT`, and both fail with [`SYNTAX_ERROR`](errors.md#syntax_error). An `INSERT` lists its documents, up to 1,000, and to copy rows you read them and insert them.
+- `REPLACE` is not MySQL's `REPLACE INTO`: it overwrites documents a `WHERE` matches and never inserts. Insert or update with [`INSERT … ON CONFLICT`](#insert--on-conflict-upsert).
+- `UPDATE` and `DELETE` need a `WHERE`, or `CONFIRM UPDATE ALL` and `CONFIRM DELETE ALL` to change every document.
 
-> **Clause order is fixed.** Every clause is optional, and those present follow the order above: `SUBTYPE`, the document or the row list, `FORCE ID`, `VALID`, `ON CONFLICT`, `CREATEDAT`, `CREATEDBY`, `RETURNING`. `<row clauses>` are `[VALID FROM <instant> [TO <instant>]] [CREATEDAT <instant>] [CREATEDBY ...]`, in that order. The parser rejects any other ordering, such as `VALID FROM` before `FORCE ID`. Each `<instant>` is an ISO-8601 string literal, `NOW`, an `@parameter` or an [instant expression](#instant-expressions-in-writes).
-
-> **One INSERT lists up to 1,000 documents, in parentheses.** `INSERT INTO [Ns].[C] (([Id]: 1), ([Id]: 2))` inserts both; the bare `([Id]: 1), ([Id]: 2)` is a syntax error. Every clause after the list belongs to the statement and applies to each row that names no clause of its own ([multi-row INSERT](#multi-row-insert)). A `VALUES` list and `INSERT … SELECT` / `INSERT … FROM` are parse errors; to copy rows from a query, read them and insert them.
-
-> **`NOW` is statement-pinned.** Every `NOW` inside one statement resolves to the same instant (the SQL Server / PostgreSQL `CURRENT_TIMESTAMP` convention): all fields of one INSERT store one timestamp, and an UPDATE / REPLACE matching many rows stamps every row with the same statement timestamp — not a per-row clock read.
+This page's examples also need:
 
 ```sql
--- Simple insert
-INSERT INTO [Store].[Products] (
-  [Id]: '550e8400-e29b-41d4-a716-446655440000',
-  [Name]: 'Widget',
-  [Price]: 29.99,
-  [Active]: TRUE
+BEGIN MIGRATION 1;
+
+SET CREATEDBY EXTERNAL 64;
+ALTER COLLECTION [Shop].[Reviews] SET CREATEDBY TRUE;
+
+CREATE COLLECTION [Shop].[Tickets] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY AUTOINCREMENT,
+  [Subject] STRING NOT NULL,
+  [Status] STRING NOT NULL DEFAULT 'open'
 );
 
--- With nested objects and arrays
-INSERT INTO [Facility].[Hubs] (
-  [Id]: '...',
-  [Name]: 'Hub One',
-  [Location]: ([City]: 'Boston', [Zip]: '02101'),
-  [Connectors]: [
-    ([Type]: 'CCS', [Power]: 150),
-    ([Type]: 'CHAdeMO', [Power]: 50)
-  ]
-);
+CREATE UNIQUE INDEX ON [Shop].[Customers] ([Email]);
 
--- Temporal insert with validity period (temporal collections only).
--- VALID FROM/TO on non-temporal collections is rejected with an error.
--- A bound at '0001-01-01T00:00:00Z' is INVALID_VALUE: tick zero marks absent
--- or open-ended validity metadata (the same applies to DELETE ... AT,
--- CANCEL VERSION AT, and UPDATE PREVIOUS VALID TO).
-INSERT INTO [HR].[Contracts] ([Id]: '...', [Salary]: 75000)
-VALID FROM '2024-01-01T00:00:00Z' TO '2024-12-31T23:59:59Z';
-
--- Temporal insert starting now (open-ended)
-INSERT INTO [HR].[Contracts] ([Id]: '...', [Salary]: 80000)
-VALID FROM NOW;
-
--- Polymorphic insert (required on polymorphic collections)
-INSERT INTO [Fleet].[Vehicles] SUBTYPE [car] (
-  [Id]: '...', [Make]: 'Toyota', [Year]: 2024, [Doors]: 4, [Sunroof]: TRUE
-);
-
--- Polymorphic insert with nested polymorphic sub-document
-INSERT INTO [App].[Items] (
-  [Id]: '...',
-  [Component]: SUBTYPE [Solar] ([Power]: 100, [Efficiency]: 0.22)
-);
-
--- Explicit PK on auto-increment collection (data migration)
-INSERT INTO [HR].[Employees] ([Id]: 999, [Name]: 'Imported') FORCE ID;
-
--- Row-independent expressions in value positions (functions, CASE,
--- arithmetic, unary minus) are evaluated at insert time
-INSERT INTO [Store].[Products] (
-  [Id]: '...', [Name]: UPPER('widget'), [Stock]: - 5
-);
+COMMIT MIGRATION;
 ```
 
-### Multi-row INSERT
-
-An INSERT may list several documents where the single-document form has one: a row list in parentheses, its rows separated by commas, `INSERT INTO [Ns].[C] ((…), (…))`. A list of one row is allowed. The statement has the outcome of one single-document INSERT per row, executed in row order, all in one transaction:
-
-- **The statement's clauses apply to every row.** One `SUBTYPE` (a statement inserts one subtype; send a statement per subtype), one `FORCE ID`, one `ON CONFLICT` action and one RETURNING list cover all the rows, and the statement's validity window, `CREATEDAT` and `CREATEDBY` are every row's defaults; `NOW`, the default `CREATEDAT` and the default `VALID FROM` are the statement's one instant.
-- **A row may name its own revision metadata.** After its document, inside the list, a row may name `VALID FROM <instant> [TO <instant>]`, `CREATEDAT <instant>` and `CREATEDBY ...`, spelled and ordered as the statement's clauses; each replaces the statement's for that row. The validity window is replaced as a whole, so a row naming `VALID FROM` alone is open-ended whatever the statement's `TO`. On an attributed collection a statement whose rows all name `CREATEDBY` needs none of its own; when it names none, a row naming none is refused as its single INSERT would be. Row `n` then behaves as its single INSERT with those clauses, so `DO UPDATE` writes the row's timestamp and actor and `DO NOTHING` keeps the existing row's. A row's clauses are resolved and checked when its document is admitted — a missing parameter, a value that names no instant, tick zero, an inverted window, a window on a standard collection, `VALID TO` beside `DO UPDATE`, an actor the collection's attribution refuses — so their refusal starts with `INSERT row <n>: `; those of a list's only row are the statement's. An instant that reads a field is `INVALID_STATEMENT`, as everywhere in a write.
-- **Rows are written in document order, and each sees the earlier ones.** A later document may reference an earlier one through a foreign key. A later document that repeats an earlier one's primary key or UNIQUE value violates it (`UNIQUE_VIOLATION`); with `ON CONFLICT` it conflicts with the earlier row instead: `DO NOTHING` skips it and `DO UPDATE` updates the row the earlier document wrote, `EXCLUDED` reading the later document. On a temporal collection a later version of the same key splices the timeline the earlier one started.
-- **Triggers and maintenance run per row.** Each row's BEFORE triggers, write, incremental view maintenance and AFTER triggers complete before the next row starts, as for a multi-row UPDATE ([triggers](triggers.md#timing-and-validation)).
-- **RETURNING yields one row per document, in document order** — the inserted row, or for a conflict the row `DO NOTHING` found or `DO UPDATE` produced. A polymorphic `RETURNING *` lists every subtype's fields, as a multi-row UPDATE's does. Without RETURNING the affected count is the sum of the rows': `DO NOTHING` rows count zero.
-- **All or nothing.** Every document is admitted (defaults, generated `SEQUENTIAL` keys, expressions, field, NOT NULL, enum and CHECK validation) before the first is written, so a statement refused at admission writes nothing; an auto-increment key is assigned at its row's write, as for a single INSERT. A refusal of any row rolls back every row of the statement, with its triggers' effects; inside `BEGIN TRANSACTION` it aborts the transaction, as every failed DML statement does ([transactions](transactions.md#a-failed-statement-aborts-the-transaction)). The error keeps the single statement's code and its message starts with `INSERT row <n>: `, `n` counting the documents from 1 ([errors](errors.md#multi-row-insert-refusals-name-their-row)).
-- **Outside a transaction the statement is one implicit transaction.** It commits once, after its last row, with one durability barrier, and appends to the data page the session's previous statement left open, as single-row statements do. A transient conflict before the commit retries the whole statement; a row of an `ON CONFLICT` statement that loses its insert race to a concurrently committed row fails the statement with `UNIQUE_VIOLATION`, as an UPSERT inside a transaction does, instead of re-probing. A cancellation before the commit rolls every row back; one after it reports the committed statement.
-
-```sql
--- Three orders, one round trip, one commit
-INSERT INTO [Sales].[Orders] (
-  ([Id]: 1, [Customer]: 'A', [Total]: 10),
-  ([Id]: 2, [Customer]: 'B', [Total]: 20),
-  ([Id]: @id3, [Customer]: @customer3, [Total]: @total3)
-)
-RETURNING [Id], [Meta].[CreatedAt];
-
--- Idempotent import: rows whose key already exists are skipped
-INSERT INTO [App].[Items] (([Id]: 1, [Name]: 'a'), ([Id]: 2, [Name]: 'b'))
-ON CONFLICT DO NOTHING;
-
--- Imported rows keep their source creation times and actors; the
--- last row takes the statement's actor and NOW
-INSERT INTO [App].[Items] (
-  ([Id]: 1, [Name]: 'a') CREATEDAT @created1,
-  ([Id]: 2, [Name]: 'b') CREATEDAT '2024-06-20T06:28:08Z' CREATEDBY 22,
-  ([Id]: 3, [Name]: 'c')
-)
-CREATEDBY 2;
-
--- Imported versions, each with its own validity window
-INSERT INTO [Sales].[Prices] (
-  ([Sku]: 'A1', [Price]: 10) VALID FROM '2024-01-01T00:00:00Z' TO '2024-07-01T00:00:00Z',
-  ([Sku]: 'A1', [Price]: 12) VALID FROM '2024-07-01T00:00:00Z'
-);
-```
-
-A statement lists at most 1,000 documents (`LIMIT_EXCEEDED` when it is parsed), binds at most 65,535 parameters and holds at most 65,536 tokens, as every statement does ([syntax](syntax.md#strings)), so a parameterized row clause such as `CREATEDAT @c0` costs its row one parameter and two tokens, and its documents' encoded bodies total at most 16 MiB (`LIMIT_EXCEEDED` before any row is written). Static `EXPLAIN INSERT` admits every row with the clauses it names and reports the count in `EstimatedRows` and `Notes`.
-
-**Value expressions** — a value position accepts any row-independent expression (function calls, `CASE`, arithmetic, `@parameters`, `NOW`); it is evaluated once at insert time and the result stored. Field references (`[Other] + 1`) are rejected with an error — there is no existing row to read from on the insert path (use `UPDATE … SET` for row-derived values).
-
-Assignment expressions may start with a literal or parameter, such as `([Qty]: 1 + @delta)`, without parentheses around the RHS. UPDATE also accepts row-derived expressions such as `([Name]: 'prefix' || [Name])`. The parsing rule applies to every SET clause; each verb retains its row-reference restrictions.
-
-**Temporal behavior** — on temporal collections, INSERT writes the document as a version valid from `VALID FROM` (NOW when omitted) to `VALID TO` and splices the timeline around it, so no two versions of the document overlap: a version it partly covers is truncated or split, and the uncovered remainder keeps that version's body and revision; a version it fully covers is replaced. Without `VALID TO` the inserted version is open-ended and therefore replaces every version that starts after its `VALID FROM`; give `VALID TO` to overlay one interval and keep the later history, or use `UPDATE ... VALID FROM` to change fields of the version valid at an instant. An INSERT onto a key that already has a timeline is an UPDATE event for [triggers](triggers.md#temporal-collections), and `CREATEDBY COPY` copies from the version valid at the new `VALID FROM`. On non-temporal collections, `VALID FROM` / `VALID TO` is rejected with an error — temporal parameters are never silently discarded.
-
-**Field validation** — all field names and types are validated against the collection schema before writing. Unknown fields are rejected. Type mismatches (e.g., document literal for a scalar field) are rejected. Explicit NULL on NOT NULL fields is rejected (including null parameter values), and a row-independent expression that evaluates to NULL is checked again after evaluation. A CHECK that references an auto-increment primary key runs after the engine assigns that key and before write admission, so it sees the exact stored candidate rather than the zero assignment sentinel. An INSERT gives each field it leaves out, at every depth, the default its declaration holds, as every write gives the fields left out of an object it assigns ([defaults](#defaults)), and an omitted required field must acquire a non-null value from that default or an engine-generated value. Validation covers the complete resulting row, including provided nested objects, each array element, and the active subtype extension. A nullable absent parent exempts its children. UPDATE validates the merged row; REPLACE validates the complete replacement. Binary client writes obey the same required-field boundary.
-
-Document/array literal nesting is capped at 100 levels for both text and the public programmatic AST. Deeper values reject before validation, printing, or execution can recurse over them.
-
-Each array literal contains at most 32,768 elements. Bracket contents are tokenized independently; this is the largest comma-separated scalar list that fits the 65,536-token inner lexer, so a longer literal is `LIMIT_EXCEEDED` for its token count. Direct AST validation and serialization reject larger counts before element traversal or capacity calculation.
-
-**FORCE ID** — stores an explicit PK value on an `INT32` or `INT64` auto-increment collection. The PK must be present; zero and negative values are valid forced identities. Without `FORCE ID`, an omitted or explicit-zero PK requests engine assignment and any other explicit value is rejected with `INVALID_VALUE`, with or without `ON CONFLICT`: an upsert refuses it before its conflict probe, so the refusal does not depend on whether a row holds that key. On a non-auto-increment collection (including any Guid PK), `FORCE ID` is rejected because the collection already accepts its PK directly.
-
-The omitted/zero generation request also applies with `ON CONFLICT`: a stored ID zero created with `FORCE ID` does not conflict with an ordinary generated insert. Adding `FORCE ID` instead requests conflict handling for that exact ID.
-
-Once the write path accepts a forced value, the generator makes a monotone reservation beyond it when possible. A lower value never regresses the high-water mark, and forcing the PK type's ceiling exhausts later generated assignment: a generated insert past the ceiling is refused with `INVALID_VALUE` (PostgreSQL reports a sequence at its limit as class 22), and the counter keeps its value. Reservations are not rolled back: a later validation failure or transaction rollback can leave a gap. This is the same nontransactional identity-allocation policy used by ordinary auto-increment inserts and keeps a concurrent allocator from reusing an observed identity. `EXPLAIN INSERT … FORCE ID` reports the bypass and its monotone, saturating reservation.
-
-The reservation is process-local until the forced row or generator high-water mark becomes durable. After an unclean restart, a failed or rolled-back reservation that left no durable evidence may be forgotten. `FORCE ID` is not a standalone durable sequence-reservation operation.
-
-### INSERT … ON CONFLICT (UPSERT)
-
-`ON CONFLICT` resolves a primary-key or `UNIQUE`-index collision instead of failing the INSERT.
-
-```
-INSERT INTO [Namespace].[Collection]
-  ([Field]: value | DEFAULT, ...)
-  ON CONFLICT [([Field], ...)] (DO NOTHING | DO UPDATE SET ([Field]: value | DEFAULT, ...))
-  [CREATEDAT <instant>]
-  [CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>]
-  [RETURNING ...]
-```
-
-```sql
--- Idempotent insert — duplicate PK silently no-ops
-INSERT INTO [App].[Items] ([Id]: 1, [Name]: 'Widget', [Qty]: 5)
-ON CONFLICT DO NOTHING;
-
--- Upsert on PK — collision triggers an UPDATE with the supplied SET list
-INSERT INTO [App].[Items] ([Id]: 1, [Name]: 'Widget', [Qty]: 5)
-ON CONFLICT DO UPDATE SET ([Qty]: 5, [Name]: 'Widget');
-
--- Upsert on a secondary UNIQUE index — must match a registered UNIQUE
--- index exactly (single-column or compound). Auto-increment PK is fine
--- because the conflict probe uses the unique target rather than the PK.
-INSERT INTO [Shop].[Users] ([Email]: 'a@x.com', [Name]: 'A')
-ON CONFLICT ([Email]) DO UPDATE SET ([Name]: 'A');
-
--- Compound UNIQUE conflict target (matches a UNIQUE INDEX on (Tenant, Slot))
-INSERT INTO [Shop].[Tickets] ([Tenant]: 't1', [Slot]: 'A', [Qty]: 1)
-ON CONFLICT ([Tenant], [Slot]) DO UPDATE SET ([Qty]: 999);
-```
-
-The optional `(target)` clause names the conflict target. Omitting it implies the primary key. `DO NOTHING` skips the insert silently and reports zero affected rows. `DO UPDATE SET (...)` applies the listed assignments to the existing row and reports one affected row. The SET list is evaluated by the same expression engine as a standalone UPDATE, so RHS expressions referencing the existing row are permitted. `EXCLUDED.[Field]` reads the proposed INSERT value after defaults and row-independent expressions are evaluated. Combine both scopes, for example `SET ([Qty]: [Qty] + EXCLUDED.[Qty])`. Nested paths and schema-aware functions such as `ENUM_LABEL(EXCLUDED.[State])` retain the proposed field's type metadata. An unknown EXCLUDED path fails before probing, including on an insert miss. An array element path is no assigned value, in this SET list or an UPDATE's (`SET ([Name]: [Tags][])`, `SET ([Code]: EXCLUDED.[Tags][])`): it is rejected with `FEATURE_NOT_SUPPORTED` before any row is read ([element paths read no single value](queries.md#array-element-paths-read-no-single-value)). An explicit conflict target accepts at most 1,024 fields, matching the maximum stored-schema width. The parser rejects the next target before constructing it, and programmatic AST validation enforces the same bound before duplicate checks. The proposed INSERT document is still fully validated on a conflict hit, including unknown fields, NOT NULL/enum/CHECK rules, even for `DO NOTHING`. Defaults, generated primary-key placeholders, row-independent expressions, and NOW are materialized once before a secondary-target probe; the exact effective value probed is the value used by the eventual insert. A NULL unique target does not invent a conflict. Under contention, a losing insert re-probes the conflict target and resolves the declared action against the winner; a standalone statement re-probes a bounded number of times, after which it reports the last lost insert's `UNIQUE_VIOLATION`. A transient secondary-index ownership conflict during the probe or conflict action is retried by the same bounded standalone-statement policy, and one statement's re-probes and retries share that one bound. Each re-probe and retry counts in the server-side retry totals of [`[Mnemic].[Metrics]`](system-collections.md#virtual-collections), a re-probe as a conflict. `ON CONFLICT` therefore does not leak a `UNIQUE_VIOLATION` or `TX_CONFLICT_FWW` merely because another session committed between probe and action. `DO UPDATE` re-evaluates its SET expressions against the current row claimed by each engine retry. Explicit transactions retain their caller-owned retry boundary. If the target collection has read-time computed columns, the secondary-unique probe may be streaming; UPSERT consumes that stream before deciding hit versus miss. A streaming result is never interpreted as an empty probe, so the declared conflict action still applies to the existing row. Its schema generation is frozen before the stream is consumed, so row production cannot change how the matched primary key or conflict image is decoded.
-
-**Conflict-target shapes.** Two are supported: the primary key (the default) and a registered `UNIQUE` secondary index. The target must align exactly with one of these — listing fields that match a *non-unique* secondary index, or fields with no backing index, both fail with `"ON CONFLICT (...): the index on this target is not UNIQUE."` / `"...: no index covers the target..."`. An array element path (`ON CONFLICT ([Tags][])`) is no conflict target (`FEATURE_NOT_SUPPORTED`): a UNIQUE array index keeps elements distinct across rows, but a conflict must resolve to one row. The unique-index requirement is structural: a non-unique target could match multiple rows and the conflict handler can't pick one deterministically.
-
-Nested scalar keys are accepted, for example `ON CONFLICT ([Address].[Email])`; compact `[Address.Email]` normalizes to that spelling. Key values are resolved from the effective proposed document, including nested values and defaults. For a partial UNIQUE index, both the proposed row and the existing row must satisfy its WHERE predicate to conflict. An excluded row with equal key fields does not cause DO NOTHING or DO UPDATE; an excluded proposal is inserted normally.
-
-**Polymorphic collections.** The proposed INSERT requires `SUBTYPE [value]`. On a miss, that subtype is inserted. On a conflict, DO UPDATE preserves the existing row's subtype and applies SET to its base and extension fields; EXCLUDED reads the proposed subtype's values even when the two subtypes differ. Assignments to fields absent from the existing subtype fail atomically. DO NOTHING with RETURNING captures the existing row, including its metadata and any requested extension field or envelope, in the conflict probe.
-
-**Temporal collections.** A temporal conflict is a version valid at the proposed `VALID FROM` (NOW when omitted): both conflict-target shapes probe the document as of that instant, and `DO UPDATE` then behaves as `UPDATE ... VALID FROM` that instant — it supersedes the conflicting version, keeps its end, and leaves the earlier and later versions alone. When no version is valid at that instant, the INSERT runs instead, with the ordinary [temporal INSERT](#insert) splice. `VALID TO` cannot be combined with `DO UPDATE` and is rejected with `FEATURE_NOT_SUPPORTED` whichever outcome the probe would choose, because the updated version ends where the superseded one ends; `DO NOTHING` and a plain INSERT keep it.
-
-**Conflict-target value validation.** The PK value in the literal is range- and integrality-checked against the PK type *before* the conflict probe runs: a fractional value (`[Id]: 1.5` on an integer PK) or an out-of-range value (`[Id]: 5000000000` on an `INT32` PK) fails the whole statement with an error — it is never truncated or wrapped into a probe that could match (and `DO UPDATE`) a different row. This matches the plain-INSERT coercion rules for integer fields.
-
-## UPDATE
-
-```
-UPDATE [Namespace].[Collection]
-  SET ([Field]: value | DEFAULT, ...)
-  {WHERE expression | CONFIRM UPDATE ALL}
-  [VALID FROM <instant>]
-  [CLEAR VALID TO]
-  [EXPECTED REVISION n|@param]
-  [SKIP IF UNCHANGED | FORCE WRITE]
-  [CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>]
-  [RETURNING ...]
-```
-
-> `CLEAR VALID TO` makes the new version open-ended instead of ending where the version it supersedes ends, so, like an open-ended INSERT, it replaces every later version. `SKIP IF UNCHANGED` and `FORCE WRITE` are mutually exclusive; when both are omitted, the collection's `SkipUnchangedUpdates` default applies.
-
-The SET list is admitted before any row is read: a field the collection does not declare (`UNKNOWN_FIELD`), the primary key or a polymorphic discriminator (`FEATURE_NOT_SUPPORTED`), a NULL for a NOT NULL field (`NOT_NULL_VIOLATION`) or an unknown enum label is refused whether or not `WHERE` matches a row, and static `EXPLAIN UPDATE` reports the same pair, as it does for INSERT's document, REPLACE's SET list, an `ON CONFLICT DO UPDATE` list and a `RETURNING` column.
-
-**Partial update** — only fields in SET are modified; all other fields are preserved, including the difference between a present empty Object (`()`) and NULL. This also applies to fields retained by `ON CONFLICT DO UPDATE`, whether the assignments patch fixed-width fields or rebuild the document. An object, or a list of objects, that SET assigns is the field's whole new value, built with the [defaults](#defaults) of the fields it leaves out, as an INSERT builds one.
-
-```sql
--- Non-temporal: modifies the document in-place
-UPDATE [Store].[Products]
-SET ([Price]: 39.99)
-WHERE [Id] = '550e8400-e29b-41d4-a716-446655440000';
-
--- Temporal: creates a new version, previous version auto-ended
-UPDATE [Billing].[Tariffs]
-SET ([Name]: 'Premium')
-WHERE [TariffId] = 1;
-
--- Temporal with explicit start time for the new version
-UPDATE [Billing].[Tariffs]
-SET ([Name]: 'Premium')
-WHERE [TariffId] = 1
-VALID FROM '2025-06-01T00:00:00Z';
-
--- Optimistic concurrency
-UPDATE [App].[Items] SET ([Name]: 'Bob') WHERE [Id] = 1 EXPECTED REVISION 2;
-
--- Mass update (safety keyword required)
-UPDATE [App].[Items] SET ([Status]: 'archived') CONFIRM UPDATE ALL;
-
--- Set field to null
-UPDATE [App].[Items] SET ([Notes]: NULL) WHERE [Id] = 1;
-```
-
-```sql
--- Update a polymorphic sub-document (SUBTYPE required for polymorphic fields)
-UPDATE [App].[Devices]
-SET ([Component]: SUBTYPE [Solar] ([Manufacturer]: 'NewCorp', [Power]: 300))
-WHERE [Id] = '...';
-
--- Update a polymorphic array field (replaces entire array)
-UPDATE [App].[Plants]
-SET ([Components]: [
-  SUBTYPE [Solar] ([Manufacturer]: 'Sun', [Power]: 500),
-  SUBTYPE [Wind] ([Manufacturer]: 'Air', [Speed]: 80)
-])
-WHERE [Id] = '...';
-```
-
-**Temporal behavior** — on temporal collections, UPDATE authors one new version and keeps the rest of the history. Its target instant is `VALID FROM`, or the statement's NOW when omitted. `WHERE` matches each document by its version valid at that instant, and that version is the one the update supersedes: SET expressions, CHECK constraints, `EXPECTED REVISION`, `SKIP IF UNCHANGED`, `CREATEDBY COPY` and a trigger's `OLD` all read it. The new version runs from the target instant to the superseded version's end, the superseded version is cut to end at the target instant, and every other version is left as it was. A document with no version valid at the target instant is not matched. With `VALID FROM` at instant `t`:
-
-| `t` lies | Result |
-|---|---|
-| before the first version | no match, 0 rows |
-| inside a past version `[p, q)` | that version becomes `[p, t)`; the new version is `[t, q)`, built from it; later versions stay |
-| at a version's start | the new version replaces that version over its whole interval; pinned references to the replaced revision apply their removal action |
-| inside the current version | the current version ends at `t`; the new version runs to the current version's end |
-| inside a scheduled version `[s, e)` | that version becomes `[s, t)`; the new version is `[t, e)`, built from it |
-| in a gap left by `DELETE ... AT` or `CANCEL VERSION` | no match, 0 rows; resume the timeline with `INSERT ... VALID FROM` |
-
-With `CLEAR VALID TO` the new version is `[t, ∞)` from the version valid at `t` (no match when there is none) and replaces every later version. An UPDATE without `VALID FROM` is dated to its statement's NOW; when a later version took effect while the statement ran, as another statement's concurrent update does, the update supersedes that version at its own start instead, so the current state keeps both changes. Two scheduled UPDATEs therefore give the same timeline in either order; see [scheduled pricing](examples.md#scheduled-pricing). On non-temporal collections, UPDATE modifies in-place.
-
-**Safety** — `UPDATE` requires either a `WHERE` clause or `CONFIRM UPDATE ALL`. Omitting both is a parse error. Primary key fields cannot be modified via SET.
-
-**Atomicity** — multi-match UPDATE without an explicit `BEGIN TRANSACTION` is wrapped in an implicit engine transaction — a mid-iteration failure (FK re-validation, temporal timeline conflict) rolls back all earlier mutations. Single-match UPDATE keeps the per-doc mini-transaction path. Each SET merge is derived after the engine claims and verifies the row — on a temporal collection, the version it supersedes — and is re-evaluated on transient write retries. RHS field references use that original containing row, and referenced virtual computed fields are synthesized before evaluation. A declared `Body` Object retains its own descendants in this scope; reading a virtual descendant does not populate its stored virtual slot. Concurrent updates to disjoint fields therefore preserve both changes, and concurrent `[Count] + 1` updates do not retry stale whole-document bytes. CHECK/FK validation, `EXPECTED REVISION`, and `SKIP IF UNCHANGED` apply to that retry-local merged row for both standard and temporal collections. An exact-primary-key temporal UPDATE resolves both row existence and the superseded version inside that same retry attempt, so an eager temporal-index re-key cannot become a false zero-row result. A genuinely missing row still returns affected count zero without evaluating unrelated SET fields.
-
-## Partial array mutations
-
-UPDATE SET and ON CONFLICT DO UPDATE SET accept ordered `ALTER [name] (...)` entries for append, positional insertion/removal/replacement, predicate removal, object element updates, and nested array edits. See [Editing arrays](arrays.md#editing-arrays) for syntax and strict NULL/index semantics. These assignments use the same temporal validity, conflict, transaction, and RETURNING rules as other SET assignments.
-
-## REPLACE
-
-```
-REPLACE [Namespace].[Collection]
-  SET ([Field]: value | DEFAULT, ...)
-  WHERE expression
-  [EXPECTED REVISION n|@param]
-  [SKIP IF UNCHANGED | FORCE WRITE]
-  [CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>]
-  [RETURNING ...]
-```
-
-**Full document replacement** — a top-level field not in SET becomes NULL without its default, so leaving out a NOT NULL field is refused with `NOT_NULL_VIOLATION` even when it declares a default (`Field 'Qty' is NOT NULL and cannot be omitted on '[App].[Items]'.`); `[Field]: DEFAULT` gives it the default ([DEFAULT](#default)), and an object SET assigns is built with the [defaults](#defaults) of the fields it leaves out. Always in-place (no new temporal version). Primary key is automatically preserved from the existing document.
-
-On temporal collections the replacement revision is greater than every retained revision of that identity, including scheduled future versions and writes earlier in the same transaction. The validity interval is preserved. If its old revision has no remaining fragment, pinned references apply their declared `ON REMOVE` policy: `Restrict` rejects the replacement and `SetNull` clears only pins to that exact revision in the same transaction. `SKIP IF UNCHANGED` does not retire a revision or run those actions. The replacement cannot introduce a self-pin to a revision it removes. Pins created by BEFORE UPDATE triggers also receive the removal policy. A `Restrict` rejection rolls back both the replacement and those trigger writes.
-
-```sql
--- Minimal replace (WHERE is mandatory)
-REPLACE [App].[Items] SET ([Name]: 'Bob') WHERE [Id] = 1;
-
--- Optimistic concurrency — fails if the stored revision is not 2
-REPLACE [App].[Items]
-SET ([Name]: 'Bob', [Score]: 10)
-WHERE [Id] = 1
-EXPECTED REVISION 2;
-
--- Skip if unchanged (no write, no revision bump)
-REPLACE [Store].[Products]
-SET ([Name]: 'Widget', [Price]: 29.99, [Active]: TRUE)
-WHERE [Id] = @id
-SKIP IF UNCHANGED;
-
--- Force a write even if the collection's default is skip-unchanged
-REPLACE [Store].[Products]
-SET ([Name]: 'Widget', [Price]: 29.99, [Active]: TRUE)
-WHERE [Id] = @id
-FORCE WRITE;
-
--- Polymorphic REPLACE — base NOT NULL fields validated before query,
--- subtype extension fields validated per-document after reading discriminator
-REPLACE [Fleet].[Vehicles]
-SET ([Make]: 'Toyota', [Year]: 2024, [Doors]: 5, [Sunroof]: FALSE)
-WHERE [Id] = @id;
-```
-
-**Safety** — `REPLACE` always requires a `WHERE` clause (no `CONFIRM REPLACE ALL`).
-
-**Atomicity** — multi-match REPLACE without an explicit `BEGIN TRANSACTION` is wrapped in an implicit engine transaction — a per-subtype extension NOT NULL validation that passes for one match but fails for another (different discriminator) won't leave the first match already replaced on disk.
-
-**UPDATE vs REPLACE** — `UPDATE` is a merge (preserves unmentioned fields). `REPLACE` is a full overwrite (unmentioned top-level fields become NULL, taking no default). On temporal collections, `UPDATE` creates a new version; `REPLACE` modifies in-place.
-
-For collection-level subtypes, UPDATE, REPLACE, and UPSERT conflict assignments validate nested values against the target row's active extension. A same-named object in another subtype may have different children, enum values, or nullability. A literal valid for one declaration is admitted, then each matched row must accept it under its own subtype. Invalid active-subtype assignments fail atomically instead of dropping unknown children. A path into a polymorphic object's subtype fields (`[Part].[C]: …`) works the same way at every depth, inside a list's elements and a collection subtype's fields too: the statement is admitted when one subtype of the object declares the path and accepts the value, and each row's object takes the value under the subtype it holds — its type, its shape, its nullability and its default for `DEFAULT` — whatever another subtype declares under the same name.
-
-### Subqueries in DML predicates
-
-DML `WHERE` resolves source fields using the same declaration rules as a query. `[Body].[Code]` addresses a real `Body` field when the base schema or any subtype declares that root, including when the requested child is absent. Otherwise `Body` is the optional document prefix. Native comparisons and predicates that need subquery or scalar evaluation use the same rule; adding a scalar conjunct does not change which field a native comparison reads.
-
-Static `EXPLAIN` validates a write's statement-level clauses (its document or SET list, conflict action and RETURNING list) as execution does before reading a row, and its extended write predicates and their view/subquery schemas without evaluating them. A `DeferredPredicate` plan leaves the write access path and cardinality unresolved until predicate execution. `EXPLAIN ANALYZE` runs the mutation through its ordinary validation and policy gates and reports the affected count. See [query introspection](queries.md#explain--query-plan-introspection).
-
-`UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL`, and `CANCEL VERSION` accept the same `IN (FROM …)`, scalar, `EXISTS`, and `NOT EXISTS` forms in `WHERE` as a query. Non-correlated subqueries execute once per statement. Correlated forms are evaluated through the query executor first, then lowered to the exact matched primary-key set before the write phase. A zero-row correlated result is an explicit no-match predicate and never degrades into an unfiltered write. Native comparison predicates use the ordinary DML path directly; scalar and negated predicates retain candidate-row evaluation and normal validation. If the target schema changes after values or candidate identities were prepared, the mutation fails before writing; retry the statement against the current schema.
-
-Views referenced by these subqueries are inlined transitively, including view-on-view chains. Plugin read gates see both the subquery/view name and the underlying base collections before any mutation starts; the target write still passes through `IWriteGuard` independently.
-
-```sql
-DELETE FROM [Sales].[Orders]
-WHERE [Id] IN (FROM [Sales].[ExpiredOrderIds] SELECT [Id]);
-
-UPDATE [Sales].[Customers] SET ([Status]: 'active')
-WHERE EXISTS (FROM [Sales].[Orders]
-              WHERE [CustomerId] = [Sales].[Customers].[Id]);
-```
-
-## DELETE
-
-```
-DELETE FROM [Namespace].[Collection]
-  {WHERE expression | CONFIRM DELETE ALL}
-  [AT <instant>]
-  [RETURNING ...]
-```
-
-```sql
--- Filtered delete
-DELETE FROM [Store].[Products] WHERE [Active] = FALSE;
-
--- Delete all (safety keyword required)
-DELETE FROM [Store].[Products] CONFIRM DELETE ALL;
-
--- Temporal: end document at a specific time
-DELETE FROM [HR].[Contracts] WHERE [Id] = '...' AT '2025-06-01T00:00:00Z';
-
--- Temporal: end document now (explicit)
-DELETE FROM [HR].[Contracts] WHERE [Id] = '...' AT NOW;
-```
-
-**Temporal behavior** — on temporal collections, DELETE ends the document at `AT` (now when omitted) and keeps its history: `WHERE` matches documents by their current version, the version valid at the end instant is closed there, and every version scheduled to start at or after it is cancelled as `CANCEL VERSION` cancels it — pinned references to a cancelled revision apply their removal action, and referential actions run once for the absence that begins at the end. A version that has already taken effect is never removed, so an `AT` at or before the current version's `ValidFrom` is rejected with `INVALID_VALUE`; so is an `AT` after the document's last version has ended, because DELETE only shortens a lifetime — extend one with `INSERT ... VALID FROM` or `UPDATE ... VALID FROM ... CLEAR VALID TO`. On non-temporal collections, `AT` is rejected with an error — temporal syntax is never silently discarded.
-
-**AT preflight** — when `AT '<timestamp>'` is specified, every matching document's `ValidFrom` is checked up-front. If `AT` is at or before any match's `ValidFrom` (which would create an inverted validity window), the statement errors without mutating anything.
-
-**Foreign keys** — removal actions compare complete target identifiers. String references use invariant simple-lowercase identity, including empty String identifiers. `Restrict`, `Cascade`, and `SetNull` apply identically with or without an index on the referencing field.
-
-**Atomicity** — when `WHERE` matches more than one document and no explicit `BEGIN TRANSACTION` is in progress, the executor wraps every per-document delete in a single implicit engine transaction. A mid-iteration failure (FK Restrict on the Nth match, for example) rolls the wrapper back so earlier deletes never land on disk. Single-match DELETE and explicit-transaction DELETE keep the per-doc mini-transaction path. If an earlier FK cascade already removed another matched candidate, that confirmed row-absence signal is skipped. Any unrelated engine failure remains an error and is never reported as a successful lower affected count.
-
-**Safety** — bare `DELETE FROM [col]` without WHERE or CONFIRM is a parse error.
-
-## RETURNING
-
-Every DML statement (INSERT / UPDATE / REPLACE / DELETE / SEAL / UNSEAL) accepts an optional `RETURNING` clause that emits the affected rows back as a result set instead of (or in addition to) the affected-count acknowledgement. `RETURNING *` returns every field; an explicit projection `RETURNING [F1], [F2]` returns only the named fields. A statement with `RETURNING` always returns a result set with that projection's schema; when WHERE matches nothing, or every matched identity is a no-op (an already sealed `SEAL` target), the result set is empty rather than an affected-count acknowledgement, so the result kind never depends on the data. An explicit `RETURNING` list accepts at most 1,024 fields, matching the maximum result-schema width. The limit is enforced before parsing or validating another field; `RETURNING *` remains the single-token all-fields form.
-
-```sql
--- Insert and read the assigned auto-increment Id back
-INSERT INTO [HR].[Employees] ([Name]: 'Imported') RETURNING *;
-
--- Update with a projected subset
-UPDATE [App].[Items] SET ([Qty]: [Qty] + 1) WHERE [Id] = 1
-RETURNING [Id], [Qty];
-
--- Capture deleted rows before they're gone (e.g. archive workflow)
-DELETE FROM [App].[Items] WHERE [Status] = 'Trash'
-RETURNING [Id], [Name];
-
--- REPLACE returns the post-replace row by default; same projection rules apply
-REPLACE [App].[Items] SET ([Name]: 'Widget', [Qty]: 7) WHERE [Id] = 1 RETURNING *;
-
--- Seal metadata is the post-toggle state; no-op identities emit no row
-SEAL [Archive].[Records] WHERE [Id] = @id RETURNING [Id], [Meta].[Sealed];
-```
-
-`RETURNING` is evaluated against the post-mutation document for INSERT / UPDATE / REPLACE and `ON CONFLICT DO UPDATE`, against the conflict-probe document for `ON CONFLICT DO NOTHING`, and against the pre-deletion document for DELETE. SEAL/UNSEAL return the unchanged selected body with post-toggle metadata. The result schema is the schema a SELECT projecting the same paths publishes: it carries the schema version of the written collection's generation, and a foreign-key column carries its target collection's identity and no name, which `[Mnemic].[Collections]` names as the target is called now, also after the target was renamed (`RETURNING *` included). A field the list names that the target does not declare is rejected before any row is written, with the diagnostic and code a read of the same path reports (`RETURNING on '[App].[Items]': Column 'Nope' does not exist. …`, `UNKNOWN_FIELD`). An array element path (`RETURNING [Items][]`) is rejected as it is in SELECT, before any row is written, with `FEATURE_NOT_SUPPORTED` ([element paths read no single value](queries.md#array-element-paths-read-no-single-value)). Each name is a path of the written row, relative to it: unlike in WHERE, a collection qualifier is not consumed, so `RETURNING [Items].[Code]` on `[App].[Items]` names a field `Items` (and is rejected when the target declares none), and `[Body]` is optional shorthand unless the target declares a `Body` field. Use `RETURNING [Meta].[Revision]` to capture the revision the engine assigned when you need it for a subsequent `EXPECTED REVISION` round-trip.
-
-Polymorphic `RETURNING` is a flattened, single-schema result. An explicit extension projection, and every extension field retained by `RETURNING *`, must therefore have one structurally identical schema across the subtypes that declare that path. An incompatible same-named extension is rejected during RETURNING preflight, before the statement mutates any row. Base and extension fields retain the distinction between NULL and present empty Bytes or Objects (`()`). An extension absent from a row's active subtype remains NULL when that field is part of the result schema. Projected pinned references retain both the identifier and revision, including empty String or Bytes identifiers, in both base and extension fields.
-
-Every DML statement pins one exact collection schema generation across field validation, source matching, mutation, and RETURNING snapshot capture. A concurrent rewriting `ALTER` waits for that boundary; it cannot publish between serialization and write admission. INSERT captures the exact accepted body after auto-increment assignment, each row's for a multi-row INSERT; UPSERT captures either the exact merged body or the row that won its conflict probe. Multi-row UPDATE/REPLACE captures each exact post-image inside the mutation path, and DELETE retains each exact pre-delete image. No RETURNING arm re-reads the primary key after the decisive probe or mutation, so a concurrent later writer cannot substitute its value or remove the reported row. Each snapshot also carries the exact virtual `Meta` values from that same slot (`Revision`, validity window, `CreatedAt`, `CreatedBy`, and `Sealed`); metadata is never reconstructed by rereading the collection. The snapshots are complete before the boundary is released, so delaying result enumeration until after a later ALTER still returns bytes and a result schema from the original statement generation.
-
-Statement cancellation is rechecked after an UPSERT conflict probe and before `DO NOTHING` or `DO UPDATE` acts. A cancellation that wins in that interval returns the normal statement-cancelled error and cannot apply the update.
-
-## Defaults
-
-A field's declared default (`DEFAULT <literal>` or `DEFAULT NOW`, [declared with the field or by SET DEFAULT](ddl.md#defaults-at-creation)) is the value a write gives the field when it builds a value whole and leaves the field out. An INSERT builds its document whole, and every write builds whole each object, or list of objects, it assigns as a field's value: in an INSERT's document, an UPDATE's or an `ON CONFLICT DO UPDATE`'s SET list, a REPLACE's SET list, the SET list of `CANCEL VERSION … UPDATE PREVIOUS`, and the elements an [array edit](arrays.md#editing-arrays) adds or the objects its element `UPDATE … SET` assigns. Each field such a value leaves out takes its default at every depth: inside nested objects, in the objects of a list and of a list of lists at every level, and among the fields a polymorphic value's `SUBTYPE` adds. On a collection whose subtypes declare the same object differently, an UPDATE, a REPLACE and a conflict update build it with the declaration of each matched row's own subtype, and a path into a polymorphic object builds the value it assigns with the declaration of the subtype that object holds in each row. A nullable object the value leaves out is not built, so its children take no default; an explicit value, NULL included, takes precedence over a default; and a NOT NULL field left out is refused with `NOT_NULL_VIOLATION` only when it declares no default. `NOW` in a default is the statement's pinned time, as every `NOW` of the statement is. The defaults belong to the candidate the statement admits, so static `EXPLAIN`, a trigger body's validation at `CREATE TRIGGER` and execution judge the same document, array edits included, before a row is read, and a trigger's `NEW` holds them.
-
-A SET list itself is not built whole. An UPDATE merges into the stored row, so the fields its SET list leaves out keep their stored values. A REPLACE overwrites the row in place and keeps no earlier version, so the top-level fields it leaves out become NULL without their defaults: a default given silently there would lose a forgotten value with no history to recover it from, and a `NOW` default would restamp its field on every replacement.
-
-```sql
--- [Box] OBJECT ([A] INT32, [B] INT32 NOT NULL DEFAULT 9), [N] INT32 NULLABLE DEFAULT 5
-UPDATE [App].[Items] SET ([Box]: ([A]: 2)) WHERE [Id] = 1;                -- [Box].[B] is 9, [N] keeps its value
-REPLACE [App].[Items] SET ([Name]: 'b', [Box]: ([A]: 2)) WHERE [Id] = 1;  -- [Box].[B] is 9, [N] is NULL
-```
-
-### DEFAULT
-
-`[Field]: DEFAULT` gives a field its declared default as the value a write assigns it: in an INSERT's document, the SET lists of UPDATE, REPLACE, `ON CONFLICT DO UPDATE` and `CANCEL VERSION … UPDATE PREVIOUS`, an array edit's element `UPDATE … SET` and the objects its values add, at the top level and at any depth of their object literals, a path assignment (`[Box].[B]: DEFAULT`) and a polymorphic value's `SUBTYPE` fields among them. On a collection whose subtypes declare a field differently, each matched row takes its own subtype's default, and a path into a polymorphic object (`[Part].[C]: DEFAULT`) takes the default of the subtype that object holds in each row. A field that declares no default takes NULL, so DEFAULT on a NOT NULL field without one is refused with `NOT_NULL_VIOLATION`, and a `NOW` default is the statement's pinned time. On a primary key the engine generates (`AUTOINCREMENT` or `SEQUENTIAL`), an INSERT's DEFAULT asks for the generator as leaving the key out does, and `FORCE ID`, which carries an explicit key, refuses it with `INVALID_STATEMENT` as it refuses a missing key. DEFAULT is how a REPLACE gives a top-level field its default.
-
-DEFAULT is resolved when the write builds its value, before the statement admits it, so everything downstream reads the value it names: static `EXPLAIN` admits or refuses it as execution does, `EXCLUDED.[Field]` reads the default a proposed row's DEFAULT gave, `SKIP IF UNCHANGED` skips a write whose DEFAULT gives a field the value it already holds, a temporal REPLACE rewrites its version in place, and a trigger's `NEW` holds the default. A trigger body may write DEFAULT itself; its stored text keeps the keyword, which resolves each time the body runs. No parameter carries DEFAULT: a bound parameter is always a value, so DEFAULT is written in the statement text.
-
-DEFAULT is a field's whole value and nothing else. As the primary key or a polymorphic discriminator of a SET list it is refused with `FEATURE_NOT_SUPPORTED`, as assigning those any value is, and on a computed field with `INVALID_STATEMENT`. Anywhere else — an operand (`DEFAULT + 1`), inside parentheses, a function argument, a `CASE` result, an array element, a predicate or `IN` value, a projection, `CREATEDBY`, an instant, a `PIN` half or a declared default — it is refused with `FEATURE_NOT_SUPPORTED` at its position: `DEFAULT is valid only as a field's whole value in a written document or SET list ([Field]: DEFAULT); it is not a value inside an expression, an array, a predicate or a declared default.` A bracketed `[DEFAULT]` after a field's colon is an array holding DEFAULT, refused as such; copy a field named DEFAULT with `([DEFAULT])`.
-
-```sql
--- [Qty] INT32 NOT NULL DEFAULT 1, [Stamp] DATETIME NULLABLE DEFAULT NOW, [Box] OBJECT ([A] INT32, [B] INT32 NOT NULL DEFAULT 9)
-UPDATE [App].[Items] SET ([Qty]: DEFAULT, [Stamp]: DEFAULT) WHERE [Id] = 1;
-REPLACE [App].[Items] SET ([Name]: 'b', [Qty]: DEFAULT) WHERE [Id] = 1;
-INSERT INTO [App].[Items] ([Id]: 2, [Name]: 'c', [Box]: ([A]: 1, [B]: DEFAULT));
-UPDATE [App].[Items] SET ([Box].[B]: DEFAULT) WHERE [Id] = 2;
-```
-
-## Concurrency control
-
-These three modifiers apply to UPDATE and REPLACE, after `WHERE`: `EXPECTED REVISION` first, then at most one of `SKIP IF UNCHANGED` and `FORCE WRITE`, which exclude each other. `EXPECTED REVISION` also applies to SEAL and UNSEAL; the other two modifiers do not. None applies to `UPDATE PREVIOUS` inside `CANCEL VERSION`, where each is a `SYNTAX_ERROR`.
-
-### EXPECTED REVISION
-
-Optimistic concurrency — fails with `User / REVISION_MISMATCH` if the document's current revision doesn't match (or its current version no longer exists). A WHERE clause that matches more than one document fails with `CARDINALITY_VIOLATION` before writing:
-
-```sql
-UPDATE [App].[Items] SET ([Name]: 'v2') WHERE [Id] = 1 EXPECTED REVISION 1;
-REPLACE [App].[Items] SET ([Name]: 'v2') WHERE [Id] = 1 EXPECTED REVISION 1;
-```
-
-`EXPECTED REVISION` is per-document. The statement is rejected at execution time if `WHERE` matches more than one document — a single revision number can't be meaningfully asserted across a multi-row mutation, and a partial-match loop would either fail mid-iteration (leaving earlier documents already mutated) or silently require every match to share that revision. Use a PK-specific `WHERE` or drop `EXPECTED REVISION`.
-
-The precondition applies to the document the `WHERE` clause matches: a `WHERE` clause that matches no document writes nothing and reports 0 affected rows rather than `REVISION_MISMATCH`, while a matched document whose current version is gone by the time the write claims it fails with `REVISION_MISMATCH`. With `FORCE WRITE`, which writes even an unchanged document, 0 affected rows therefore means the document was not there to match.
-
-### SKIP IF UNCHANGED
-
-Skip the write if the new data is binary-identical to existing data:
-
-```sql
-UPDATE [App].[Items] SET ([Name]: 'same') WHERE [Id] = 1 SKIP IF UNCHANGED;
-REPLACE [App].[Items] SET ([Name]: 'same') WHERE [Id] = 1 SKIP IF UNCHANGED;
-```
-
-### FORCE WRITE
-
-Force the write even when the collection has `SkipUnchangedUpdates` enabled:
-
-```sql
-UPDATE [App].[Items] SET ([Name]: 'same') WHERE [Id] = 1 FORCE WRITE;
-REPLACE [App].[Items] SET ([Name]: 'same') WHERE [Id] = 1 FORCE WRITE;
-```
-
-`SKIP IF UNCHANGED` and `FORCE WRITE` are mutually exclusive. These apply to both non-temporal and temporal UPDATE, as well as REPLACE. On temporal collections, `SKIP IF UNCHANGED` prevents creating a new version when the data is identical to the version the update supersedes; without it, temporal UPDATE always creates a new version. `FORCE WRITE` overrides the collection's `SkipUnchangedUpdates` default. Note: on temporal collections, `CLEAR VALID TO` and explicit `VALID FROM` always create a new version even when skip-unchanged would normally suppress it — these clauses indicate intentional temporal metadata changes.
-
-## Instant expressions in writes
-
-Every timestamp a write takes — `VALID FROM` / `TO`, `CREATEDAT`, `DELETE ... AT`, `CANCEL VERSION AT`, `UPDATE PREVIOUS VALID TO` and `SEAL` / `UNSEAL ... AS OF` — is an `<instant>`: a timestamp string, `NOW`, an `@parameter`, or an instant expression over literals, parameters and `NOW` (scalar functions, `CAST`, arithmetic, concatenation, `CASE`). The expression is evaluated once per execution with the statement's single `NOW`, and its value is admitted as a timestamp parameter's is ([instant expressions](temporal.md#instant-expressions)): `NULL` and text that names no instant are `INVALID_VALUE`, any other non-`DATETIME` type is `TYPE_MISMATCH`. A write has no enclosing row, so an instant reads no field (`INVALID_STATEMENT`), and a validity bound at `0001-01-01T00:00:00Z` is refused with `INVALID_VALUE` however it is spelled.
-
-```sql
--- A version scheduled from tomorrow at midnight UTC, for one week.
-INSERT INTO [Sales].[Prices] ([Sku]: 'A1', [Price]: 12.5)
-VALID FROM DATE_TRUNC('DAY', DATEADD('DAY', 1, NOW)) TO DATE_TRUNC('DAY', DATEADD('DAY', 8, NOW));
-
--- A price change effective on the first of next month.
-UPDATE [Sales].[Prices] SET ([Price]: 13) WHERE [Sku] = 'A1'
-VALID FROM DATEADD('MONTH', 1, DATE_TRUNC('MONTH', NOW));
-```
-
-## CREATEDAT creation timestamps
-
-`[Meta].[CreatedAt]` is a non-null UTC `DATETIME` on each authored revision, including standard collections. INSERT, UPDATE, and REPLACE default it to the statement-pinned `NOW`. Every row written by one statement receives the same instant, unless a row of a [multi-row INSERT](#multi-row-insert) names its own. It does not express commit order; use revision/concurrency contracts for ordering rather than assuming wall-clock timestamps are unique or increasing.
-
-INSERT and INSERT ... ON CONFLICT accept `CREATEDAT <instant>` (a timestamp string, `NOW`, an `@parameter` or an [instant expression](#instant-expressions-in-writes)). Place it after the validity and ON CONFLICT clauses, before CREATEDBY and RETURNING, where it stamps every row of the statement; a row of a parenthesized row list may name its own after its document, which replaces the statement's for that row ([multi-row INSERT](#multi-row-insert)). Omission uses NOW. Explicit timestamps normalize to UTC; NULL, missing/null parameters, invalid timestamps, an expression whose value is no instant, `0001-01-01T00:00:00Z` (tick zero, which marks absent temporal metadata, refused with `INVALID_VALUE` however it is spelled, as for a validity bound), and duplicate clauses are rejected. Both insert and conflict-update paths use the supplied timestamp. DO NOTHING preserves the existing value. A conflict update writes a revision even when only the supplied timestamp differs from the existing row.
-
-```mql
-INSERT INTO [App].[Items] ([Id]: 1, [Name]: 'Imported')
-ON CONFLICT DO UPDATE SET ([Name]: 'Imported')
-CREATEDAT @originalCreatedAt CREATEDBY @actor
-RETURNING [Meta].[CreatedAt];
-```
-
-`FORCE WRITE` refreshes the timestamp on an UPDATE/REPLACE even when its body is unchanged. A skipped write preserves it. Timeline fragments, validity closure, predecessor restoration during cancellation, sealing, schema rewrites, physical relocation, backups, and replay preserve the authored timestamp. Ordinary SET cannot assign the virtual metadata field. An application field recording the original creation of the document remains a separate concern.
-
-The typed client's `InsertAsync` and `InsertVersionAsync` accept the optional `createdAt` argument and emit the same clause. `Document<TKey,TDocument>.CreatedAt` returns the engine timestamp through both embedded and remote clients. `InsertAsync` sends one `INSERT … RETURNING` that captures the primary key and the stored `[Meta].[CreatedAt]`, `[Meta].[Revision]`, `[Meta].[ValidFrom]` and `[Meta].[ValidTo]`, so the document it returns carries the metadata a later read of that document returns, through both clients. `InsertManyAsync` sends its bodies as [multi-row INSERT](#multi-row-insert) statements with the same RETURNING list, and `InsertManyCountAsync` without it.
-
-## CREATEDBY attribution
-
-Physical deletion of an Internal-policy actor checks a persisted reverse index and validates candidate source metadata. An uncommitted policy change uses a source scan until the migration builds its replacement index.
-
-Collections opt into attribution with `(CreatedBy: TRUE)` at creation or `ALTER COLLECTION [Namespace].[Collection] SET CREATEDBY TRUE` in a migration. The default is FALSE, independently of Temporal. Enabling requires a database EXTERNAL or COLLECTION policy; see [policy configuration](maintenance.md#set-createdby).
-
-On enabled collections, INSERT, UPDATE, REPLACE, both upsert branches, temporal version insertion, and CANCEL VERSION with UPDATE PREVIOUS SET require one of:
-
-- `CREATEDBY <literal|@parameter>`: supply a non-empty actor.
-- `CREATEDBY COPY`: copy the mutation's exact selected existing row or predecessor.
-- `CREATEDBY COPY OR <literal|@parameter>`: use the supplied fallback when that source is missing or unattributed.
-
-Put the clause after other mutation clauses and before RETURNING; a row of a [multi-row INSERT](#multi-row-insert) may name its own after its document, which replaces the statement's for that row, and a multi-row INSERT whose statement names none leaves each row to name its own, refusing the first row that names none as that row. NULL, empty actors, and omission are rejected on enabled collections with `CREATEDBY_REQUIRED`, even when a predicate matches no rows, whether the actor is a literal or a parameter's value. Disabled collections reject any CREATEDBY clause (`CREATEDBY_DISABLED`). Under an EXTERNAL policy the actor is text or bytes; a value of another type is `TYPE_MISMATCH`. Their new authored writes have no actor; old retained versions remain unchanged. An actor change, including clearing on a disabled collection, is a mutation even when the body is unchanged. DO NOTHING does not resolve an actor or change metadata.
-
-COPY resolves under the write's row claims on each retry, never from a preliminary read or an unrelated historical version. Strict COPY fails when no actor exists to copy. COPY OR never falls back from an invalid copied actor: both copied and supplied actors pass current policy checks. External accepts bytes or strict UTF-8 text; COLLECTION uses its target's native primary-key type and requires a currently valid actor. The actor collection can opt in like any user collection; seed initial actors while it is disabled. Trigger bodies supply their own intent. DELETE, sealing, plain cancellation, validity-only restoration, engine cascades, and physical maintenance preserve their existing metadata rules. Rolling back an INSERT removes its attribution reference with the inserted row; no separate attribution cleanup statement is needed. Physical deletion removes that source row's reference in the same transaction; rolling back the deletion restores both the row and its reference. UPDATE and REPLACE move attribution references with their row replacement; rollback restores the previous attribution. Creating a temporal version retains earlier versions' attribution references. Soft temporal DELETE ends validity and keeps those stored references. Canceling a future version physically removes that version's reference. A cancellation that rewrites its predecessor body applies that authored write's explicit attribution; validity-only restoration preserves its original actor. Timeline splits retain attribution on surviving fragments; fully removed versions no longer contribute attribution references. Physical row relocation during compaction or a schema rewrite preserves attribution and its reference. Dropping a source collection removes references from all its retained versions; aborting the migration restores them. Other source collections keep their references. Aborting a schema rewrite restores the original references, including when source rows were inserted earlier in the migration. Attribution maintenance uses that migration's transaction; another transaction cannot mutate its unpublished attribution index.
-
-```mql
-INSERT INTO [App].[Items] ([Id]: 1, [Name]: 'Example')
-CREATEDBY @actor RETURNING [Id], [Meta].[CreatedBy];
-
-UPDATE [App].[Items] SET ([Name]: 'Changed') WHERE [Id] = 1
-CREATEDBY @actor;
-
-REPLACE [App].[Items] SET ([Name]: 'Keep actor') WHERE [Id] = 1
-CREATEDBY COPY;
-
-INSERT INTO [App].[Items] ([Id]: 2, [Name]: 'Example')
-ON CONFLICT DO UPDATE SET ([Name]: 'Example')
-CREATEDBY COPY OR @actor;
-```
-
-`Meta.CreatedBy` is nullable BYTES in SELECT and explicit RETURNING projections. The result schema marks it, and every column that passes its bytes through unchanged (an alias, a view's or materialized view's column, a CTE's), as [CreatedBy attribution](queries.md#createdby-attribution-columns), so a client decodes those columns by the database's policy rather than showing base64; a value an expression computes is unmarked. Byte parameters preserve exact content; BYTES filter literals use base64. The .NET `collection.WithCreatedBy(value)`, `WithCopiedCreatedBy()`, and `WithCopiedCreatedBy(fallbackActor)` handles emit the corresponding clause across insert, update, replacement, upsert, and version insertion. The original handle remains unchanged. `CollectionBuilder<T>.EnableCreatedBy()` opts in at creation; `collection.CreatedByEnabled` exposes the setting. `Document<TKey,TDocument>.CreatedBy` returns the metadata bytes.
-
-## CANCEL VERSION
-
-```
-CANCEL VERSION AT <instant> FROM [Namespace].[Collection]
-  WHERE expression
-  [UPDATE PREVIOUS [SET (field: value, ...)] [VALID TO <instant>|NULL]]
-  [CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>] -- with SET only
-```
-
-```sql
--- Cancel a scheduled future version (simple case — prior stays truncated)
-CANCEL VERSION AT '2030-01-01T00:00:00Z' FROM [Sales].[Subscriptions]
-WHERE [Id] = @id;
-
--- Cancel + restore prior to open-ended (the common "I scheduled this by mistake" path)
-CANCEL VERSION AT '2030-01-01T00:00:00Z' FROM [Sales].[Subscriptions]
-WHERE [Id] = @id
-UPDATE PREVIOUS VALID TO NULL;
-
--- Cancel + update prior data AND extend to open-ended in one atomic step
-CANCEL VERSION AT '2030-05-01T00:00:00Z' FROM [Sales].[Subscriptions]
-WHERE [Id] = @id
-UPDATE PREVIOUS SET ([Tier]: 'Gold') VALID TO NULL;
-
--- Cancel + set a different bounded ValidTo on the prior
-CANCEL VERSION AT '2030-05-01T00:00:00Z' FROM [Sales].[Subscriptions]
-WHERE [Id] = @id
-UPDATE PREVIOUS VALID TO '2031-01-01T00:00:00Z';
-```
-
-**Semantics** — physically removes the temporal version whose `ValidFrom` equals the `AT` timestamp. This is the only MQL path that physically deletes temporal data — allowed because a future version (`ValidFrom > now`) has never been observed as current by any `AS OF` query. Past and current versions are never physically deletable; use `DELETE ... AT` to end active versions instead.
-
-**Pinned-FK interaction** — a future version *can* be referenced by a `PINNED REFERENCES` field (scalar `PIN(id, rev)` or any element of a `ARRAY … PINNED REFERENCES … [PIN(...), …]` field). When such a binding exists at the moment of cancellation, the FK's `ON REMOVE` action takes over:
-
-- **`Restrict` (default)** — `CANCEL VERSION AT` is rejected with a `pinned FK still references revision …` error. Applies whether the binding lives in a scalar pinned slot or in any element of a pinned array.
-- **`SetNull`** — scalar pinned slots are nulled (id + revision tail zeroed). Pinned-array elements are dropped per element: only the element matching `(targetId, cancelledRevision)` is removed; same-id elements bound to other revisions survive. A pinned field inside array objects is cleared in the elements matching the pair, or under `MATCH FULL` in every element of that row's value ([ON REMOVE actions](ddl.md#on-remove-actions)).
-- **`Cascade`** — rejected at registration on pinned FKs.
-
-Scalar pin checks match the complete target identifier and the cancelled revision, with the same result whether the source field is indexed or scanned. A Bytes identifier that prefixes another identifier is a different target; String identifiers retain their case-insensitive identity, including empty identifiers. Pins to another identifier or revision remain unchanged.
-
-**Future-only guard** — `AT` must be strictly in the future relative to `now` at execution time. A past or current timestamp is rejected with a clear error pointing at `DELETE ... AT` as the correct path for ending active versions.
-
-**Temporal-only** — non-temporal collections reject `CANCEL VERSION` outright — there are no versions to cancel.
-
-**`UPDATE PREVIOUS`** — optional clause that modifies the version whose `ValidTo` equals the canceled version's `ValidFrom` — i.e., the neighbor `AdjustTimeline` truncated when the future version was inserted. Cancellation alone does NOT restore the prior's original open-endedness; the prior stays truncated unless you specify `UPDATE PREVIOUS VALID TO NULL` (or a new timestamp). `SET` applies partial-merge updates to the prior's data (same semantics as regular `UPDATE SET`). At least one of `SET` or `VALID TO` must appear when `UPDATE PREVIOUS` is used — an empty clause is a parse error.
-
-When `SET` rewrites the predecessor body, the statement accepts the same trailing CREATEDBY clause and collection requirements as UPDATE. The copy source is that exact predecessor. Validity-only restoration accepts no attribution clause.
-
-```mql
--- For a collection with CreatedBy enabled, explicitly keep the predecessor's actor.
-CANCEL VERSION AT '2030-05-01T00:00:00Z' FROM [Sales].[Subscriptions]
-WHERE [Id] = @id
-UPDATE PREVIOUS SET ([Tier]: 'Gold') VALID TO NULL
-CREATEDBY COPY;
-```
-
-When `SET` rewrites the predecessor body, the replacement receives a fresh revision greater than every revision in that PK's live timeline as the cancellation begins. It never reuses the canceled target's revision or a later sibling's revision, even when versions were inserted out of validity order. If that correction removes the predecessor's final fragment, its pinned references apply `Restrict`/`SetNull` together with those of the canceled target. Any rejection rolls back the entire cancellation and predecessor correction.
-
-Predecessor SET expressions read the claimed predecessor in each write attempt, so concurrent corrections are preserved and retries keep the same statement clock and function snapshot. Assignments receive the ordinary field, type, enum, and required-value validation. Unknown fields reject the cancellation. Stored computed values are rebuilt from the final predecessor, including nested and subtype fields; CHECK constraints see those values and foreign keys validate at the predecessor's ValidFrom. The stored body, secondary indexes, and mutation log share that final image. A failed candidate leaves every target and predecessor unchanged after rollback, including multi-target cancellations.
-
-`UPDATE PREVIOUS` requires a version active immediately before the canceled version's `ValidFrom`. If the target is the first version, or a timeline gap leaves no predecessor, the statement errors with `OBJECT_NOT_IN_PREREQUISITE_STATE` before either half mutates: the future version is not canceled. Run the same `CANCEL VERSION` without `UPDATE PREVIOUS` when cancellation should proceed without a predecessor.
-
-A restored bounded `VALID TO` must be strictly after the preceding version's `ValidFrom`. If another version follows the canceled target, the restored end must be no later than that successor's `ValidFrom`; `VALID TO NULL` is rejected in that case because it would create an overlapping timeline. Both bounds are `INVALID_VALUE`. A restored end that widens the predecessor can make it overlap another document's version of a `UNIQUE` key, which fails with `UNIQUE_VIOLATION` ([UNIQUE on a temporal collection](indexes.md#unique-on-a-temporal-collection)). Every rejection leaves both the target and predecessor unchanged.
-
-**Atomicity** — cancellation and any `UPDATE PREVIOUS` changes live in a single transaction. No observable state exists where the future version is gone but the prior hasn't been restored yet. Incremental materialized views over the collection are recomputed in that transaction too, although the cancellation fires no triggers ([materialized views](materialized-views.md#maintenance-execution-classes)).
-
-**`WHERE` is mandatory** — `CANCEL VERSION` never ranges across a whole collection implicitly. There's no `CONFIRM CANCEL ALL` equivalent — the future-only guard already bounds scope.
-
-## SEAL and UNSEAL
-
-`SEAL` is a reversible workflow guard for historical or otherwise finalized records. It is not a transaction lock and not compliance/WORM storage: ordinary writers with `Write` permission may run `UNSEAL`, and schema administrators may still alter or drop the collection.
-
-```mql
-SEAL|UNSEAL [Namespace].[Collection]
-  [AS OF <instant>]
-  {WHERE expression | CONFIRM SEAL|UNSEAL ALL}
-  [EXPECTED REVISION integer|@parameter]
-  [RETURNING *|[Field], ...]
-```
-
-```mql
-SEAL [Archive].[Records]
-WHERE [Id] = @id
-EXPECTED REVISION @revision
-RETURNING [Id], [Meta].[Sealed];
-
-UNSEAL [Archive].[Records] WHERE [Id] = @id;
-```
-
-The selected version identifies the whole logical identity. Standard rows store one seal flag; temporal collections apply the same state atomically to every retained version, including past and scheduled versions. `AS OF` is accepted only for temporal collections and chooses which retained version is matched. Without it, matching uses statement time. The flag is identity control metadata: later `AS OF` reads report the current seal state, while a snapshot transaction that started before the toggle retains its earlier view.
-
-While sealed, every logical row mutation is rejected with `DOCUMENT_SEALED`, including otherwise-unchanged UPDATE/REPLACE, temporal version insertion or validity changes, cancellation, UPSERT's update branch, triggers, incremental-view writes, plugin/replay writes, and FK Cascade or SetNull. `ON CONFLICT DO NOTHING` remains valid because it performs no row mutation. Scheduled temporal activation and expiry still follow their stored intervals; sealing neither rewrites nor suspends time. `UNSEAL` is the ordinary mutation exception.
-
-The guard also applies when earlier statements created or replaced the version and sealed it inside the same transaction. Later INSERT, UPDATE, and UPSERT statements cannot bypass that private seal.
-
-A multi-row toggle is atomic. Without `WHERE`, the matching confirmation must be written exactly as `CONFIRM SEAL ALL` or `CONFIRM UNSEAL ALL`. An identity already in the requested state is a no-op: affected count zero for that identity, no `RETURNING` row, and no event. `EXPECTED REVISION` requires at most one matched identity and checks the selected version before this no-op decision; sealing does not increment the document revision.
-
-Before sealing, Mnemic rejects a temporal FK Cascade/SetNull relationship whose known target timeline contains an absence that would later mutate the sealed identity. Adding such a relationship to existing sealed rows through `ALTER COLLECTION ... ADD FIELD ... REFERENCES` is rejected atomically as well. Parent edits still revalidate at the claimed write boundary.
-
-Plain views are read-only for every DML form, including `SEAL` and `UNSEAL`; target the underlying collection explicitly. Both statements require ordinary `Write` permission and may be used in trigger bodies, but toggles do not themselves fire INSERT/UPDATE/DELETE triggers. They do maintain incremental materialized views that read row metadata such as `[Meta].[Sealed]` ([materialized views](materialized-views.md#lifecycle-and-dependency-rules)).
-
-## See also
-
-- [Document literal syntax](document-literals.md)
-- [Temporal queries](temporal.md) — read-side `AS OF` / `IN BETWEEN`
-- [Transactions](transactions.md) — atomic multi-statement mutations
-- [Polymorphism](polymorphism.md) — `SUBTYPE` clause on INSERT
-
-## Detailed syntax and execution
-
-Stored computed fields can be UPSERT conflict targets when backed by a matching UNIQUE index. The probe uses the fully materialized proposed key even though the INSERT literal cannot assign that computed field. NULL key parts retain ordinary UNIQUE semantics and take the insert path. This applies to DO NOTHING and DO UPDATE.
-
-UPSERT validates proposed validity windows before choosing either conflict action; non-temporal collections reject VALID clauses even on a conflict hit, and `VALID TO` with `DO UPDATE` is rejected on temporal collections.
-
-SET expressions, including those inside replacement Object and nested Array values, read the original containing row at each mutation retry. Referenced virtual computed fields are evaluated before use; EXCLUDED reads the independent proposed image throughout an UPSERT conflict assignment. All sibling assignments share that original-row scope, so assignment order does not affect expression results. Derived read values stay in a separate evaluation buffer, so unassigned virtual slots remain NULL in the stored mutation image.
-
-RETURNING binds field paths against the statement's captured base and subtype declarations. A declared `Body` field is an ordinary stored root: for example, `RETURNING [Body].[Code]` validates that child and emits the complete `Body` Object, including its siblings, just as SELECT does. A missing child is rejected before mutation and cannot borrow an unrelated root named `Code`.
-
-When no source declaration defines `Body`, RETURNING accepts it as an optional qualifier. For example, `RETURNING [Body].[Extra]` then captures the same extension value as `RETURNING [Extra]`, including UPSERT DO NOTHING through a secondary unique key.
-
-
+Each client's way to run a write and read its count or its rows: [.NET](../Clients/DotNet/documents.md), [TypeScript](../Clients/TypeScript/queries.md), [Python](../Clients/Python/queries.md), [Go](../Clients/Go/queries.md), [Java](../Clients/Java/queries.md), [Rust](../Clients/Rust/queries.md), [PHP](../Clients/PHP/queries.md).
 
 <a id="syntax-insert"></a>
 
-### INSERT
+## INSERT
+
+`INSERT` adds documents to a collection:
+
+```
+INSERT INTO <collection>
+  [SUBTYPE <subtype>]
+  { ( <document> ) | ( ( <document> ) [<row clauses>], ... ) }
+  [FORCE ID]
+  [VALID FROM <instant> [TO <instant>]]
+  [ON CONFLICT [( <field>, ... )] { DO NOTHING | DO UPDATE SET ( <assignment>, ... ) }]
+  [CREATEDAT <instant>]
+  [CREATEDBY { <actor> | COPY [OR <actor>] }]
+  [RETURNING { * | <field>, ... }]
+```
 
 ```sql
-INSERT INTO [Ns].[Collection]
-  [SUBTYPE [discriminator]]             -- polymorphic only
-  ([Field]: value | DEFAULT, ...)       -- or a row list: ((doc) [row clauses], ...)
-  [FORCE ID]                            -- explicit PK on auto-increment
-  [VALID FROM <instant> [TO <instant>]] -- temporal only
-  [ON CONFLICT [(target)] (DO NOTHING | DO UPDATE SET (...))]
-  [CREATEDAT <instant>]                 -- authored-revision timestamp
-  [CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>]
-  [RETURNING * | [F1], [F2]]
--- a row list holds up to 1,000 rows in parentheses; a row may name
--- [VALID FROM <instant> [TO <instant>]] [CREATEDAT <instant>]
--- [CREATEDBY ...] after its document, replacing the statement's;
--- the statement's clauses keep this order and apply to every row
+INSERT INTO [Shop].[Customers] (
+  [Id]: 4, [Name]: 'Dana Ek', [Email]: 'dana@example.com', [Country]: 'SE',
+  [Since]: '2026-04-01'
+);
+
+FROM [Shop].[Customers] WHERE [Id] = 4 SELECT [Name], [Email], [Country];
 ```
 
-Field validation: every field is checked against the resolved schema before writing. Unknown fields and type mismatches are rejected. Explicit `NULL` on a `NOT NULL` field is rejected, and row-independent expressions are checked again after evaluation. A CHECK over an auto-increment PK runs after assignment but before write admission, against the exact stored candidate.
+Returns:
 
-Value positions accept row-independent expressions — function calls, `CASE`, arithmetic, `@parameters`, `NOW`, a space-separated unary minus (`[Qty]: - 5`) — evaluated once at insert time. Field references (`[Other] + 1`) are rejected: there is no existing row to read from on the insert path (use `UPDATE … SET` for row-derived values).
+| Name | Email | Country |
+|---|---|---|
+| 'Dana Ek' | 'dana@example.com' | 'SE' |
 
-Auto-increment: omit the PK, or provide zero, to let the engine assign. `FORCE ID` is the explicit data-migration override for `INT32` / `INT64` auto-increment collections; it requires a PK and stores that value verbatim, including zero or a negative value. The generator reserves beyond the forced identity when possible, never regresses, and becomes exhausted at the PK type's ceiling. The reservation is not rolled back if later validation or the transaction fails, so gaps are expected. `EXPLAIN INSERT … FORCE ID` surfaces the bypass and its monotone, saturating reservation in `Notes`. The reservation is process-local until its row or the generator high-water mark becomes durable; an unclean restart may forget a failed or rolled-back reservation that left no durable evidence. `FORCE ID` is not a standalone durable sequence-reservation operation.
-
-<a id="syntax-statement-attribution"></a>
-
-### Statement attribution
-
-Collections opt into attribution with `(CreatedBy: TRUE)` at creation or `ALTER COLLECTION [Namespace].[Collection] SET CREATEDBY TRUE` in a migration. The default is FALSE, independently of Temporal. Enabling requires a database EXTERNAL or COLLECTION policy; see [policy configuration](maintenance.md#set-createdby).
-
-On enabled collections, INSERT, UPDATE, REPLACE, both upsert branches, temporal version insertion, and CANCEL VERSION with UPDATE PREVIOUS SET require one of:
-
-- `CREATEDBY <literal|@parameter>`: supply a non-empty actor.
-- `CREATEDBY COPY`: copy the mutation's exact selected existing row or predecessor.
-- `CREATEDBY COPY OR <literal|@parameter>`: use the supplied fallback when that source is missing or unattributed.
-
-Put the clause after other mutation clauses and before RETURNING; a row of a [multi-row INSERT](#multi-row-insert) may name its own after its document, which replaces the statement's for that row, and a multi-row INSERT whose statement names none leaves each row to name its own, refusing the first row that names none as that row. NULL, empty actors, and omission are rejected on enabled collections with `CREATEDBY_REQUIRED`, even when a predicate matches no rows, whether the actor is a literal or a parameter's value. Disabled collections reject any CREATEDBY clause (`CREATEDBY_DISABLED`). Under an EXTERNAL policy the actor is text or bytes; a value of another type is `TYPE_MISMATCH`. Their new authored writes have no actor; old retained versions remain unchanged. An actor change, including clearing on a disabled collection, is a mutation even when the body is unchanged. DO NOTHING does not resolve an actor or change metadata.
-
-COPY resolves under the write's row claims on each retry, never from a preliminary read or an unrelated historical version. Strict COPY fails when no actor exists to copy. COPY OR never falls back from an invalid copied actor: both copied and supplied actors pass current policy checks. External accepts bytes or strict UTF-8 text; COLLECTION uses its target's native primary-key type and requires a currently valid actor. The actor collection can opt in like any user collection; seed initial actors while it is disabled. Trigger bodies supply their own intent. DELETE, sealing, plain cancellation, validity-only restoration, engine cascades, and physical maintenance preserve their existing metadata rules.
-
-`Meta.CreatedBy` uses ordinary BYTES equality and membership: parameters contain bytes and literal filters use base64. ORDER BY compares unsigned bytes without text decoding. Range operators (`<`, `<=`, `>`, `>=`) use the same byte order, with NULL operands never matching. Text operators require STRING. NULL or empty CREATEDBY inputs are rejected; unattributed retained metadata reads as NULL. `SET CREATEDBY` changes policy only inside a migration. Policy stays private until commit and is discarded on abort. Internal target identity survives collection and namespace rename; reconfigure before dropping the target.
-
-**`ON CONFLICT (target)` shapes.** Two probe forms:
-
-An explicit conflict target accepts at most 1,024 fields, matching the maximum stored-schema width. Programmatic ASTs carry the same limit.
-
-1. **PK target** (or implicit, no target): `ON CONFLICT DO NOTHING` or `ON CONFLICT ([Id]) DO UPDATE SET (...)`. Probed via `GetAsync`.
-2. **Secondary `UNIQUE` index target** (single-column or compound): `ON CONFLICT ([Email]) DO ...` or `ON CONFLICT ([Tenant], [Slot]) DO ...`. The target list must align exactly with a registered `UNIQUE` index. Non-unique or missing-index targets are rejected up-front — a non-unique target could match multiple rows and the conflict handler can't pick one deterministically. On a temporal collection the probe arbitrates at the statement's `NOW`: it matches the document whose current version holds the key, and `DO UPDATE` writes a new version of that document. A document that holds the key only in a scheduled future version, or in history the new version would overlap, is not a conflict target, so the miss insert can still fail with `UNIQUE_VIOLATION` ([UNIQUE on a temporal collection](indexes.md#unique-on-a-temporal-collection)).
+A document holds nested objects and arrays, and `RETURNING` reads back what was stored:
 
 ```sql
--- Secondary UNIQUE target (auto-increment PK may be omitted)
-INSERT INTO [Shop].[Users] ([Email]: 'a@x.com', [Name]: 'A')
-ON CONFLICT ([Email]) DO UPDATE SET ([Name]: 'A');
-
--- Compound UNIQUE target
-INSERT INTO [Shop].[Tickets] ([Tenant]: 't1', [Slot]: 'A', [Qty]: 1)
-ON CONFLICT ([Tenant], [Slot]) DO UPDATE SET ([Qty]: 999);
+INSERT INTO [Shop].[Products] (
+  [Sku]: 'HOM-3003', [Name]: 'Linen apron', [Price]: 390, [Stock]: 20,
+  [Tags]: ['kitchen', 'cotton'],
+  [Dimensions]: ([Width]: 60, [Height]: 80, [Depth]: 1)
+)
+RETURNING [Sku], [Tags], [Dimensions];
 ```
 
-Polymorphic INSERTs require `SUBTYPE` and support `ON CONFLICT`. A miss inserts the proposed subtype; DO UPDATE preserves the conflicting row's subtype and updates its base/extension fields. Assigning a field absent from that subtype fails atomically. DO NOTHING RETURNING captures requested extension values in the same probe as the existing key and metadata. Probe/insert races are resolved by a bounded re-probe: a concurrent winner is handled as the declared conflict instead of leaking `UNIQUE_VIOLATION`. Standalone secondary-target statements also retry transient index-ownership conflicts during the probe or conflict action instead of leaking `TX_CONFLICT_FWW`; explicit transactions keep retry policy with their caller. `DO UPDATE` re-evaluates SET expressions against the retry-local current row. `EXCLUDED.[Field]` reads the effective proposed INSERT value, including defaults and expression results. It supports nested paths and retains enum metadata for `ENUM_LABEL(EXCLUDED.[State])`. `[Qty] + EXCLUDED.[Qty]` combines the current and proposed values. The proposed row keeps its own subtype. Unknown EXCLUDED paths, including those inside replacement Object and nested Array values, fail before either conflict outcome. Nested SET expressions share the original containing row's scope with scalar assignments; sibling SET assignments do not see each other's new values. The complete proposed INSERT remains subject to unknown-field, NOT NULL, enum, CHECK, and validity-window validation even when the probe chooses `DO NOTHING` / `DO UPDATE`. Non-temporal collections reject VALID clauses on either outcome. On a temporal collection the probe and `DO UPDATE` both use the proposed `VALID FROM`, and `VALID TO` with `DO UPDATE` is rejected. Defaults, generated-key placeholders, expressions, and statement-pinned NOW are materialized once before a secondary-index probe and reused by the miss insert; a NULL unique target is never treated as a conflict. Collections with read-time computed columns can make that probe streaming; the executor consumes the stream before classifying hit versus miss, so an existing unique key still selects the declared action. The probe schema is frozen before streaming begins, so row production cannot retarget primary-key or conflict-image decoding mid-probe.
+Returns:
 
-<a id="syntax-update"></a>
+| Sku | Tags | Dimensions |
+|---|---|---|
+| 'HOM-3003' | ['kitchen', 'cotton'] | ([Width]: 60, [Height]: 80, [Depth]: 1) |
 
-### UPDATE
+A field the document leaves out takes its default, and a key the server generates comes back through `RETURNING`:
 
 ```sql
-UPDATE [Ns].[Collection]
-SET ([Field]: value, [Field2]: [Field2] + 1, [Field3]: DEFAULT)
-WHERE expr | CONFIRM UPDATE ALL
-[VALID FROM <instant>]
-[CLEAR VALID TO]
-[EXPECTED REVISION n | @rev]
-[SKIP IF UNCHANGED | FORCE WRITE]
-[CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>]
-[RETURNING ...]
+INSERT INTO [Shop].[Orders] ([CustomerId]: 4)
+RETURNING [Id], [Status], [PlacedAt];
 ```
 
-Mandatory either `WHERE` or `CONFIRM UPDATE ALL`. PK fields cannot be modified. Set RHS accepts full expressions (read pre-update row). On a subtyped collection the expression resolves fields across the whole document — base and extension fields can reference each other. The merge is atomic with the engine's claim of the row — on a temporal collection, the version valid at `VALID FROM` (NOW when omitted), which `WHERE` also reads — and re-runs after a transient conflict, so disjoint concurrent changes and increments are not lost. For an exact-primary-key temporal UPDATE, row existence and that version are resolved inside that same retry attempt; concurrent temporal-index re-keying cannot become a false zero-row result. A genuinely missing row returns affected count zero without evaluating unrelated SET fields.
+Returns:
 
-<a id="syntax-replace"></a>
+| Id | Status | PlacedAt |
+|---|---|---|
+| <uuid> | 1 | <instant> |
 
-### REPLACE
+On a collection with subtypes, `SUBTYPE` names the document's subtype, whose fields it may hold ([subtypes](polymorphism.md)):
 
 ```sql
-REPLACE [Ns].[Collection]
-SET ([Field]: value | DEFAULT, ...)
-WHERE expr
-[EXPECTED REVISION ...]
-[SKIP IF UNCHANGED | FORCE WRITE]
-[CREATEDBY <literal|@parameter|COPY [OR <literal|@parameter>]>]
-[RETURNING ...]
+INSERT INTO [Shop].[Payments] SUBTYPE [invoice] (
+  [OrderId]: '10000000-0000-4000-8000-000000000004', [Amount]: 3980, [DueDays]: 14
+);
 ```
 
-Full document replacement — a top-level field not in SET becomes NULL, taking no default, so a NOT NULL field must be set, if only to `DEFAULT`; an object SET assigns takes its [defaults](#defaults).
-
-<a id="syntax-delete"></a>
-
-### DELETE
+On a temporal collection, `VALID FROM` and `TO` give the version's validity, `NOW` without them ([temporal writes](temporal.md#temporal-mutations)):
 
 ```sql
-DELETE FROM [Ns].[Collection]
-WHERE expr | CONFIRM DELETE ALL
-[AT <instant>]                          -- temporal: schedule expiry
-[RETURNING ...]
+INSERT INTO [Shop].[Prices] ([Sku]: 'HOM-3003', [Price]: 390)
+VALID FROM '2026-04-01T00:00:00Z';
 ```
 
-`AT` is **temporal-collection-only** and ends the document at that instant: a future `AT` schedules the end, so the document stays current until then, and every version scheduled at or after `AT` is cancelled. Without `AT` the document ends now and its scheduled versions are cancelled. History before the end is kept. On non-temporal collections, `AT` is rejected.
-
-Multi-target DELETE is atomic. A candidate already removed by an earlier FK cascade is skipped only when the engine returns its typed row-absence signal; unrelated key misses and all other engine failures remain statement errors and are never converted into a successful lower affected count.
-
-<a id="syntax-seal--unseal"></a>
-
-### SEAL / UNSEAL
-
-```mql
-SEAL|UNSEAL [Ns].[Collection]
-[AS OF <instant>]                       -- temporal only
-WHERE expr | CONFIRM SEAL|UNSEAL ALL
-[EXPECTED REVISION n | @rev]
-[RETURNING * | [F1], [Meta].[Sealed]]
-```
-
-These contextual statement-head commands toggle a reversible identity-level workflow guard. They are not transaction locks or WORM protection: an ordinary writer can explicitly `UNSEAL`, and privileged DDL/physical maintenance remains available. `seal` and `unseal` remain usable as identifiers elsewhere.
-
-The selected standard row or temporal `AS OF` version identifies the logical identity. A temporal toggle updates every retained past/current/future version atomically without changing body bytes, revision, or validity. Later historical reads expose the identity's current `[Meta].[Sealed]` state; a snapshot transaction retains the state visible when it began. Scheduled activation and expiry continue normally.
-
-A sealed identity rejects all logical mutations inside the engine's claimed write boundary: unchanged UPDATE/REPLACE, DELETE, temporal insertion/validity editing/cancellation, UPSERT's update branch, trigger/IVM/plugin/replay writes, and FK Cascade/SetNull. `ON CONFLICT DO NOTHING` is allowed. `UNSEAL` is the ordinary exception. A multi-match operation is atomic.
-
-An already-desired state is a zero-affected no-op with no RETURNING row or event. `EXPECTED REVISION` permits at most one match and is checked first. Before sealing, temporal Cascade/SetNull FKs must have known continuous target coverage for every retained source version; an ALTER that adds an unsafe FK to existing sealed rows is rejected and rolled back.
-
-`SEAL`/`UNSEAL` require `Write` permission and may appear in trigger bodies, but toggles fire no INSERT/UPDATE/DELETE triggers and no IVM. Plain views are read-only for both statements; target the underlying collection explicitly.
-
-<a id="syntax-cancel-version-temporal-only"></a>
-
-### CANCEL VERSION (temporal only)
+A value is a literal, a parameter, `NOW` or any expression that reads no field, evaluated once when the document is inserted:
 
 ```sql
-CANCEL VERSION AT <instant>
-FROM [Namespace].[Collection]
-WHERE expression
-[UPDATE PREVIOUS [SET (field: value, ...)] [VALID TO <instant> | NULL]]
+INSERT INTO [Shop].[Tickets] ([Subject]: 'Refund for ' || UPPER('cmp-1101'))
+RETURNING [Id], [Subject], [Status];
 ```
 
-Same FK-enforcement rules as DELETE (Restrict / Cascade / SetNull). Pinned references apply their permitted `Restrict` or `SetNull` action only where they bind the exact target identifier and cancelled revision, including through indexes; a `SetNull` that matches inside an array-object value under `MATCH FULL` clears that whole value. `UPDATE PREVIOUS` is atomic with the cancellation and requires a version active immediately before the target's `ValidFrom`; if none exists, the statement errors before mutation and leaves the future version intact. A predecessor body rewritten by `SET` receives a fresh revision above the whole live PK timeline; it never reuses the canceled target's identity or a later sibling's revision when validity order differs from insertion order. A bounded restored `VALID TO` must be after that predecessor's `ValidFrom`. When a later version follows the canceled target, the restored end cannot pass the successor's `ValidFrom`, and `VALID TO NULL` is rejected because it would overlap that successor. These failures leave the timeline unchanged. A restored end that widens the predecessor, with or without `SET`, is checked against every `UNIQUE` index over the widened interval: another document's version holding one of the predecessor's keys there fails the statement with `UNIQUE_VIOLATION` ([UNIQUE on a temporal collection](indexes.md#unique-on-a-temporal-collection)).
+Returns:
 
-<a id="syntax-concurrency-control"></a>
+| Id | Subject | Status |
+|---|---|---|
+| 1 | 'Refund for CMP-1101' | 'open' |
 
-### Concurrency control
+### Rules
 
-- `EXPECTED REVISION n|@rev` — optimistic concurrency. Throws on mismatch; also applies to SEAL/UNSEAL before their no-op check.
-- `SKIP IF UNCHANGED` — no-op if SET payload equals current.
-- `FORCE WRITE` — bypass the collection's `SkipUnchangedUpdates` default.
+- **The clauses keep the order of the outline.** Each is optional, and those present follow `SUBTYPE`, the document or the row list, `FORCE ID`, `VALID`, `ON CONFLICT`, `CREATEDAT`, `CREATEDBY` and `RETURNING`. Any other order, such as `VALID FROM` before `FORCE ID`, fails with [`SYNTAX_ERROR`](errors.md#syntax_error).
+- **Every `NOW` of a statement is one instant**, as SQL's `CURRENT_TIMESTAMP` is: each field of one `INSERT`, and each document a write changes, gets the same timestamp.
+- **`NOW` never goes backwards.** A statement that writes takes an instant later than every instant the database took before it, also after the host's clock stepped back, so the `[Meta].[CreatedAt]` and `[Meta].[ValidFrom]` of successive statements increase ([the database's time](temporal.md#the-databases-time-never-goes-backwards)). An explicit `CREATEDAT` or `VALID FROM` is used as given.
+- **A value reads no field**, since there is no row yet: `[Subject]: [Status] || '!'` fails with [`INVALID_STATEMENT`](errors.md#invalid_statement). Compute a value from the row with `UPDATE … SET`.
+- **Every field is checked against the schema before anything is written.** An unknown field fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), a value of the wrong type with [`TYPE_MISMATCH`](errors.md#type_mismatch), and NULL in a `NOT NULL` field, also from a parameter or an expression, with [`NOT_NULL_VIOLATION`](errors.md#not_null_violation).
+- **A field left out takes its default** at every depth ([defaults](#defaults)), and a `NOT NULL` field left out needs a default or a generated value. The check covers the whole document: nested objects, each array element and the subtype's fields. The children of a nullable object left out are not checked.
+- **An `AUTOINCREMENT` key left out, or given as 0, is numbered by the server.** Another key value fails with [`INVALID_VALUE`](errors.md#invalid_value) unless the statement says `FORCE ID`, as below, also with `ON CONFLICT`.
+- **A collection with subtypes needs `SUBTYPE`**, and an `INSERT` without it fails with `INVALID_STATEMENT`. One statement inserts one subtype.
+- **A temporal collection splices the new version into the document's timeline**, so no two versions overlap. A version it partly covers is cut short or split, and the part left keeps its body and revision. A version it covers whole is replaced, and without `VALID TO` the new version is open-ended, so it replaces every version that starts after it. An `INSERT` onto a document with a timeline is an `UPDATE` to [triggers](triggers.md#temporal-collections).
+- **`VALID FROM` and `TO` on a standard collection** fail with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type), and a bound at `0001-01-01T00:00:00Z` with `INVALID_VALUE`, since that tick marks an open bound.
 
-`EXPECTED REVISION` comes first and combines with either of the other two; `SKIP IF UNCHANGED` and `FORCE WRITE` exclude each other ([concurrency control](#concurrency-control)).
+### Errors
 
-<a id="syntax-returning"></a>
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`UNIQUE_VIOLATION`](errors.md#unique_violation) | Another document holds the primary key or a unique index's key. | Use another key, or [`ON CONFLICT`](#insert--on-conflict-upsert). |
+| [`NOT_NULL_VIOLATION`](errors.md#not_null_violation) | A `NOT NULL` field without a default is left out or NULL. | Give the field a value. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | The document names a field the collection does not declare. | Fix the name, or add the field in a migration. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | A value has a type the field cannot hold, such as an object for a scalar. | Give a value of the field's type. |
+| [`FK_VIOLATION`](errors.md#fk_violation) | A reference names a document that does not exist. | Insert the referenced document first. |
+| [`CHECK_VIOLATION`](errors.md#check_violation) | A `CHECK` of the collection is false for the document. | Fix the value. |
+| [`INVALID_STATEMENT`](errors.md#invalid_statement) | A value reads a field, a computed field is given a value, `SUBTYPE` is missing, or `FORCE ID` has no key. | Write the statement as the rules say. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | An `AUTOINCREMENT` key is given without `FORCE ID`, the generator is at the key type's ceiling, or a bound is tick zero. | Leave the key out, or add `FORCE ID`. |
+| [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type) | `VALID` names a standard collection, `FORCE ID` a collection whose key is not `AUTOINCREMENT`, or `SUBTYPE` a collection without subtypes. | Drop the clause. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | A `VALUES` list, `INSERT … SELECT` or `INSERT … FROM`, documents not in a parenthesized list, or clauses out of order. | List the documents, in parentheses, with the clauses in order. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | More than 1,000 documents, more than 16 MiB of them, or an array or nesting past its limit. | Split the statement. |
+| [`DOCUMENT_SEALED`](errors.md#document_sealed) | The write would change a sealed document, as a temporal version of one does. | `UNSEAL` it first ([SEAL and UNSEAL](#seal-and-unseal)). |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | In a transaction, another open transaction wrote the data page the insert needs ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
 
-### RETURNING
+### Details
 
-An explicit `RETURNING` list accepts at most 1,024 fields, matching the maximum result-schema width. `RETURNING *` remains the single-token all-fields form.
+- A document or array literal nests at most 100 levels, and an array literal holds at most 32,767 elements. Each element and comma is a token of the statement, under its 65,536-token limit ([syntax](syntax.md#strings)).
+- A `CHECK` that reads an `AUTOINCREMENT` key runs after the server numbers the key, so it sees the stored value.
+- An assignment may start with a literal or a parameter without parentheses, as `[Stock]: 1 + @delta`, in every SET list too.
+- A parameter carries a value, never `DEFAULT`, so write `DEFAULT` in the statement ([DEFAULT](#default)).
 
-`RETURNING *` or `RETURNING [F1], [F2]`. On INSERT returns the post-insert row (incl. assigned auto-increment PK). On UPDATE / REPLACE and `ON CONFLICT DO UPDATE` returns post-update. On DELETE returns the row immediately before deletion. On `INSERT … ON CONFLICT DO NOTHING` returns the row observed by the conflict probe. SEAL/UNSEAL return the unchanged selected body with post-toggle metadata; no-op identities emit no row.
+### FORCE ID
 
-DML pins one exact collection schema generation through validation, source matching, mutation, and RETURNING snapshot capture. Rewriting ALTER cannot publish inside that boundary. INSERT retains the accepted body after assigned-PK substitution; UPSERT retains its exact merged body or conflict-probe row; UPDATE/REPLACE retains each exact post-image; DELETE retains each exact pre-delete image. No arm re-reads the primary key after the decisive operation, so a concurrent writer cannot substitute or remove the returned row. Explicit `Meta.*` projections come from the same exact slot snapshot, including the engine-assigned `Revision`, temporal validity window, and `Sealed` state. Delayed enumeration after a later ALTER still uses the statement's original bytes and result schema. UPSERT also rechecks cancellation after its conflict probe and before either conflict action, so cancellation cannot race into `DO UPDATE`. On a polymorphic collection, an explicit extension projection and every extension field retained by `RETURNING *` must have a structurally identical schema across the subtypes that declare it. Ambiguity is rejected before any mutation.
+`FORCE ID` stores the key a document gives on an `AUTOINCREMENT` collection, as a data import needs:
 
-## Usage pitfalls
+```sql
+INSERT INTO [Shop].[Tickets] ([Id]: 100, [Subject]: 'Imported') FORCE ID;
 
+INSERT INTO [Shop].[Tickets] ([Subject]: 'After the import') RETURNING [Id];
+```
 
-<a id="pitfall-update--delete-without-where-refuses-to-run"></a>
+Returns:
 
-### `UPDATE` / `DELETE` without WHERE refuses to run
+| Id |
+|---|
+| 101 |
 
-Mass updates require `CONFIRM UPDATE ALL` (and `CONFIRM DELETE ALL` for DELETE). The parser rejects bare `UPDATE [c].[c] SET (...)` — this is a safety feature.
+- The key is required, and a `FORCE ID` without one fails with [`INVALID_STATEMENT`](errors.md#invalid_statement). 0 and negative values are valid forced keys. A forced 0 does not conflict with an insert that leaves the key out, while `ON CONFLICT` with `FORCE ID` handles a conflict on that exact key.
+- The generator moves past a forced key and never goes back below its highest value. A forced key at the type's ceiling uses up the generator, so a later generated insert fails with `INVALID_VALUE` and the counter keeps its value, as a PostgreSQL sequence at its limit does.
+- Numbers the generator handed out are never given back, so a failed insert or a rollback leaves a gap. After a crash, a number that left no durable trace may be handed out again.
+- `EXPLAIN INSERT … FORCE ID` notes the forced key and the generator's move past it.
 
-<a id="pitfall-seal-is-reversible-workflow-protection-not-a-lock-or-worm-policy"></a>
+### Multi-row INSERT
 
-### `SEAL` is reversible workflow protection, not a lock or WORM policy
+One `INSERT` writes several documents: a list of them in parentheses, separated by commas. The statement's clauses apply to every row, and the whole list commits once:
 
-A sealed identity rejects logical mutation with `DOCUMENT_SEALED`, including an otherwise-unchanged UPDATE/REPLACE, temporal timeline edits, UPSERT updates, triggers, IVM, plugin/replay writes, and FK Cascade/SetNull. `ON CONFLICT DO NOTHING` is allowed because it performs no mutation. An ordinary writer can run `UNSEAL`, and DDL/physical maintenance remains privileged and available. Use the exact bulk confirmations `CONFIRM SEAL ALL` / `CONFIRM UNSEAL ALL`. An `EXPECTED REVISION` check runs even when the requested state is already set.
+```sql
+INSERT INTO [Shop].[Customers] (
+  ([Id]: 5, [Name]: 'Eli Berg', [Country]: 'NO', [Since]: '2026-04-02'),
+  ([Id]: 6, [Name]: 'Femi Ade', [Country]: 'NG', [Since]: '2026-04-03')
+)
+RETURNING [Id], [Name];
+```
 
-For temporal collections, `AS OF` chooses a version to identify the whole identity; all retained versions share one state. `[Meta].[Sealed]` on a historical body reports the state visible to the transaction snapshot. Sealing does not pause activation or expiry. A future Cascade/SetNull timeline gap blocks sealing, and adding such an FK to existing sealed rows aborts the migration.
+Returns:
 
-<a id="pitfall-on-conflict-rejects-fractional--out-of-range-pk-values-up-front"></a>
+| Id | Name |
+|---|---|
+| 5 | 'Eli Berg' |
+| 6 | 'Femi Ade' |
 
-### `ON CONFLICT` rejects fractional / out-of-range PK values up front
+A row may give its own validity, `CREATEDAT` and `CREATEDBY` after its document, in place of the statement's, as imported versions need:
 
-The conflict-target PK value is validated against the PK type *before* the probe: `[Id]: 1.5` on an integer PK or `[Id]: 5000000000` on an `INT32` PK errors the whole statement. It is never truncated or wrapped into a probe key — pre-validation, a wrapped value could have matched (and `DO UPDATE`d) a different row than the statement names. Same integrality/range rules as plain-INSERT integer coercion.
+```sql
+INSERT INTO [Shop].[Prices] (
+  ([Sku]: 'HOM-3004', [Price]: 190)
+    VALID FROM '2026-01-01T00:00:00Z' TO '2026-04-01T00:00:00Z',
+  ([Sku]: 'HOM-3004', [Price]: 170) VALID FROM '2026-04-01T00:00:00Z'
+);
+```
+
+A refused row refuses the whole statement, and the message names the row by its place in the list:
+
+```sql
+-- fails with NOT_NULL_VIOLATION
+INSERT INTO [Shop].[Customers] (
+  ([Id]: 8, [Name]: 'Hana Ito', [Country]: 'JP', [Since]: '2026-04-05'),
+  ([Id]: 9, [Name]: 'Ivo Rus', [Since]: '2026-04-05')
+);
+```
+
+- **The bare list is no list.** `INSERT INTO [Shop].[Tickets] ([Subject]: 'a'), ([Subject]: 'b')` fails with `SYNTAX_ERROR`: put the documents in parentheses. A list of one document is allowed.
+- **The statement's clauses cover every row.** One `SUBTYPE`, one `FORCE ID`, one `ON CONFLICT` action and one `RETURNING` list, and the statement's validity, `CREATEDAT` and `CREATEDBY` are each row's defaults. `NOW`, the default `CREATEDAT` and the default `VALID FROM` are the statement's one instant.
+- **A row's own clauses** follow its document, spelled and ordered as the statement's: `VALID FROM <instant> [TO <instant>]`, `CREATEDAT <instant>` and `CREATEDBY …`. A row's validity replaces the statement's whole, so a row with `VALID FROM` alone is open-ended whatever the statement's `TO`. On a collection with attribution, a statement whose rows all name `CREATEDBY` needs none of its own.
+- **Rows are written in list order, and each sees the rows before it.** A later document may reference an earlier one. A later document that repeats an earlier one's key fails with `UNIQUE_VIOLATION`, or with `ON CONFLICT` conflicts with it: `DO NOTHING` skips it, and `DO UPDATE` updates the row the earlier document wrote. On a temporal collection a later version of a key splices the timeline the earlier one started.
+- **Triggers and maintenance run row by row.** Each row's `BEFORE` triggers, its write, its materialized views' maintenance and its `AFTER` triggers complete before the next row starts ([triggers](triggers.md#timing-and-validation)).
+- **`RETURNING` gives one row per document, in list order**: the inserted row, or for a conflict the row `DO NOTHING` found or `DO UPDATE` produced. Without `RETURNING` the count is the rows written, and a `DO NOTHING` row counts 0.
+- **All or nothing.** Every document is checked before the first is written: defaults, generated `SEQUENTIAL` keys, expressions, fields, `NOT NULL`, enums and `CHECK`s. A refused row rolls back every row, with its triggers' work, and inside a transaction it aborts the transaction ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). The error keeps the single statement's code, and its message starts with `INSERT row <n>: `, counting from 1 ([errors](errors.md#multi-row-insert-refusals-name-their-row)).
+- **A row's clauses are checked when its document is**: a missing parameter, a value that names no instant, tick zero, a reversed window, a window on a standard collection, `VALID TO` beside `DO UPDATE`, or an actor the collection refuses. Their refusal starts with `INSERT row <n>: ` too, and an instant that reads a field is `INVALID_STATEMENT`.
+- **Outside a transaction the list is one transaction**, which commits once after its last row ([statements outside a transaction](transactions.md#statements-outside-a-transaction)). A transient conflict before the commit runs the whole list again. A row of an `ON CONFLICT` list that loses its insert to a document another session committed fails the statement with `UNIQUE_VIOLATION`, as an upsert in a transaction does.
+- **Limits.** A list holds at most 1,000 documents, which `LIMIT_EXCEEDED` refuses when the statement is parsed. The documents' bodies total at most 16 MiB, refused before any row is written. A statement binds at most 65,535 parameters and holds at most 65,536 tokens, so a row's `CREATEDAT @c0` costs it one parameter and two tokens. `EXPLAIN INSERT` checks every row and reports their count.
 
 <a id="pitfall-on-conflict-validates-and-probes-the-effective-insert-candidate"></a>
 
-### `ON CONFLICT` validates and probes the effective INSERT candidate
+## INSERT … ON CONFLICT (UPSERT)
 
-A conflict action does not excuse an invalid proposed insert: unknown fields, NOT NULL/enum/CHECK failures still reject `DO NOTHING` and `DO UPDATE` before the stored winner is touched. Secondary-target defaults, expressions, generated key placeholders, and NOW are evaluated once before probing and the miss path inserts that same candidate. A NULL unique target is not a conflict. `EXCLUDED.[Field]` reads that candidate inside DO UPDATE SET. Ordinary field references read the existing row. Both scopes retain their own subtype layouts: a proposed `SUBTYPE [B]` does not change an existing `[A]` row's subtype. SET can only assign fields present in the existing row; an unknown proposed path fails before probing. DO NOTHING RETURNING captures the existing row's requested extension values in the conflict probe. If read-time computed columns make the secondary probe streaming, UPSERT drains it before deciding there was no match; `Rows == null` is not an empty probe.
+`ON CONFLICT` turns a collision on the primary key, or on a unique index, into an action instead of a failure. The statement first looks up the stored document the proposed one collides with, which this page calls the probe. `DO NOTHING` keeps the stored document it finds, and `DO UPDATE` changes it:
+
+```
+INSERT INTO <collection> ( <document> )
+  ON CONFLICT [( <field>, ... )] { DO NOTHING | DO UPDATE SET ( <assignment>, ... ) }
+  [CREATEDAT <instant>] [CREATEDBY { <actor> | COPY [OR <actor>] }] [RETURNING { * | <field>, ... }]
+```
+
+Add stock to a product that exists, or insert it when it does not:
+
+```sql
+INSERT INTO [Shop].[Products] (
+  [Sku]: 'HOM-3002', [Name]: 'Ceramic mug set', [Price]: 290, [Stock]: 24
+)
+ON CONFLICT DO UPDATE SET ([Stock]: [Stock] + EXCLUDED.[Stock])
+RETURNING [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'HOM-3002' | 24 |
+
+`DO NOTHING` leaves the stored document as it is, and its `RETURNING` reads that document:
+
+```sql
+INSERT INTO [Shop].[Customers] (
+  [Id]: 1, [Name]: 'Ada Lindqvist', [Country]: 'SE', [Since]: '2024-03-14'
+)
+ON CONFLICT DO NOTHING
+RETURNING [Id], [Name], [Email];
+```
+
+Returns:
+
+| Id | Name | Email |
+|---|---|---|
+| 1 | 'Ada Lindqvist' | 'ada@example.com' |
+
+A target names the fields of a unique index, so the conflict is on that key rather than the primary key:
+
+```sql
+INSERT INTO [Shop].[Customers] (
+  [Id]: 10, [Name]: 'Ada L.', [Email]: 'ada@example.com', [Country]: 'SE',
+  [Since]: '2026-04-06'
+)
+ON CONFLICT ([Email]) DO UPDATE SET ([Name]: EXCLUDED.[Name])
+RETURNING [Id], [Name];
+```
+
+Returns:
+
+| Id | Name |
+|---|---|
+| 1 | 'Ada L.' |
+
+### Rules
+
+- **`EXCLUDED.[Field]` reads the value the `INSERT` proposed**, after its defaults and expressions. A plain `[Field]` reads the stored document, so `[Stock] + EXCLUDED.[Stock]` adds the two. A nested path, as `EXCLUDED.[Dimensions].[Width]`, and a function of the field, as `ENUM_LABEL(EXCLUDED.[Status])`, keep the field's type.
+- **Without a target, the conflict is on the primary key.** A target lists the fields of one unique index exactly, in one or several fields, nested scalar fields among them (`ON CONFLICT ([Address].[Email])`). A target that matches a non-unique index, or no index, could match several documents, so it fails with [`INVALID_STATEMENT`](errors.md#invalid_statement): `ON CONFLICT ([Country]): no index covers the target. ON CONFLICT requires a UNIQUE index on the target field(s).`, or `…: the index on this target is not UNIQUE.`
+- **`DO NOTHING` counts 0, and `DO UPDATE` counts 1.** The `SET` list of `DO UPDATE` follows [UPDATE](#update)'s rules, and it changes the fields it names.
+- **The proposed document is checked whole, also when a conflict wins**: unknown fields, `NOT NULL`, enums, `CHECK`s and validity, for `DO NOTHING` too. An unknown `EXCLUDED` path fails before the probe with [`UNKNOWN_FIELD`](errors.md#unknown_field) (`EXCLUDED field 'Nope' does not exist in the proposed row's schema.`).
+- **The probe uses the value the insert would store.** Defaults, generated keys, expressions and `NOW` are evaluated once before the probe, and an insert after a miss stores that same document. A NULL key part is no conflict.
+- **A key is checked against the key's type before the probe.** `[Id]: 1.5` on an integer key, or `[Id]: 5000000000` on an `INT32` key, fails the statement with `INVALID_VALUE`, as an `INSERT` does, rather than probe a value cut to fit.
+- **A partial unique index conflicts only when both the proposed and the stored document satisfy its `WHERE`.** A proposed document outside it is inserted.
+- **An array element path is no target or assigned value.** `ON CONFLICT ([Tags][])`, and a `SET` that assigns one, fail with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) before any row is read ([array element paths](queries.md#array-element-paths-read-no-single-value)).
+- **A stored computed field can be the target** when a unique index covers it, and the probe uses its computed value. A virtual computed field has no stored value to probe, so as a target it fails with `FEATURE_NOT_SUPPORTED`.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_STATEMENT`](errors.md#invalid_statement) | No index covers the target, or the index that does is not unique. | Name the fields of a unique index, or create one in a migration. |
+| [`UNIQUE_VIOLATION`](errors.md#unique_violation) | Another unique index than the target refuses the document, or, outside a transaction, the insert lost to a document another session committed after every probe the statement may make. | Choose the target that collides. After a lost insert, run the statement again. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | A field, or an `EXCLUDED` path, is not declared, or `DO UPDATE` assigns a field the stored document's subtype lacks. | Fix the name. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | The target or an assignment is an array element path, the target is a virtual computed field, or `VALID TO` comes with `DO UPDATE`. | Name stored scalar fields, and drop `VALID TO`. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | A key value does not fit the key's type. | Give a key of the key's type. |
+| [`DOCUMENT_SEALED`](errors.md#document_sealed) | `DO UPDATE` would change a sealed document. | `UNSEAL` it first, or use `DO NOTHING`. |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | In a transaction, another transaction changed or removed the stored document after `BEGIN`, inserted the key the target names after `BEGIN`, or an open one wrote its data page ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
+
+### Details
+
+- **Concurrent inserts outside a transaction.** An insert that loses its race to a document another session committed between the probe and the insert probes again and applies its action to that document. The statement makes nine attempts in all, as every write outside a transaction does ([statements outside a transaction](transactions.md#statements-outside-a-transaction)), and then fails with the last lost insert's `UNIQUE_VIOLATION`. A transient conflict on a unique index during the probe spends an attempt too, and each attempt after the first counts in [`[Mnemic].[Metrics]`](system-collections.md#virtual-collections).
+- **Concurrent inserts in a transaction.** The statement probes once, at the transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). When the target's key is one another transaction inserted after `BEGIN`, committed or not, the insert fails the statement with `TX_CONFLICT_FWW` and aborts the transaction, so run the whole transaction again ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Its next run reads the document and takes the conflict's action. In an embedded engine with snapshots off, such an insert fails with `UNIQUE_VIOLATION` instead, and so does an insert that collides on a unique index other than the target.
+- **`DO UPDATE` reads the stored document at each attempt**, so its `SET` expressions see the document it changes.
+- **Subtypes.** The proposed document needs `SUBTYPE`. A miss inserts that subtype, and `DO UPDATE` keeps the stored document's subtype and changes its base and subtype fields, while `EXCLUDED` reads the proposed subtype's values. An assignment to a field the stored subtype lacks fails the statement with `UNKNOWN_FIELD`. `DO NOTHING`'s `RETURNING` reads the stored document's subtype fields.
+- **Temporal collections.** The conflict is a version valid at the proposed `VALID FROM`, or `NOW` without one, for both target kinds. `DO UPDATE` then acts as `UPDATE … VALID FROM` that instant: it supersedes that version, keeps its end, and leaves the versions before and after it. With no version valid then, the `INSERT` runs and splices the timeline. `VALID TO` with `DO UPDATE` fails with `FEATURE_NOT_SUPPORTED`, whichever way the probe would go, since the updated version ends where the superseded one ends.
+- A standard collection refuses `VALID` clauses in an upsert with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type), even on a conflict. `DO NOTHING` neither resolves an actor nor changes metadata.
+- A cancelled statement is checked again after the probe and before the action, so a cancellation that arrives in between never applies `DO UPDATE`.
+- A target holds at most 1,024 fields, the widest a schema is.
+
+<a id="syntax-update"></a>
+
+## UPDATE
+
+`UPDATE` changes the fields its `SET` list names in each document its `WHERE` matches, and keeps every other field:
+
+```
+UPDATE <collection>
+  SET ( <assignment>, ... )
+  { WHERE <condition> | CONFIRM UPDATE ALL }
+  [VALID FROM <instant>] [CLEAR VALID TO]
+  [EXPECTED REVISION { <n> | @<parameter> }]
+  [SKIP IF UNCHANGED | FORCE WRITE]
+  [CREATEDBY { <actor> | COPY [OR <actor>] }]
+  [RETURNING { * | <field>, ... }]
+```
+
+```sql
+UPDATE [Shop].[Products] SET ([Price]: 2390) WHERE [Sku] = 'ELE-2001';
+
+FROM [Shop].[Products] WHERE [Sku] = 'ELE-2001' SELECT [Name], [Price], [Stock];
+```
+
+Returns:
+
+| Name | Price | Stock |
+|---|---|---|
+| 'Aurora headphones' | 2390 | 12 |
+
+A value may read the document before the update, and `RETURNING` reads it after:
+
+```sql
+UPDATE [Shop].[Products] SET ([Stock]: [Stock] - 2) WHERE [Sku] = 'CMP-1102'
+RETURNING [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'CMP-1102' | 43 |
+
+An assignment may name a nested field, and an object it assigns is the field's whole new value:
+
+```sql
+UPDATE [Shop].[Products] SET ([Dimensions].[Depth]: 90) WHERE [Sku] = 'ELE-2001';
+UPDATE [Shop].[Products]
+SET ([Dimensions]: ([Width]: 440, [Height]: 40, [Depth]: 130))
+WHERE [Sku] = 'CMP-1101';
+```
+
+`CONFIRM UPDATE ALL` changes every document, and an `UPDATE` with neither it nor a `WHERE` fails with [`SYNTAX_ERROR`](errors.md#syntax_error):
+
+```sql
+UPDATE [Shop].[Tickets] SET ([Status]: 'closed') CONFIRM UPDATE ALL;
+```
+
+```sql
+-- fails with SYNTAX_ERROR
+UPDATE [Shop].[Tickets] SET ([Status]: 'open');
+```
+
+On a temporal collection, an `UPDATE` authors a new version from its `VALID FROM`, or from `NOW` without one:
+
+```sql
+UPDATE [Shop].[Prices] SET ([Price]: 1390)
+WHERE [Sku] = 'CMP-1101'
+VALID FROM '2026-05-01T00:00:00Z';
+
+FROM [Shop].[Prices] IN BETWEEN '2026-01-01T00:00:00Z' AND '2027-01-01T00:00:00Z'
+WHERE [Sku] = 'CMP-1101'
+ORDER BY [Meta].[ValidFrom]
+SELECT [Price], [Meta].[ValidFrom] AS [From], [Meta].[ValidTo] AS [To];
+```
+
+Returns:
+
+| Price | From | To |
+|---|---|---|
+| 1490 | '2026-01-01T00:00:00Z' | '2026-05-01T00:00:00Z' |
+| 1390 | '2026-05-01T00:00:00Z' | NULL |
+
+### Rules
+
+- **The fields `SET` leaves out keep their values**, and so does the difference between NULL and an empty object (`()`). An object, or a list of objects, that `SET` assigns is built whole, with the [defaults](#defaults) of the fields it leaves out.
+- **The `SET` list is checked before any document is read**, whether or not the `WHERE` matches one: a field the collection does not declare fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), the primary key or a subtype's discriminator with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), NULL for a `NOT NULL` field with [`NOT_NULL_VIOLATION`](errors.md#not_null_violation), and an enum label the enum lacks with [`INVALID_VALUE`](errors.md#invalid_value). Static `EXPLAIN UPDATE` reports the same.
+- **A value reads the document as it was before the update.** Every assignment reads the same document, so their order changes nothing, and a field another subtype declares reads NULL in a document of this one. A field no declaration names fails with `UNKNOWN_FIELD` (`Unknown field 'Nope' in expression.`), also when nothing matches.
+- **The update reads the document when it writes it**, and again when a transient conflict makes it run again. So two updates outside a transaction that run at once both keep their change, also of different fields, and two `[Stock] - 1` updates subtract twice. Inside a transaction, a document another transaction changed after `BEGIN` fails the update with `TX_CONFLICT_FWW` instead ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- **`CHECK`s, foreign keys, `EXPECTED REVISION` and `SKIP IF UNCHANGED` judge the document the update produces.**
+- **An `UPDATE` that matches many documents is one transaction**: a failure at one of them, such as a foreign key checked again, rolls back the documents changed before it.
+- **A `WHERE` that matches nothing changes nothing** and counts 0, without evaluating the `SET` list.
+- **A subtype's object is assigned with `SUBTYPE`**: `SET ([Part]: SUBTYPE [Solar] ([Power]: 300))`. A list of such objects is replaced whole, and [array edits](arrays.md#editing-arrays) change elements in place, under the same rules.
+- **A collection with subtypes checks each document under its own subtype.** A value is admitted when one subtype declares its path and accepts it, and each document then takes it under the subtype it holds, with that subtype's type, nullability and default. A matched document whose subtype lacks the field fails the statement with `UNKNOWN_FIELD` (`Cannot SET field 'DueDays' on document with subtype 'card': the field is defined on a different subtype. …`), so narrow the `WHERE` to that subtype's documents.
+
+### Temporal collections
+
+An `UPDATE` authors one new version and keeps the rest of the history. Its target instant is `VALID FROM`, or the statement's `NOW` without it. The `WHERE` matches each document by its version valid at that instant, and that is the version the update supersedes: `SET` expressions, `CHECK`s, `EXPECTED REVISION`, `SKIP IF UNCHANGED`, `CREATEDBY COPY` and a trigger's `OLD` read it. The new version runs from the target instant to that version's end, which is cut to end at the target instant. With `VALID FROM` at instant `t`:
+
+| `t` lies | Result |
+|---|---|
+| Before the first version | No match, 0 documents. |
+| Inside a past version `[p, q)` | That version becomes `[p, t)`, and the new version `[t, q)` is built from it. Later versions stay. |
+| At a version's start | The new version replaces that version over its whole interval, and pinned references to the replaced revision apply their removal action. |
+| Inside the current version | The current version ends at `t`, and the new version runs to its end. |
+| Inside a scheduled version `[s, e)` | That version becomes `[s, t)`, and the new version `[t, e)` is built from it. |
+| In a gap that `DELETE … AT` or `CANCEL VERSION` left | No match, 0 documents. Start the timeline again with `INSERT … VALID FROM`. |
+
+- `CLEAR VALID TO` makes the new version `[t, ∞)`, open-ended, and so replaces every later version.
+- An `UPDATE` without `VALID FROM` is dated to its `NOW`. Outside a transaction, when another statement's version took effect while it ran, as a concurrent update's does, the update supersedes that version at its own start, so the current state keeps both changes. In a transaction, which reads at a snapshot by default on every engine ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), that version is a commit after `BEGIN`, so the update fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww). Two scheduled updates therefore give the same timeline in either order ([scheduled pricing](examples.md#scheduled-pricing)).
+- With `SKIP IF UNCHANGED`, an update that changes nothing authors no version. `CLEAR VALID TO` and an explicit `VALID FROM` always author one, since they change the validity.
+- An exact primary-key update finds the document and its version within each attempt, so a concurrent re-indexing never turns it into a false 0.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | The statement has neither `WHERE` nor `CONFIRM UPDATE ALL`. | Add the `WHERE`, or `CONFIRM UPDATE ALL` to change every document. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | `SET` names a field the collection does not declare, a value reads one, or a matched document's subtype lacks a field `SET` names. | Fix the name, or narrow the `WHERE`. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | `SET` assigns the primary key, a discriminator or an array element path. | Insert the document under its new key and delete the old one. |
+| [`NOT_NULL_VIOLATION`](errors.md#not_null_violation) | `SET` gives a `NOT NULL` field NULL. | Give it a value. |
+| [`INVALID_STATEMENT`](errors.md#invalid_statement) | `SET` assigns a computed field. | Change the fields it is computed from. |
+| [`REVISION_MISMATCH`](errors.md#revision_mismatch) | `EXPECTED REVISION` is not the document's revision ([EXPECTED REVISION](#expected-revision)). | Read the document again and decide again. |
+| [`DOCUMENT_SEALED`](errors.md#document_sealed) | The document is sealed. | `UNSEAL` it first. |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | In a transaction, another transaction changed or removed the document after `BEGIN`, or an open one wrote its data page ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
+
+## Partial array mutations
+
+`UPDATE … SET` and `ON CONFLICT DO UPDATE SET` take `ALTER [<field>] (…)` entries that append to an array, insert, remove or replace elements by position or by a condition, update an object element and edit a nested array ([editing arrays](arrays.md#editing-arrays)). They follow the validity, conflict, transaction and `RETURNING` rules of every assignment.
+
+<a id="syntax-replace"></a>
+
+## REPLACE
+
+`REPLACE` overwrites each document its `WHERE` matches with the fields its `SET` list names, so every top-level field it leaves out becomes NULL:
+
+```
+REPLACE <collection>
+  SET ( <assignment>, ... )
+  WHERE <condition>
+  [EXPECTED REVISION { <n> | @<parameter> }]
+  [SKIP IF UNCHANGED | FORCE WRITE]
+  [CREATEDBY { <actor> | COPY [OR <actor>] }]
+  [RETURNING { * | <field>, ... }]
+```
+
+```sql
+REPLACE [Shop].[Customers]
+SET ([Name]: 'Bruno Costa', [Country]: 'PT', [Since]: '2025-01-09')
+WHERE [Id] = 2;
+
+FROM [Shop].[Customers] WHERE [Id] = 2 SELECT [Name], [Email], [Country];
+```
+
+Returns:
+
+| Name | Email | Country |
+|---|---|---|
+| 'Bruno Costa' | NULL | 'PT' |
+
+A `NOT NULL` field left out fails with [`NOT_NULL_VIOLATION`](errors.md#not_null_violation), also when it declares a default, since the default is given only on request:
+
+```sql
+-- fails with NOT_NULL_VIOLATION
+REPLACE [Shop].[Customers] SET ([Name]: 'Bruno Costa') WHERE [Id] = 2;
+```
+
+The message is `Field 'Country' is NOT NULL and cannot be omitted on '[Shop].[Customers]'.` `[Field]: DEFAULT` gives a field its default:
+
+```sql
+REPLACE [Shop].[Tickets] SET ([Subject]: 'Refund for CMP-1101', [Status]: DEFAULT)
+WHERE [Id] = 1
+RETURNING [Subject], [Status];
+```
+
+Returns:
+
+| Subject | Status |
+|---|---|
+| 'Refund for CMP-1101' | 'open' |
+
+### Rules
+
+- **`REPLACE` needs a `WHERE`**: there is no `CONFIRM REPLACE ALL`, and a `REPLACE` without a `WHERE` fails with [`SYNTAX_ERROR`](errors.md#syntax_error) (`REPLACE requires a WHERE clause at position <n>. …`).
+- **The primary key is kept** from the stored document, and an object the list assigns is built with its [defaults](#defaults).
+- **A temporal version is replaced in place**, keeping its validity: `REPLACE` authors no new version. Its new revision is above every revision of the document's timeline, including scheduled versions and writes earlier in the transaction.
+- **A revision with no fragment left applies its pinned references' `ON REMOVE` action**: `Restrict` refuses the replacement with [`FK_VIOLATION`](errors.md#fk_violation), and `SetNull` clears only the pins to that exact revision, in the same transaction. A replacement that pins a revision it removes fails with [`FK_VIOLATION`](errors.md#fk_violation), and the pins a `BEFORE UPDATE` trigger writes get the same action. `SKIP IF UNCHANGED` retires no revision.
+- **A `REPLACE` that matches many documents is one transaction**: a subtype field one document's subtype refuses leaves no document replaced.
+- **A collection with subtypes** checks the base fields' `NOT NULL` before any document is read, and each subtype's fields against the document's own subtype.
+
+| | `UPDATE` | `REPLACE` |
+|---|---|---|
+| Fields the list leaves out | Keep their values. | Become NULL, without their defaults. |
+| On a temporal collection | Authors a new version. | Rewrites the version in place. |
+| Without `WHERE` | `CONFIRM UPDATE ALL` | Not allowed. |
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`NOT_NULL_VIOLATION`](errors.md#not_null_violation) | A `NOT NULL` field is left out or NULL. | Give it a value, or `DEFAULT`. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | `SET` names a field the collection does not declare. | Fix the name. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | The statement has no `WHERE`. | Add one. |
+| [`FK_VIOLATION`](errors.md#fk_violation) | A `Restrict` pinned reference names the revision the replacement removes, or the replacement pins that revision itself. | Remove the pin first. |
+| [`REVISION_MISMATCH`](errors.md#revision_mismatch) | `EXPECTED REVISION` is not the document's revision. | Read the document again and decide again. |
+| [`DOCUMENT_SEALED`](errors.md#document_sealed) | The document is sealed. | `UNSEAL` it first. |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | In a transaction, another transaction changed or removed the document after `BEGIN`, or an open one wrote its data page ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
+
+<a id="syntax-delete"></a>
+
+## DELETE
+
+`DELETE` removes each document its `WHERE` matches:
+
+```
+DELETE FROM <collection>
+  { WHERE <condition> | CONFIRM DELETE ALL }
+  [AT <instant>]
+  [RETURNING { * | <field>, ... }]
+```
+
+```sql
+DELETE FROM [Shop].[Tickets] WHERE [Id] = 100;
+```
+
+`RETURNING` reads each document as it was before its removal:
+
+```sql
+DELETE FROM [Shop].[Tickets] WHERE [Status] = 'closed' RETURNING [Id], [Subject];
+```
+
+Returns:
+
+| Id | Subject |
+|---|---|
+| 101 | 'After the import' |
+
+Deleting a document that a reference with `ON REMOVE Restrict`, the default, names fails with [`FK_VIOLATION`](errors.md#fk_violation):
+
+```sql
+-- fails with FK_VIOLATION
+DELETE FROM [Shop].[Products] WHERE [Sku] = 'CMP-1101';
+```
+
+On a temporal collection, `DELETE` ends the document at `AT`, or at `NOW` without it, and keeps its history:
+
+```sql
+DELETE FROM [Shop].[Prices] WHERE [Sku] = 'HOM-3004' AT '2099-01-01T00:00:00Z';
+```
+
+### Rules
+
+- **`DELETE` needs a `WHERE`**, or `CONFIRM DELETE ALL` to delete every document. `DELETE FROM [Shop].[Tickets]` alone fails with [`SYNTAX_ERROR`](errors.md#syntax_error).
+- **Removal actions run for each removed document**: `Restrict` refuses with [`FK_VIOLATION`](errors.md#fk_violation), `Cascade` removes the referencing documents, and `SetNull` clears their reference, with or without an index on the referencing field ([ON REMOVE actions](ddl.md#on-remove-actions)). Keys compare whole, and a `STRING` key compares without regard to case.
+- **A `DELETE` that matches many documents is one transaction**: a refusal at one of them, such as a `Restrict` on the tenth, leaves none deleted. A matched document that a cascade of the same statement already removed is skipped.
+- **On a temporal collection**, the `WHERE` matches documents by their current version. The version valid at the end instant is closed there, and every version scheduled to start at or after it is cancelled, as `CANCEL VERSION` cancels it. Pinned references to a cancelled revision apply their removal action, and referential actions run once, for the absence that starts at the end.
+- **A temporal `DELETE` only shortens a lifetime.** An `AT` at or before a matched document's current `ValidFrom`, or after its last version ended, fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything changes. Extend a lifetime with `INSERT … VALID FROM`, or `UPDATE … VALID FROM … CLEAR VALID TO`.
+- **`AT` on a standard collection** fails with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type).
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | The statement has neither `WHERE` nor `CONFIRM DELETE ALL`. | Add the `WHERE`, or `CONFIRM DELETE ALL`. |
+| [`FK_VIOLATION`](errors.md#fk_violation) | A `Restrict` reference names the document. | Delete or change the referencing documents first. |
+| [`CREATEDBY_ACTOR_REFERENCED`](errors.md#createdby_actor_referenced) | Under a `COLLECTION` attribution policy, a stored write names the document as its actor ([CREATEDBY attribution](#createdby-attribution)). | Reassign or remove the writes that name the actor first. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | A temporal `AT` is at or before the current version's start, or after the document ended. | Choose an instant inside the current version. |
+| [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type) | `AT` names a standard collection. | Drop `AT`. |
+| [`DOCUMENT_SEALED`](errors.md#document_sealed) | The document is sealed. | `UNSEAL` it first. |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | In a transaction, another transaction changed or removed the document after `BEGIN`, or an open one wrote its data page ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
+
+## Subqueries in DML predicates
+
+The `WHERE` of `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION` takes the subqueries a query's does: `IN (FROM …)`, scalar subqueries, `EXISTS` and `NOT EXISTS`. A correlated subquery refers to the written document by its collection's qualified name:
+
+```sql
+UPDATE [Shop].[Products] SET ([Stock]: [Stock] + 1)
+WHERE [Sku] IN (FROM [Shop].[Reviews] WHERE [Stars] >= 4 SELECT [Sku]);
+
+DELETE FROM [Shop].[Customers]
+WHERE [Id] >= 5
+  AND NOT EXISTS (FROM [Shop].[Orders] WHERE [CustomerId] = [Shop].[Customers].[Id]);
+```
+
+- A subquery that does not refer to the written document runs once per statement. A correlated one first selects the documents, as a query with the same `WHERE` would, and the write then changes exactly those documents. One that selects no document writes nothing, never every document.
+- The `WHERE` reads fields by a query's rules: `[Body].[Code]` names a declared `Body` field when the collection or a subtype declares one, and otherwise `Body` is the optional document prefix.
+- A view the subquery reads is expanded, also a view of a view. A plugin's read gate sees the views and their collections before anything is written, and its write gate sees the write.
+- When the schema changes after the statement prepared its values or documents, the write fails with the transient [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable) before it writes anything. Run it again.
+- Static `EXPLAIN` checks the statement's clauses and its subqueries' schemas without running them, and `EXPLAIN ANALYZE` runs the write and reports its count ([EXPLAIN](explain.md#explain--query-plan-introspection)).
+
+<a id="syntax-returning"></a>
+
+## RETURNING
+
+`RETURNING` answers a write with the rows it changed instead of their count: `*` for every field, or the fields it lists:
+
+```sql
+UPDATE [Shop].[Products] SET ([Stock]: [Stock] + 10) WHERE [Sku] = 'HOM-3002'
+RETURNING [Sku], [Stock], [Meta].[Revision];
+```
+
+Returns:
+
+| Sku | Stock | Meta |
+|---|---|---|
+| 'HOM-3002' | 34 | ([Revision]: 3, [Sealed]: FALSE, [CreatedAt]: <instant>, [SchemaVersion]: 1) |
+
+| Write | `RETURNING` reads |
+|---|---|
+| `INSERT`, `UPDATE`, `REPLACE`, `ON CONFLICT DO UPDATE` | The document as written, with the key the server assigned. |
+| `ON CONFLICT DO NOTHING` | The stored document the probe found. |
+| `DELETE` | The document before its removal. |
+| `SEAL`, `UNSEAL` | The document's body, with its seal state after the statement. |
+
+- **A write with `RETURNING` always answers with rows.** When the `WHERE` matches nothing, or every match changes nothing, such as a `SEAL` of a sealed document, the rows are none, so the kind of answer never depends on the data.
+- **Each name is a path of the written document.** A collection qualifier is part of the path, so `RETURNING [Customers].[Name]` names a field `Customers`, and `[Body]` is an optional prefix unless the collection declares a `Body` field. A field the collection does not declare fails with [`UNKNOWN_FIELD`](errors.md#unknown_field) before anything is written, and an array element path with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+- **A nested path returns its top-level field whole**, as a `SELECT` without an alias does: `[Meta].[Revision]` returns the `Meta` object, which holds the revision the write assigned for the next write's `EXPECTED REVISION`. Its other fields are the written document's too: the validity, `CreatedAt`, `CreatedBy` and `Sealed`.
+- **The result schema is the one a `SELECT` of the same paths has**, with the written collection's schema version. A reference column names its target collection by identity, which `[Mnemic].[Collections]` names as it is called now, also after a rename.
+- **A collection with subtypes returns one flat schema.** A subtype field it returns must have one schema in every subtype that declares it, or the statement fails with [`TYPE_MISMATCH`](errors.md#type_mismatch) before it writes anything. A field the document's subtype lacks is NULL.
+- **A list holds at most 1,024 fields**, the widest a result is, and `*` is one token. A longer list fails with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded).
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | A name is no field the collection declares. Nothing is written. | Fix the name. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | A name is an array element path (`Array element path '[Tags][]' cannot be projected: …`). | Return the array whole. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | On a collection with subtypes, a returned field has another schema in another subtype that declares it. Nothing is written. | Return only fields that have one schema in every subtype that declares them, or read the others with a query. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | The list names more than 1,024 fields (`RETURNING accepts at most 1024 explicit fields at position <n>.`). | Name fewer fields, or write `*`. |
+
+### Details
+
+- A write reads its collection under one schema throughout: checking, matching, writing and capturing what `RETURNING` reads. A concurrent `ALTER` that rewrites the collection waits for it, so rows read later, even after that `ALTER`, have the statement's schema.
+- `RETURNING` captures each document at the moment it is written, with its `Meta` values, and never reads the key again afterwards. A concurrent writer therefore never changes or removes a row the write reports.
+
+## Defaults
+
+A field's default, `DEFAULT <literal>` or `DEFAULT NOW` ([declared with the field](ddl.md#defaults-at-creation)), is the value a write gives the field when it builds a value whole and leaves the field out:
+
+```sql
+INSERT INTO [Shop].[Tickets] ([Subject]: 'Wrong colour') RETURNING [Status];
+```
+
+Returns:
+
+| Status |
+|---|
+| 'open' |
+
+- **An `INSERT` builds its document whole**, and every write builds whole each object, or list of objects, it assigns. That covers an `INSERT`'s document, the `SET` lists of `UPDATE`, `ON CONFLICT DO UPDATE`, `REPLACE` and `CANCEL VERSION … UPDATE PREVIOUS`, and the elements an [array edit](arrays.md#editing-arrays) adds or updates.
+- **A field left out takes its default at every depth**: in nested objects, in the objects of a list and of a list of lists, and among the fields a subtype's `SUBTYPE` value adds. A document whose subtype declares the object otherwise is built by its own subtype's declaration.
+- **A nullable object left out is not built**, so its children take no default. A value given, NULL too, wins over a default, and a `NOT NULL` field left out fails with `NOT_NULL_VIOLATION` only when it declares none.
+- **`NOW` in a default is the statement's one instant.**
+- **A default belongs to the document the statement checks**, so static `EXPLAIN`, a trigger's check at `CREATE TRIGGER` and execution judge the same document, and a trigger's `NEW` holds the default.
+
+A `SET` list itself is not built whole. An `UPDATE` merges into the stored document, so the fields its list leaves out keep their values. A `REPLACE` overwrites the document and keeps no earlier version, so the top-level fields it leaves out become NULL without their defaults: a default given there would hide a value you forgot, with no history to find it in, and a `NOW` default would restamp its field at every replacement.
+
+### DEFAULT
+
+`[Field]: DEFAULT` gives a field its default as the value a write assigns, at the top level of a document or `SET` list and at any depth of its object literals:
+
+```sql
+UPDATE [Shop].[Tickets] SET ([Status]: 'closed') WHERE [Subject] = 'Wrong colour';
+UPDATE [Shop].[Tickets] SET ([Status]: DEFAULT) WHERE [Subject] = 'Wrong colour'
+RETURNING [Status];
+```
+
+Returns:
+
+| Status |
+|---|
+| 'open' |
+
+- **A field without a default takes NULL**, so `DEFAULT` for a `NOT NULL` field without one fails with `NOT_NULL_VIOLATION`.
+- **A path takes the default its declaration holds**: `[Dimensions].[Depth]: DEFAULT`, and in a collection with subtypes, each document's own subtype's.
+- **A generated key's `DEFAULT` asks for the generator**, on an `INSERT` of an `AUTOINCREMENT` or `SEQUENTIAL` key, as leaving the key out does. `FORCE ID`, which needs an explicit key, refuses it with [`INVALID_STATEMENT`](errors.md#invalid_statement).
+- **`DEFAULT` is resolved when the write builds its value.** `EXPLAIN` checks it as execution does, `EXCLUDED.[Field]` reads the default a proposed `DEFAULT` gave, `SKIP IF UNCHANGED` skips a `DEFAULT` that gives a field its stored value, and a trigger's `NEW` holds it. A trigger's stored body keeps the keyword, which resolves each time the body runs.
+- **`DEFAULT` is a field's whole value and nothing else.** In a `SET` list, for the primary key or a discriminator it fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), as any value for them does there, and for a computed field it fails with `INVALID_STATEMENT`.
+- **Anywhere else it fails with `FEATURE_NOT_SUPPORTED`** at its position: as an operand (`DEFAULT + 1`), in parentheses, as a function argument, a `CASE` result, an array element, in a condition or an `IN` list, a projection, `CREATEDBY`, an instant, half of a `PIN`, or a declared default. The message is `DEFAULT is valid only as a field's whole value in a written document or SET list ([Field]: DEFAULT); it is not a value inside an expression, an array, a predicate or a declared default.`
+- **`[DEFAULT]` after a field's colon is an array holding `DEFAULT`**, refused as such. Copy a field named `DEFAULT` with `([DEFAULT])`.
+
+#### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`NOT_NULL_VIOLATION`](errors.md#not_null_violation) | `DEFAULT` gives NULL to a `NOT NULL` field that declares no default, such as a primary key no generator fills (`Field 'Id' is NOT NULL and cannot be set to NULL in INSERT on '[Shop].[Customers]'.`). | Give the field a value, or declare a default in a migration. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | `DEFAULT` stands anywhere but as a field's whole value, or a `SET` list gives it to the primary key or a discriminator. | Write `[Field]: DEFAULT`, for a field you may assign. |
+| [`INVALID_STATEMENT`](errors.md#invalid_statement) | `DEFAULT` is given to a computed field, or to the key of an `INSERT … FORCE ID`. | Leave the computed field out, and give `FORCE ID` its key. |
+
+<a id="syntax-concurrency-control"></a>
+
+## Concurrency control
+
+Three checks guard an `UPDATE` or a `REPLACE`, after its `WHERE`: `EXPECTED REVISION` first, then at most one of `SKIP IF UNCHANGED` and `FORCE WRITE`. `SEAL` and `UNSEAL` take `EXPECTED REVISION` too. `UPDATE PREVIOUS` inside `CANCEL VERSION` takes none, and each there is a `SYNTAX_ERROR`.
+
+### EXPECTED REVISION
+
+`EXPECTED REVISION` writes the document only while its revision is the one you read, so two writers cannot overwrite each other unseen:
+
+```sql
+FROM [Shop].[Customers] WHERE [Id] = 4 SELECT [Name], [Meta].[Revision] AS [Revision];
+```
+
+Returns:
+
+| Name | Revision |
+|---|---|
+| 'Dana Ek' | 1 |
+
+```sql
+UPDATE [Shop].[Customers] SET ([Email]: 'dana.ek@example.com')
+WHERE [Id] = 4
+EXPECTED REVISION 1;
+```
+
+The update raised the revision to 2, so the same check fails now:
+
+```sql
+-- fails with REVISION_MISMATCH
+UPDATE [Shop].[Customers] SET ([Email]: 'dana@example.com')
+WHERE [Id] = 4
+EXPECTED REVISION 1;
+```
+
+- **A mismatch fails with [`REVISION_MISMATCH`](errors.md#revision_mismatch)**, class `User`, as does a matched document whose current version is gone by the time the write reaches it.
+- **A `WHERE` that matches nothing writes nothing** and counts 0, rather than a mismatch. With `FORCE WRITE`, which writes an unchanged document too, a count of 0 means the document was not there.
+- **The check is per document.** A `WHERE` that matches several documents fails with [`CARDINALITY_VIOLATION`](errors.md#cardinality_violation) before anything is written, since one revision cannot stand for several documents. Match the primary key.
+- **The revision is a literal, 0 or more, or a parameter** that holds an integer of any width, a `DECIMAL`, `FLOAT64` or `FLOAT32` that is whole and finite, such as `1.0`, or integer text. A fraction, NaN, an infinity, a negative value and any other type fail with `INVALID_VALUE`, and a parameter not bound with [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter).
+
+### SKIP IF UNCHANGED
+
+`SKIP IF UNCHANGED` writes nothing, and raises no revision, when the new document is byte for byte the stored one:
+
+```sql
+UPDATE [Shop].[Customers] SET ([Country]: 'SE') WHERE [Id] = 4 SKIP IF UNCHANGED;
+
+FROM [Shop].[Customers] WHERE [Id] = 4 SELECT [Meta].[Revision] AS [Revision];
+```
+
+Returns:
+
+| Revision |
+|---|
+| 2 |
+
+On a temporal collection it authors no version when the data equals the version the update supersedes. Without it, a temporal `UPDATE` always authors one, unless the collection skips unchanged updates by default.
+
+### FORCE WRITE
+
+`FORCE WRITE` writes the document even when it is unchanged and the collection skips unchanged updates by default, which raises the revision and stamps `CreatedAt`:
+
+```sql
+UPDATE [Shop].[Customers] SET ([Country]: 'SE') WHERE [Id] = 4 FORCE WRITE;
+```
+
+`SKIP IF UNCHANGED` and `FORCE WRITE` exclude each other, so a statement with both fails with [`SYNTAX_ERROR`](errors.md#syntax_error). Both work on standard and temporal `UPDATE`s and on `REPLACE`.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`REVISION_MISMATCH`](errors.md#revision_mismatch) | The document's revision is not the one `EXPECTED REVISION` names, or its current version is gone by the time the write reaches it. | Read the document again and decide again. |
+| [`CARDINALITY_VIOLATION`](errors.md#cardinality_violation) | `EXPECTED REVISION` comes with a `WHERE` that matches several documents. | Match the primary key. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | The revision is negative, a fraction, NaN, an infinity or of a type that holds no number (`EXPECTED REVISION must be a non-negative INT64 revision number; got 1.5 at position <n>.`). | Give a whole number, 0 or more. |
+| [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter) | The revision's parameter is not bound. | Bind it. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | `SKIP IF UNCHANGED` and `FORCE WRITE` come together, or `UPDATE PREVIOUS` takes one of the three checks. | Keep one of the two, and give `UPDATE PREVIOUS` none. |
+
+## Instant expressions in writes
+
+Every timestamp a write takes is an instant: `VALID FROM` and `TO`, `CREATEDAT`, `DELETE … AT`, `CANCEL VERSION AT`, `UPDATE PREVIOUS VALID TO`, and `SEAL` and `UNSEAL … AS OF`. An instant is a timestamp string, `NOW`, a parameter, or an expression of them, such as a version that starts tomorrow at midnight UTC and lasts a week:
+
+```sql
+INSERT INTO [Shop].[Prices] ([Sku]: 'HOM-3005', [Price]: 150)
+VALID FROM DATE_TRUNC('DAY', DATEADD('DAY', 1, NOW))
+TO DATE_TRUNC('DAY', DATEADD('DAY', 8, NOW));
+```
+
+- The expression is evaluated once per execution, with the statement's one `NOW`, and its value is admitted as a timestamp parameter's is ([instant expressions](temporal.md#instant-expressions)): NULL and text that names no instant fail with `INVALID_VALUE`, and another type with `TYPE_MISMATCH`.
+- A write has no enclosing row, so an instant reads no field and fails with `INVALID_STATEMENT` when it names one.
+- A validity bound at `0001-01-01T00:00:00Z` fails with `INVALID_VALUE` however it is written.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_VALUE`](errors.md#invalid_value) | The instant is NULL, text that names no instant, or a validity bound at tick zero (`CREATEDAT expression cannot be null.`). | Give an instant. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | The instant is a value of another type, such as a number (`CREATEDAT expression of type INT64 cannot be converted to a DATETIME.`). | Give a `DATETIME` or a timestamp string. |
+| [`INVALID_STATEMENT`](errors.md#invalid_statement) | The instant reads a field (`VALID FROM cannot read the field [Price] of the rows it selects: …`). | Compute the instant from literals, parameters and `NOW`. |
+| [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter) | The instant's parameter is not bound. | Bind it. |
+
+## CREATEDAT creation timestamps
+
+`[Meta].[CreatedAt]` is the UTC instant each authored revision was written, on every collection. `INSERT`, `UPDATE` and `REPLACE` stamp the statement's `NOW`, and `CREATEDAT` on an `INSERT` keeps an imported one:
+
+```sql
+INSERT INTO [Shop].[Tickets] ([Subject]: 'Imported complaint')
+CREATEDAT '2025-12-01T08:00:00Z';
+
+FROM [Shop].[Tickets] WHERE [Subject] = 'Imported complaint'
+SELECT [Subject], [Meta].[CreatedAt] AS [CreatedAt];
+```
+
+Returns:
+
+| Subject | CreatedAt |
+|---|---|
+| 'Imported complaint' | '2025-12-01T08:00:00Z' |
+
+- `CREATEDAT` comes after the validity and `ON CONFLICT` clauses and before `CREATEDBY` and `RETURNING`, and stamps every row of the statement. A row of a [multi-row INSERT](#multi-row-insert) may give its own. Only an `INSERT` takes it, so `UPDATE … CREATEDAT` fails with [`SYNTAX_ERROR`](errors.md#syntax_error).
+- Its instant is a timestamp string, `NOW`, a parameter or an [instant expression](#instant-expressions-in-writes), kept in UTC. NULL, text that names no instant and tick zero fail with [`INVALID_VALUE`](errors.md#invalid_value), a parameter not bound with [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter), and a second `CREATEDAT` with [`SYNTAX_ERROR`](errors.md#syntax_error).
+- Both arms of an upsert use it: an insert stores it, and `DO UPDATE` writes a revision with it even when only the timestamp differs. `DO NOTHING` keeps the stored one.
+- Every document of one statement gets the same instant, so `CreatedAt` is no commit order. Use revisions to order writes.
+- `FORCE WRITE` stamps an unchanged `UPDATE` or `REPLACE` again, while a skipped write keeps the stamp. Timeline fragments, validity changes, restoring a predecessor, sealing, schema rewrites, moved rows, backups and recovery keep the authored stamp.
+- A `SET` list that assigns `[Meta].[CreatedAt]` fails with [`UNKNOWN_FIELD`](errors.md#unknown_field). Keep a document's own creation date in a field of its own.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_VALUE`](errors.md#invalid_value) | The instant is NULL, text that names no instant, or tick zero. | Give an instant ([instant expressions in writes](#instant-expressions-in-writes)). |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | The instant is a value of another type, such as a number. | Give a `DATETIME` or a timestamp string. |
+| [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter) | The instant's parameter is not bound. | Bind it. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | A second `CREATEDAT`, the clause out of its place, or `CREATEDAT` on a statement other than `INSERT`. | Write one `CREATEDAT` on the `INSERT`, after its validity and `ON CONFLICT`. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | A `SET` list assigns `[Meta].[CreatedAt]`. | Keep the date in a field of its own. |
+
+<a id="syntax-statement-attribution"></a>
+
+## CREATEDBY attribution
+
+`CREATEDBY` records who wrote each revision in `[Meta].[CreatedBy]`, on a collection that opts in with `(CreatedBy: TRUE)` or `ALTER COLLECTION … SET CREATEDBY TRUE` in a migration. The database's policy, set with [`SET CREATEDBY`](maintenance.md#set-createdby), decides what an actor is, and here it takes text:
+
+```sql
+INSERT INTO [Shop].[Reviews] ([Sku]: 'HOM-3002', [Stars]: 4, [Text]: 'Sturdy mugs.')
+CREATEDBY 'ada';
+
+FROM [Shop].[Reviews] WHERE [Sku] = 'HOM-3002'
+SELECT [Stars], [Meta].[CreatedBy] AS [CreatedBy];
+```
+
+Returns:
+
+| Stars | CreatedBy |
+|---|---|
+| 4 | 'YWRh' |
+
+The actor reads back as its bytes, `'YWRh'` being Base64 for `ada`, unless the policy says how actors display. On a collection that opts in, every authored write names its actor:
+
+```sql
+-- fails with CREATEDBY_REQUIRED
+INSERT INTO [Shop].[Reviews] ([Sku]: 'HOM-3002', [Stars]: 2);
+```
+
+`COPY` keeps the actor of the document the write changes, and `COPY OR` names one for a document that has none:
+
+```sql
+UPDATE [Shop].[Reviews] SET ([Stars]: 5) WHERE [Sku] = 'HOM-3002' CREATEDBY COPY;
+
+UPDATE [Shop].[Reviews] SET ([Text]: 'Solid, but loud keys.')
+WHERE [Id] = '40000000-0000-4000-8000-000000000003'
+CREATEDBY COPY OR 'support';
+```
+
+### Rules
+
+- **Every authored write on a collection that opts in names an intent:** `INSERT`, `UPDATE`, `REPLACE`, both arms of an upsert, a temporal version and `CANCEL VERSION … UPDATE PREVIOUS SET`. `CREATEDBY <actor>` names one, `COPY` copies the actor of the exact document or predecessor the write changes, and `COPY OR <actor>` falls back to the actor named when that document has none.
+- **The clause comes after the write's other clauses and before `RETURNING`.** A row of a [multi-row INSERT](#multi-row-insert) may name its own, and a list whose statement names none needs one on each row.
+- **A missing, NULL or empty actor fails with [`CREATEDBY_REQUIRED`](errors.md#createdby_required)**, also when the `WHERE` matches nothing, and a `CREATEDBY` on a collection that has not opted in fails with [`CREATEDBY_DISABLED`](errors.md#createdby_disabled).
+- **The policy decides what an actor is.** Under `EXTERNAL <size>` an actor is text or bytes of at most `<size>` bytes, 64 on this page. Another type fails with `TYPE_MISMATCH`, and a longer actor with [`CREATEDBY_ACTOR_TOO_LARGE`](errors.md#createdby_actor_too_large). Under `COLLECTION` an actor is a key of the target collection that exists now. A value that is no key of its type fails with `INVALID_VALUE`, and a key no document has with [`CREATEDBY_ACTOR_INVALID`](errors.md#createdby_actor_invalid).
+- **`COPY` reads the document the write changes, at each attempt**, never an earlier read or another version. Strict `COPY` fails with [`CREATEDBY_COPY_SOURCE_MISSING`](errors.md#createdby_copy_source_missing) when there is no actor to copy, and `COPY OR` never falls back from a copied actor the policy refuses: both pass the policy's checks.
+- **A change of actor is a change**, also when the body is unchanged. `DO NOTHING` resolves no actor and changes no metadata.
+- **`DELETE`, sealing, a plain cancellation, restoring a validity, cascades and maintenance keep the stored attribution.** A trigger's writes name their own intent.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`CREATEDBY_REQUIRED`](errors.md#createdby_required) | A write to a collection that opts in names no actor, or a NULL or empty one. | Add `CREATEDBY <actor>`, `COPY` or `COPY OR <actor>`. |
+| [`CREATEDBY_DISABLED`](errors.md#createdby_disabled) | The write names an actor for a collection that has not opted in (`CreatedBy is disabled for collection '[Shop].[Customers]'.`). | Drop the clause, or turn attribution on in a migration. |
+| [`CREATEDBY_COPY_SOURCE_MISSING`](errors.md#createdby_copy_source_missing) | Strict `COPY` finds no actor on the document the write changes (`CREATEDBY COPY requires an existing attributed source row.`). | Use `COPY OR <actor>`. |
+| [`CREATEDBY_ACTOR_TOO_LARGE`](errors.md#createdby_actor_too_large) | Under `EXTERNAL`, the actor is longer than the policy's size. | Name a shorter actor. |
+| [`CREATEDBY_ACTOR_INVALID`](errors.md#createdby_actor_invalid) | Under `COLLECTION`, no document of the target collection has the actor's key now. | Insert the actor's document first, or name one that exists. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | Under `EXTERNAL`, the actor is neither text nor bytes, such as a number. | Give text or bytes. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | Under `COLLECTION`, the actor is no key of the target's key type, such as `'x'` for an `INT32` key. | Give a key of the target's type. |
+| [`CREATEDBY_ACTOR_REFERENCED`](errors.md#createdby_actor_referenced) | Under `COLLECTION`, a `DELETE` removes an actor's document while a stored write still names it. | Reassign or remove the writes that name the actor first. |
+
+### Details
+
+- `[Meta].[CreatedBy]` is a nullable `BYTES` value. The result schema marks it, and every column that passes it through unchanged, as attribution, so a client shows it by the database's policy rather than as Base64 ([attribution columns](queries.md#createdby-attribution-columns)). A value an expression computes is not marked.
+- A filter compares it as bytes: a parameter holds the bytes, and a literal is Base64. `ORDER BY` and the range operators compare unsigned bytes, NULL never matches, and text operators need a `STRING`.
+- A revision without an actor reads NULL. Turning attribution off leaves the stored actors, and new writes have none.
+- The actors live with their documents through every change: a rollback of an `INSERT` removes its row's actor, an `UPDATE` or `REPLACE` moves it with the row, and a rollback restores the earlier one. Versions keep theirs, split fragments keep theirs, and a cancelled version's goes with it.
+- Under `COLLECTION`, a `DELETE` of a document that a stored write names as its actor fails with [`CREATEDBY_ACTOR_REFERENCED`](errors.md#createdby_actor_referenced), as a `Restrict` foreign key refuses it. The message names the collection that holds the write: `Cannot delete document from '[Shop].[Customers]': it is referenced as CreatedBy in collection '[Shop].[Reviews]'. Remove or reassign all CreatedBy references first.` Every version and every attributed collection counts, also under a policy the migration has not committed yet.
+- Dropping an attributed collection releases the actors its documents named, so their documents can then be deleted, and aborting the migration holds them again.
+
+<a id="syntax-cancel-version-temporal-only"></a>
+
+## CANCEL VERSION
+
+`CANCEL VERSION` removes a temporal version scheduled for the future, the one whose `ValidFrom` is the `AT` instant, and can restore the version before it:
+
+```
+CANCEL VERSION AT <instant> FROM <collection>
+  WHERE <condition>
+  [UPDATE PREVIOUS [SET ( <assignment>, ... )] [VALID TO { <instant> | NULL }]]
+  [CREATEDBY { <actor> | COPY [OR <actor>] }]
+```
+
+A scheduled price cut the current price short. Cancel it, and make the current price open-ended again:
+
+```sql
+INSERT INTO [Shop].[Prices] ([Sku]: 'HOM-3002', [Price]: 320)
+VALID FROM '2099-01-01T00:00:00Z';
+
+CANCEL VERSION AT '2099-01-01T00:00:00Z' FROM [Shop].[Prices]
+WHERE [Sku] = 'HOM-3002'
+UPDATE PREVIOUS VALID TO NULL;
+
+FROM [Shop].[Prices] IN BETWEEN '2026-01-01T00:00:00Z' AND '2100-01-01T00:00:00Z'
+WHERE [Sku] = 'HOM-3002'
+SELECT [Price], [Meta].[ValidTo] AS [To];
+```
+
+Returns:
+
+| Price | To |
+|---|---|
+| 290 | NULL |
+
+Cancelling a version that has taken effect fails with [`INVALID_VALUE`](errors.md#invalid_value). End it with `DELETE … AT` instead:
+
+```sql
+-- fails with INVALID_VALUE
+CANCEL VERSION AT '2026-01-01T00:00:00Z' FROM [Shop].[Prices] WHERE [Sku] = 'HOM-3002';
+```
+
+### Rules
+
+- **Only a future version can be removed**, one whose `ValidFrom` is after `NOW` when the statement runs, since no `AS OF` read has seen it current. It is the one statement that removes temporal data. Past and current versions stay, and `DELETE … AT` ends them.
+- **Cancelling leaves the version before it cut short.** `UPDATE PREVIOUS VALID TO NULL` makes it open-ended again, `VALID TO <instant>` gives it another end, and `SET` changes its data as an `UPDATE` would. `UPDATE PREVIOUS` with neither `SET` nor `VALID TO` fails with `SYNTAX_ERROR`.
+- **`UPDATE PREVIOUS` needs a version that ends where the cancelled one starts.** With none, because the cancelled version is the first or a gap precedes it, the statement fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) and cancels nothing. Cancel without `UPDATE PREVIOUS` instead.
+- **A restored end must fit the timeline.** It must be after the version's `ValidFrom`, and no later than the start of a version that follows the cancelled one, where `VALID TO NULL` fails since it would overlap it. Both fail with `INVALID_VALUE`. An end that widens the version into another document's unique key fails with [`UNIQUE_VIOLATION`](errors.md#unique_violation) ([UNIQUE on a temporal collection](indexes.md#unique-on-a-temporal-collection)).
+- **The `WHERE` is required**, and there is no `CONFIRM CANCEL ALL`: a `CANCEL VERSION` without it fails with [`SYNTAX_ERROR`](errors.md#syntax_error).
+- **Cancellation and its `UPDATE PREVIOUS` are one transaction**, so no read sees the version gone before its predecessor is restored. The collection's incremental materialized views follow in the same transaction, while triggers do not fire ([materialized views](materialized-views.md#maintenance-execution-classes)).
+- **A pinned reference to the cancelled revision applies its `ON REMOVE` action**: `Restrict` refuses the cancellation with [`FK_VIOLATION`](errors.md#fk_violation) (`pinned FK still references revision …`), in a scalar pin and in any element of a pinned array. `SetNull` clears a scalar pin, and drops only the array elements that name the exact key and revision. A pinned field inside the objects of an array is cleared in the elements that name them, or under `MATCH FULL` in every element ([ON REMOVE actions](ddl.md#on-remove-actions)).
+- **On a standard collection** the statement fails with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type).
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_VALUE`](errors.md#invalid_value) | The version at `AT` has taken effect, or a restored end is not after the predecessor's `ValidFrom` or passes the start of the version that follows. | End a version that took effect with `DELETE … AT`, and give an end inside the gap. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | `UPDATE PREVIOUS` finds no version that ends where the cancelled one starts. | Cancel without `UPDATE PREVIOUS`. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | The `WHERE` is missing, `UPDATE PREVIOUS` has neither `SET` nor `VALID TO`, or it takes `EXPECTED REVISION`, `SKIP IF UNCHANGED` or `FORCE WRITE`. | Write the statement as the outline shows. |
+| [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type) | The collection is not temporal. | End a standard document with `DELETE`. |
+| [`FK_VIOLATION`](errors.md#fk_violation) | A `Restrict` pinned reference names the cancelled revision. | Remove the pin first. |
+| [`UNIQUE_VIOLATION`](errors.md#unique_violation) | The restored end widens the predecessor into another document's unique key. | Give an earlier end. |
+| [`DOCUMENT_SEALED`](errors.md#document_sealed) | The document is sealed. | `UNSEAL` it first. |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | In a transaction, another open transaction wrote the data page the cancellation needs ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
+
+### Details
+
+- A predecessor that `SET` rewrites takes a new revision above every revision of the document's timeline when the cancellation starts, never the cancelled version's or a later one's. When its rewrite removes the predecessor's last fragment, its pinned references apply their action with the cancelled version's.
+- `SET` reads the predecessor as the write finds it, at each attempt, with the statement's one clock, and gets the checks of an `UPDATE`: fields, types, enums, required values, stored computed fields, `CHECK`s, and foreign keys at the predecessor's `ValidFrom`.
+- With `SET`, the statement takes the `CREATEDBY` of an `UPDATE`, and `COPY` copies the predecessor's actor. A cancellation that only restores the validity takes no `CREATEDBY`.
+- A pin check compares the whole key and the cancelled revision, with the same result through an index or a scan. A `BYTES` key that starts with another is a different key, and a `STRING` key compares without regard to case.
+
+<a id="syntax-seal--unseal"></a>
+
+## SEAL and UNSEAL
+
+`SEAL` marks documents as finished, so no write changes them until `UNSEAL`:
+
+```
+{ SEAL | UNSEAL } <collection>
+  [AS OF <instant>]
+  { WHERE <condition> | CONFIRM { SEAL | UNSEAL } ALL }
+  [EXPECTED REVISION { <n> | @<parameter> }]
+  [RETURNING { * | <field>, ... }]
+```
+
+```sql
+SEAL [Shop].[Orders] WHERE [Id] = '10000000-0000-4000-8000-000000000001';
+
+FROM [Shop].[Orders] WHERE [Id] = '10000000-0000-4000-8000-000000000001'
+SELECT [Status], [Meta].[Sealed] AS [Sealed];
+```
+
+Returns:
+
+| Status | Sealed |
+|---|---|
+| 4 | TRUE |
+
+A write to the sealed order fails with [`DOCUMENT_SEALED`](errors.md#document_sealed), and `UNSEAL` lets writes change it again:
+
+```sql
+-- fails with DOCUMENT_SEALED
+UPDATE [Shop].[Orders] SET ([Status]: 5)
+WHERE [Id] = '10000000-0000-4000-8000-000000000001';
+```
+
+```sql
+UNSEAL [Shop].[Orders] WHERE [Id] = '10000000-0000-4000-8000-000000000001';
+```
+
+### Rules
+
+- **A seal guards a workflow. It is no lock and no write-once storage:** a user with `Write` can `UNSEAL`, and a migration can still alter or drop the collection.
+- **A sealed document refuses every change with [`DOCUMENT_SEALED`](errors.md#document_sealed)**: an `UPDATE` or `REPLACE` that changes nothing, a `DELETE`, a temporal version or validity change, a cancellation, an upsert's update, and the writes of triggers, materialized views, plugins, recovery and `Cascade` or `SetNull` actions. `ON CONFLICT DO NOTHING` changes nothing, so it runs, and `UNSEAL` is the one write that does.
+- **A seal applies to the whole document.** On a temporal collection it applies to every past, current and future version at once, and `AS OF` chooses the version the `WHERE` matches, while without it the `WHERE` matches at the statement's time.
+- **A read reports the current seal state as `[Meta].[Sealed]`**, also at an earlier `AS OF`, while a transaction keeps the state it saw at `BEGIN`. A seal never pauses a version's activation or expiry.
+- **A seal written earlier in a transaction guards there too**, also for a version the transaction created.
+- **A document already in the requested state counts 0, returns no row and sends no notification.** Without `WHERE`, write `CONFIRM SEAL ALL` or `CONFIRM UNSEAL ALL` exactly, or the statement fails with [`SYNTAX_ERROR`](errors.md#syntax_error). A statement over many documents is one transaction.
+- **`EXPECTED REVISION` allows one document**, so a `WHERE` that matches several fails with [`CARDINALITY_VIOLATION`](errors.md#cardinality_violation). The revision is checked before the state is compared, and sealing raises no revision.
+- **Sealing needs a temporal collection's references to be safe.** It fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) when a `Cascade` or `SetNull` foreign key's target timeline has a gap that would later change the sealed document. A migration that adds such a key to sealed documents fails with it too, and rolls back.
+- **A view takes no `SEAL`**, as it takes no write, and fails with [`VIEW_READ_ONLY`](errors.md#view_read_only): seal its collection. `SEAL` and `UNSEAL` need `Write`, may run in a trigger, fire no `INSERT`, `UPDATE` or `DELETE` trigger, and keep materialized views that read `[Meta].[Sealed]` up to date ([materialized views](materialized-views.md#lifecycle-and-dependency-rules)).
+- `seal` and `unseal` remain names you can use for fields and collections.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`DOCUMENT_SEALED`](errors.md#document_sealed) | A write would change a sealed document (`Document in collection '[Shop].[Orders]' is sealed. UNSEAL it before applying row mutations.`). | `UNSEAL` it first. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | The statement has neither `WHERE` nor `CONFIRM SEAL ALL` or `CONFIRM UNSEAL ALL`. | Add the `WHERE`, or the `CONFIRM` clause. |
+| [`CARDINALITY_VIOLATION`](errors.md#cardinality_violation) | `EXPECTED REVISION` comes with a `WHERE` that matches several documents. | Match the primary key. |
+| [`REVISION_MISMATCH`](errors.md#revision_mismatch) | `EXPECTED REVISION` is not the document's revision. | Read the document again and decide again. |
+| [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type) | `AS OF` names a standard collection. | Drop `AS OF`. |
+| [`VIEW_READ_ONLY`](errors.md#view_read_only) | The statement names a view. | Seal the view's collection. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | A `Cascade` or `SetNull` reference's temporal target has a gap that would change the sealed document. | Close the gap in the target's timeline, or change the reference's removal action. |
+| [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | In a transaction, another open transaction wrote the data page the statement needs ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
+
+## Common mistakes
+
+<a id="pitfall-when-a-update-silently-affects-more-than-expected"></a>
+
+### An UPDATE that changes more documents than you meant
+
+1. Run the same `WHERE` as a query first, and count what it matches.
+2. Check for a `CONFIRM UPDATE ALL` typed by reflex.
+3. Check that you meant `UPDATE`, which keeps the fields it leaves out, and not `REPLACE`, which clears them.
+
+<a id="pitfall-update--delete-without-where-refuses-to-run"></a>
+
+### An UPDATE or DELETE without a WHERE
+
+`UPDATE [Shop].[Tickets] SET (…)` and `DELETE FROM [Shop].[Tickets]` fail with `SYNTAX_ERROR`, so a forgotten `WHERE` never changes every document. Write `CONFIRM UPDATE ALL` or `CONFIRM DELETE ALL` when you mean every document.
+
+<a id="pitfall-expected-revision-mismatch-throws"></a>
+
+### Running a write again after REVISION_MISMATCH
+
+The statement carries the revision it expected, so running it again unchanged fails again. Read the document again, or take `RETURNING [Meta].[Revision]` from the last write, and decide whether the change still applies at the new revision ([EXPECTED REVISION](#expected-revision)).
+
+<a id="pitfall-insert--update--replace-on-a-computed-field-is-rejected"></a>
+
+### Giving a computed field a value
+
+A computed field's value comes from its `AS` expression, so an `INSERT`, `UPDATE`, `REPLACE` or upsert that assigns it fails with [`INVALID_STATEMENT`](errors.md#invalid_statement) (`Cannot assign to computed field 'Total' …`). Change the fields it is computed from. A collection created again under its name uses its new `AS` expressions at once, with no new session needed.
+
+<a id="pitfall-on-conflict-rejects-fractional--out-of-range-pk-values-up-front"></a>
+
+### A key that does not fit its type in an upsert
+
+The server never rounds `[Id]: 1.5` or cuts `[Id]: 5000000000` to fit an `INT32` key, since a value cut to fit could match and update another document. The upsert fails with [`INVALID_VALUE`](errors.md#invalid_value) before its probe ([upsert](#insert--on-conflict-upsert)).
+
+<a id="pitfall-seal-is-reversible-workflow-protection-not-a-lock-or-worm-policy"></a>
+
+### Using a seal as a lock or as write-once storage
+
+Any user with `Write` can `UNSEAL` a document, and a migration can change its collection. Use a seal to stop the ordinary writes of a workflow, and permissions for who may change what ([auth administration](auth-admin.md)).
+
+## See also
+
+- [Document literals](document-literals.md) — how a document, an object and an array are written
+- [Temporal queries](temporal.md) — reading versions with `AS OF` and `IN BETWEEN`
+- [Transactions](transactions.md) — several writes as one, and what a write in a transaction sees
+- [Subtypes](polymorphism.md) — `SUBTYPE` on `INSERT` and in a `SET` list
+- [Editing arrays](arrays.md#editing-arrays) — changing elements in place

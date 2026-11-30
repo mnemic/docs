@@ -1,421 +1,448 @@
-# Window functions — OVER, PARTITION BY, frames
+# Window functions
 
-> **In this section** — analytic functions that compute per-row values over a sliding window of rows: ranking (`ROW_NUMBER`, `RANK`, `DENSE_RANK`), offset access (`LAG`, `LEAD`), distribution (`NTILE`, `PERCENT_RANK`, `CUME_DIST`), and aggregates over a frame (`SUM`, `AVG`, `MIN`, `MAX`, `COUNT`). The `OVER` clause defines the window; `WINDOW [w] AS (...)` factors it out for reuse.
+Compute a value for each row from the rows around it, such as a rank, a running total or the row before, with `OVER`.
 
-A window-function call appears in the SELECT list as a computed projection and **requires** an `AS [Alias]` — the output column gets the alias as its name.
+A window function is a `SELECT` item, named with `AS`, that reads the rows of its window and returns one value for every row, where an aggregate returns one row per group. The examples on this page run on the [sample database](sample-database.md):
 
 ```sql
-FROM [Sales].[Orders]
-SELECT [OrderId],
-       [Customer],
-       ROW_NUMBER() OVER (PARTITION BY [Customer] ORDER BY [Date] ASC)
-         AS [SeqPerCustomer];
+FROM [Shop].[Orders]
+ORDER BY [CustomerId], [PlacedAt]
+SELECT [CustomerId], [PlacedAt],
+       ROW_NUMBER() OVER (PARTITION BY [CustomerId] ORDER BY [PlacedAt]) AS [Sequence];
 ```
 
-## OVER clause
+Returns:
+
+| CustomerId | PlacedAt | Sequence |
+|---|---|---|
+| 1 | '2026-03-02T09:15:00Z' | 1 |
+| 1 | '2026-03-18T08:05:00Z' | 2 |
+| 2 | '2026-03-10T14:40:00Z' | 1 |
+| 3 | '2026-03-20T19:30:00Z' | 1 |
+
+<a id="syntax-window-functions"></a>
+
+## OVER
+
+`OVER` defines a function's window: which rows form a partition, their order, and the frame of rows an aggregate reads.
 
 ```
-OVER ( [PARTITION BY <expr> [, ...]]
-       [ORDER BY <field> ASC|DESC [, ...]]
-       [<frame>] )
+<function> OVER ([PARTITION BY <expression> [, ...]]
+                 [ORDER BY <expression> [ASC | DESC] [, ...]]
+                 [<frame>]) AS <name>
+<function> OVER <window name> AS <name>
 ```
 
-- **`PARTITION BY`** — splits rows into independent groups; the function evaluates from scratch in each partition. Without it the whole input is one partition. A partition key, an ORDER BY key and a function argument each read one value per row, so an array element path (`PARTITION BY [Tags][]`, `COUNT([Tags][]) OVER (...)`) is rejected with `FEATURE_NOT_SUPPORTED`, inline or in a `WINDOW` definition ([element paths read no single value](queries.md#array-element-paths-read-no-single-value)).
-- **`ORDER BY`** — defines row order inside the partition. Without it, ranking and distribution functions (`RANK`, `DENSE_RANK`, `NTILE`, `PERCENT_RANK`, `CUME_DIST`) treat the partition as one big tie and produce meaningless results; supply an `ORDER BY` so the rank reflects something. Optional for `ROW_NUMBER` (rows numbered in arrival order within each partition). Equal complete window-order tuples also retain arrival order, so add another `ORDER BY` key when a different tie order is required. Aggregate-over-window uses the default frame selected by whether `ORDER BY` is present — see [Frames](#frames).
-- **`<frame>`** — see [Frames](#frames). Frame-sensitive only on aggregate-over-window calls; ranking and offset functions ignore the frame.
+- **`PARTITION BY`** splits the rows into partitions, and the function starts again in each. Without it, every row is in one partition.
+- **`ORDER BY`** orders a partition's rows. Ranking and distribution functions need it to mean anything, since without it every row ties with every other. `ROW_NUMBER` numbers the rows in the order they arrive without it.
+- **`<frame>`** chooses the rows an aggregate reads around the current row ([frames](#frames)). Ranking, offset and percentile functions read no frame.
 
-Each `PARTITION BY` and each window-local `ORDER BY` accepts at most 64 expressions or fields respectively. The same boundary applies to inline `OVER (...)` clauses and reusable named `WINDOW` definitions. One `SELECT` may project at most 64 window-function expressions.
+### Rules
 
-`PARTITION BY` accepts ARRAY and VECTOR values. Arrays group by their complete stored payload; vectors group by equal components, with positive and negative zero equal. NULL forms a separate partition from every present value, including an empty array. Partitions use the same value identity as `GROUP BY`: numeric values of different kinds (for example a `CASE` yielding `1` or `1.0`) share a partition when equal, and values of unrelated kinds form separate partitions.
+- A window function needs `AS`, and its name is the column's.
+- `WHERE` filters the rows before any window is computed, so a partition holds only the rows `WHERE` keeps.
+- The query's `ORDER BY` is independent of a window's and runs after the windows.
+- `SKIP` and `LIMIT` run after the windows, over every row `WHERE` keeps, so `ROW_NUMBER()` counts on across pages and `COUNT(*) OVER ()` is the whole result's size ([one query for a page and its total](#single-pass-page-total)).
+- Rows whose window order ties keep the order they arrive in, so add a key to `ORDER BY` where a tie needs another order.
+- Every field `PARTITION BY` or `ORDER BY` names must exist in the source, and an unknown one fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), never reading as one partition or one tie.
+- A key reads one value per row, so an array element path is no key and no argument: `PARTITION BY [Tags][]` and `COUNT([Tags][]) OVER (...)` fail with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), inline and in a `WINDOW` definition ([element paths read no single value](queries.md#array-element-paths-read-no-single-value)).
+- `PARTITION BY` takes at most 64 expressions, a window's `ORDER BY` at most 64 keys, and a `SELECT` at most 64 window functions.
 
-ARRAY and VECTOR fields cannot be window `ORDER BY` keys: they have no scalar ordering. The schema check rejects them before result publication, including for empty or all-NULL inputs and static EXPLAIN. A scalar distance or text projection can supply an ordering key from an enclosing query.
+### Details
+
+- A partition key compares by the equality of `GROUP BY`: numbers of different types that are equal, such as a `CASE` giving `1` or `1.0`, share a partition, and values of unrelated types do not ([which rows share a group](aggregation.md#grouping-equality-and-string-case-insensitivity)).
+- `PARTITION BY` takes `ARRAY` and `VECTOR` values. An array partitions by its whole value and a vector by equal components, with `-0` equal to `+0`. NULL forms a partition apart from every value, including an empty array.
+- An `ARRAY` or `VECTOR` has no order, so a window's `ORDER BY` refuses one with [`TYPE_MISMATCH`](errors.md#type_mismatch), also over an empty or all-NULL input and in `EXPLAIN`. Order by a scalar computed in an enclosing query, such as a distance.
+- Windows run over joins and `APPLY` results, whose keys read the joined relations, and a `WITH` query can name the intermediate result. A `WHERE` with `EXISTS`, `IN` or scalar subqueries filters the input first.
+
+### Errors
+
+| Code | When | Fix |
+|---|---|---|
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | A window function has no `AS`. | Name it: `... OVER (...) AS [Rank]`. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | A key names a field the source does not declare. | Name a field of the source. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | A key or an argument is an array element path. | Use the whole array, or a compared `LENGTH(...)`. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | A window's `ORDER BY` key is an `ARRAY` or `VECTOR`. | Order by a scalar. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | More keys or window functions than the limits above. | Split the query. |
 
 ## Functions
 
-Function arity is exact and is checked before execution: `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `PERCENT_RANK`, and `CUME_DIST` take no arguments; `NTILE`, `PERCENTILE_CONT`, `PERCENTILE_DISC`, `SUM`, `AVG`, `MIN`, and `MAX` take exactly one; `LAG` and `LEAD` take one to three; `COUNT` takes either `*` or exactly one expression. Empty `COUNT()` is invalid and is not an alias for `COUNT(*)`. Parsed MQL and direct programmatic evaluation both reject extra arguments; they are never ignored. A wrong argument count is `ARITY_MISMATCH`, naming the count the function takes. A call with `OVER` of any other name, such as `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` or an aggregate without a window form like `COLLECT_ARRAY`, is `UNKNOWN_FUNCTION`, whatever its arguments, and its message lists the window functions above.
+Each window function takes a fixed number of arguments, checked before the statement runs:
+
+| Function | Arguments |
+|---|---|
+| `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `PERCENT_RANK`, `CUME_DIST` | None |
+| `NTILE`, `PERCENTILE_CONT`, `PERCENTILE_DISC`, `SUM`, `AVG`, `MIN`, `MAX` | One |
+| `LAG`, `LEAD` | One to three |
+| `COUNT` | `*` or one |
+
+A wrong number fails with [`ARITY_MISMATCH`](errors.md#arity_mismatch), naming the number the function takes, and `COUNT()` is no `COUNT(*)`. `OVER` after any other function, such as `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` or `COLLECT_ARRAY`, fails with [`UNKNOWN_FUNCTION`](errors.md#unknown_function), whose message lists the functions above. [Functions and operators](functions.md#window-functions) shows an example of each.
 
 ### Ranking
 
-| Function | Returns | Notes |
-|----------|---------|-------|
-| `ROW_NUMBER()` | `INT64` | Sequential, never ties. |
-| `RANK()` | `INT64` | Skips ranks after ties (`1, 2, 2, 4`). |
-| `DENSE_RANK()` | `INT64` | No skips after ties (`1, 2, 2, 3`). |
-| `NTILE(n)` | `INT64` | Splits the partition into `n` near-equal buckets, returns `1..n`. |
-| `PERCENT_RANK()` | `FLOAT64` | `(rank-1) / (count-1)`, in `[0, 1]`. |
-| `CUME_DIST()` | `FLOAT64` | Cumulative distribution: rows ≤ current / total, in `(0, 1]`. |
+| Function | Returns | Gives |
+|---|---|---|
+| `ROW_NUMBER()` | `INT64` | 1, 2, 3, … in order, never a tie. |
+| `RANK()` | `INT64` | A rank that skips after ties: `1, 2, 2, 4`. |
+| `DENSE_RANK()` | `INT64` | A rank without gaps: `1, 2, 2, 3`. |
+| `NTILE(n)` | `INT64` | The partition split into `n` buckets of near-equal size, numbered `1` to `n`. |
+| `PERCENT_RANK()` | `FLOAT64` | `(rank - 1) / (rows - 1)`, from 0 to 1. |
+| `CUME_DIST()` | `FLOAT64` | The share of rows that sort before the row or tie with it, above 0 and up to 1. |
+
+```sql
+FROM [Shop].[Lines]
+ORDER BY [OrderId], [UnitPrice] DESC
+SELECT [OrderId], [Sku],
+       RANK() OVER (PARTITION BY [OrderId] ORDER BY [UnitPrice] DESC) AS [Rank];
+```
+
+Returns:
+
+| OrderId | Sku | Rank |
+|---|---|---|
+| '10000000-0000-4000-8000-000000000001' | 'ELE-2001' | 1 |
+| '10000000-0000-4000-8000-000000000001' | 'CMP-1102' | 2 |
+| '10000000-0000-4000-8000-000000000002' | 'CMP-1101' | 1 |
+| '10000000-0000-4000-8000-000000000003' | 'CMP-1102' | 1 |
+| '10000000-0000-4000-8000-000000000004' | 'ELE-2001' | 1 |
+| '10000000-0000-4000-8000-000000000004' | 'CMP-1101' | 2 |
 
 ### Offset
 
-| Function | Notes |
-|----------|-------|
-| `LAG([Field] [, offset [, default]])` | Value from the previous row (`offset` rows back, default 1). Returns `default` (or NULL) at partition start. |
-| `LEAD([Field] [, offset [, default]])` | Mirror of `LAG`, looking forward. |
-
-`NTILE`'s bucket count and `LAG` / `LEAD`'s offset must be **constant literals** — a field reference or expression is rejected with an error on every execution plan. The `default` argument of `LAG` / `LEAD` may be any expression (it is evaluated against the current row). The literal must be an exact finite numeric integer in `INT64` range: `2` and `2.0` are accepted, while `2.9`, `TRUE`, and `'2'` are rejected rather than truncated or implicitly converted. Offsets must additionally fit `INT32` and be non-negative; bucket counts must fit `INT32` and be positive. When `n` exceeds the partition size, each row occupies one of the first buckets (`1..row_count`); unused trailing bucket numbers do not appear. This result is identical on streaming and buffered execution plans, including `n = 2147483647`.
-
-The result schema covers both value-producing arms. Without a default, the result has the value expression's type. With a default, compatible numeric types promote to their common numeric type; a mixed-kind or otherwise uncertain pair uses `STRING` as a stable, lossless wire type. An explicit `NULL` default is type-neutral, so `LAG([GuidField], 1, NULL)` retains `GUID`; use `CAST(NULL AS STRING)` when the default should deliberately contribute `STRING`. This rule is identical in streaming, lookahead, buffered-partition, and buffered-all plans.
-
-Object and Array results retain their complete nested/element schema when all value-producing arms have compatible layouts and reference metadata. This includes the arms of `CASE`, `COALESCE`, `IFNULL`, `NULLIF`, and `TRY` inside the value or default expression. Incompatible or unproven Object/Array shapes use `STRING`, containing the base64 representation of the selected packed value. Scalar pinned references return their identifiers; a whole pinned array retains its packed identifiers and revisions with the array's schema.
-
-Vector results retain `VECTOR(n)` when every non-NULL value/default arm proves the same dimension. Vector literals and bound vector parameters contribute their component count. Different or unproven dimensions use `STRING`; vector values become invariant, round-trip component text such as `[1.25, -2.5]`. A String default also uses this conversion for in-range vector values.
-
-A positive `LAG` offset retains at most `min(offset, partition size)` preceding values while still emitting each row immediately. Its circular backing capacity and growth are charged to the query's engine-wide `StreamingState` admission reservation and released on normal drain, cancellation, error, or early result disposal.
-
-A positive `LEAD` offset delays emission until the requested following row arrives. The executor's ring retains at most `min(largest forward offset + 1, partition size)` source rows; a `ROWS` frame ending in positive `FOLLOWING` uses the same lookahead shape. This state is charged to the query's engine-wide `StreamingState` admission reservation (including ring growth) and is released on normal drain, cancellation, error, or early result disposal. Disposal also drops the ring's backing-array reference, so retaining a disposed result does not retain the former lookahead capacity. When `LEAD` has an explicit default, the executor also retains at most `min(offset, partition size)` evaluated default values in a separate admission-accounted circular ring. Its capacity and growth remain charged until normal drain, cancellation, error, or early result disposal. At exact capacity, rotation reuses the oldest slot instead of growing beyond the requested offset. Memory still scales with the requested offset, so avoid needlessly huge offsets when a bounded frame or a join expresses the same query.
-
-A streaming bounded aggregate over `ROWS n PRECEDING` through `m FOLLOWING` retains at most `min(n + m + 1, partition size)` positioned values. Its circular capacity and growth are independently charged to `StreamingState` and released on normal drain, cancellation, error, or early result disposal. `MIN` and `MAX` also charge their monotonic extrema deque; `SUM`, `AVG`, and `COUNT` do not allocate extrema-only state in either streaming or buffered monotonic-frame evaluation. Buffered `RANK` / `DENSE_RANK` / `PERCENT_RANK` scan with two reusable ORDER BY tuples and retain one integer length per peer run, deriving ranks during emit; they allocate neither a key array nor an eight-byte rank per row. Buffered `CUME_DIST` scans adjacent peers in the already ordered partition, retaining two reusable key tuples plus one integer length per peer run and deriving cumulative upper bounds during emit; it does not retain or re-sort every row's ORDER BY tuple. Buffered aggregate peer/group maps exist only for semantics that use them: `RANGE`, `GROUPS`, and `EXCLUDE GROUP/TIES`; plain `ROWS`, `EXCLUDE CURRENT ROW`, and whole-partition aggregates do not allocate those maps or ORDER BY snapshots. Single-key peer/range frames retain scalar ORDER BY values; only multi-key peer semantics allocate per-row key tuples. The partition-streaming evaluator resolves frame bounds as it consumes them; the full-input evaluator may retain per-row bound and coverage arrays because its complete input is already resident for random access. Unfiltered buffered aggregates also retain no per-row filter-verdict list. Whole-partition buffered aggregates retain one output value instead of a copy per row. `COUNT(*)` and `COUNT(expr)` maintain one counter and retain no per-row value, filter-verdict, peer, or output lists, including when an aggregate `FILTER` is present. Buffered LAG/LEAD retain only the first/last `min(offset, partition size)` defaults that can be emitted; offset zero owns no default history.
-
-`BufferedPartition` stores serialized source rows in authenticated spillable replay, but some functions also retain decoded values, peer maps, or per-row results. That decoded state is conservatively estimated, admission-accounted, and bounded by `MaxInMemoryStreamingState`. A partition that would exceed the cap terminates lazy row consumption with `RESOURCE_PRESSURE`; raise the host's cap (the [standalone server](../configuration.md#standalone-server-environment) keeps the default), reduce partition cardinality, or choose a constant/bounded-state window shape. Constant-state functions such as `NTILE` can still process partitions whose raw row replay spills because their decoded state does not grow per row.
-
-Every field named in an `OVER` clause's `PARTITION BY` / `ORDER BY` must exist in the source schema — an unknown field is an error, never a silent single-partition / all-peers evaluation.
-
-### Aggregate over window
-
-`SUM([F])`, `AVG([F])`, `MIN([F])`, `MAX([F])`, `COUNT(*)`, `COUNT([F])` — the same aggregates as `GROUP BY`, evaluated over the window's frame instead of a group. The output type matches the GROUP BY case ([aggregation](aggregation.md)).
-
-`SUM` and `AVG` require numeric arguments, by the rule their grouped forms apply. A known nonnumeric field or typed expression (a `CAST` to a nonnumeric type, a built-in with a fixed nonnumeric result such as `UPPER`, a concatenation), including a numeric-looking String, is rejected with `TYPE_MISMATCH` before result publication and by static EXPLAIN, even with empty/all-NULL input or an always-false FILTER. Use an explicit numeric cast when conversion is intended. An argument whose kind only its value shows (a callback whose return type is unknown, a `CASE` whose arms differ) is checked when its values contribute, with the same `TYPE_MISMATCH`; validation does not execute it.
-
-`MIN` and `MAX` preserve the complete Object, Array, or Vector decoding schema when every value-producing arm proves a compatible layout. This metadata is available even for empty or all-NULL input, including in derived queries and static EXPLAIN. Unproven structured layouts use the existing `STRING` representation. Scalar pinned references return logical identifiers; whole pinned arrays retain their stored frames. Standalone vector literals and vector parameters retain their nominal `STRING` result type for extrema.
-
-Array extrema compare the complete stored value by unsigned byte order, and Vector extrema compare components numerically (float total order, then dimension), matching grouped `MIN` / `MAX`. NULL values do not contribute; an empty or all-NULL frame returns NULL.
-
-Sliding Float64 `SUM` / `AVG` use compensated accumulation. When removing a departed row would leave that state saturated or cancellation-dominated (including strongly opposing internal cells), the executor rebuilds the active frame in row order so streaming and buffered plans retain the fresh-frame numerical result.
-
-Buffered moving-frame Int64 and Decimal aggregates likewise rebuild the next frame if an incremental update overflows. Removing several departing values cannot report overflow merely because a partial removal exceeds the numeric bound. Overflow in the fresh frame's checked accumulation remains a `User / INVALID_VALUE` error.
-
-A SQL:2003 `FILTER (WHERE …)` suffix attached at the call position restricts which rows contribute to the accumulator. Siblings in the same SELECT list see the unfiltered row stream — the filter is per- aggregate, not per-query. Its fields, parameters, scalar function names and argument counts are validated before publishing results, even for empty inputs. EXPLAIN and nested-query schema discovery apply the same checks without invoking filter functions. A stored view validates the field/function contract while leaving its parameter values to each execution. Registered filter functions with no declared return type are checked for BOOL/NULL when their values are evaluated; planning never calls them to discover that type.
-
-Window FILTER uses MQL equality: NULL equals only NULL, and `NULL = value` is FALSE for a non-null value. Thus `NOT ([Value] = 1)` includes a NULL `[Value]`, just as an ordinary WHERE clause does. Ordered and text comparisons with NULL remain UNKNOWN, so negating them does not make the row contribute.
-
-Field predicates retain their declared native width. For example, literal `200` matches stored INT8 `-56` in equality and IN, as it does in WHERE; ordered comparisons and bound parameters require signed-range admission. Explicit scalar expressions such as `CAST([Value] AS INT64)` retain their mathematical value domain. Malformed binary literal arms remain nonmatches.
-
-Each input row evaluates the filter once before the aggregate argument. FALSE or UNKNOWN skips argument evaluation while preserving the row's partition membership and frame position. This evaluation order is the same whether the window streams, buffers one partition, or buffers the complete relation. The gate also applies to scalar subqueries inside the argument; partition expressions still evaluate for every row.
-
-The predicate is evaluated row by row. When it traverses a polymorphic Object or ARRAY OBJECT extension, both the value and its field type come from that row or element's active subtype; a sibling subtype's declaration is never used to decode the bytes.
+| Function | Gives |
+|---|---|
+| `LAG(<value> [, <offset> [, <default>]])` | The value `<offset>` rows before, `1` by default, or `<default>`, NULL by default, where the partition has no such row. |
+| `LEAD(<value> [, <offset> [, <default>]])` | The value `<offset>` rows after, by the same rules. |
 
 ```sql
--- Running total of A-SKU sales only — B / C rows are skipped from the
--- accumulator but the partition + frame are still defined over the
--- full stream.
-SUM([Amount]) FILTER (WHERE [Sku] = 'A')
-  OVER (PARTITION BY [Region] ORDER BY [Date] ASC) AS [RunningA]
+FROM [Shop].[Orders]
+ORDER BY [CustomerId], [PlacedAt]
+SELECT [CustomerId], [PlacedAt],
+       LAG([PlacedAt]) OVER (PARTITION BY [CustomerId] ORDER BY [PlacedAt]) AS [Previous];
 ```
 
-Valid on aggregate-over-window and ordered-set aggregates (`PERCENTILE_CONT` / `PERCENTILE_DISC`). The parser rejects FILTER on ranking + offset functions (`ROW_NUMBER`, `RANK`, `LAG`, …) — those don't accumulate row contributions, so the standard does not define a filter for them.
+Returns:
 
-### Ordered-set aggregates (inverse distribution)
+| CustomerId | PlacedAt | Previous |
+|---|---|---|
+| 1 | '2026-03-02T09:15:00Z' | NULL |
+| 1 | '2026-03-18T08:05:00Z' | '2026-03-02T09:15:00Z' |
+| 2 | '2026-03-10T14:40:00Z' | NULL |
+| 3 | '2026-03-20T19:30:00Z' | NULL |
 
-| Function | Returns | Notes |
-|----------|---------|-------|
-| `PERCENTILE_CONT(p)` | `FLOAT64` | Numeric `ORDER BY` column only. Linear interpolation at rank `p × (count - 1)` between adjacent ranked values. |
-| `PERCENTILE_DISC(p)` | Same type as the `ORDER BY` column | Exact ranked value at index `ceil(p × count) - 1`; any sortable scalar column is accepted. |
+- `NTILE`'s bucket count and `LAG`'s and `LEAD`'s offset are literals, never a field or an expression, on every plan. Each is an exact integer, so `2` and `2.0` are accepted and `2.9`, `TRUE` and `'2'` fail with [`INVALID_VALUE`](errors.md#invalid_value) ([integer arguments never truncate](functions.md#pitfall-integer-valued-function-arguments-never-truncate-implicitly)).
+- An offset lies in the `INT32` range and is not negative, and a bucket count lies in the `INT32` range above zero. A count larger than the partition puts each row in one of the first buckets, so the last bucket numbers do not appear, on every plan and up to `2147483647`.
+- `<default>` may be any expression, evaluated against the current row.
+- Without a default, the result has the value's type. With one, numbers of two types promote, and other pairs of types give a `STRING`, which keeps both whole. A NULL default takes no type, so `LAG([OrderId], 1, NULL)` stays a `GUID`, and `CAST(NULL AS STRING)` makes it a `STRING`.
+- An `OBJECT` or `ARRAY` result keeps its whole schema when the value and the default have compatible layouts and references, including through `CASE`, `COALESCE`, `IFNULL`, `NULLIF` and `TRY` arms, and is Base64 text otherwise.
+- A `VECTOR` result keeps `VECTOR(n)` when every arm has the same dimension, and is component text, such as `[1.25, -2.5]`, otherwise. A pinned scalar reference gives its identifier, and a whole pinned array keeps its revisions.
 
-`PERCENTILE_DISC` rejects Object, Array, and Vector ranked fields before publishing a result, even for empty or all-NULL input. Static EXPLAIN applies the same check; a Vector's fixed dimension does not define an ordering.
+<a id="aggregate-over-window"></a>
 
-The ranked column is the window's single `ORDER BY` column. NULL order-by values are excluded from the ranking. `PERCENTILE_CONT` requires a numeric ranked column; Bool and String columns do not coerce merely because their values look convertible. `PERCENTILE_DISC` returns an exact ranked value and therefore accepts any sortable scalar type. Continuous interpolation stays inside the finite endpoint range even when opposite-sign Float64 endpoints make their raw difference overflow. Equal infinities remain infinite; an interior point between a finite value and one infinity is that infinity, while opposite infinities or a NaN endpoint produce NaN.
+### Aggregates over a window
 
-`p` must be a finite numeric value in `[0,1]` and a row-independent expression (a literal or parameter, optionally combined through scalar arithmetic/functions). Bool and String values are not converted implicitly; use `CAST(... AS FLOAT64)` or `TO_DOUBLE(...)` when conversion is deliberate. Invalid probabilities are rejected before a result stream is returned on every execution plan. The direction of the OVER's `ORDER BY` (`ASC` / `DESC`) defines the percentile ranking direction — SQL:2008 WITHIN GROUP semantics. Endpoint probabilities are constant-space per partition: `p = 0` retains only the first filtered non-NULL ranked value and `p = 1` only the last. Interior probabilities retain the filtered non-NULL rank set needed for selection or interpolation.
+`SUM`, `AVG`, `MIN`, `MAX`, `COUNT(*)` and `COUNT(<value>)` compute over the window's frame, with the result types they have over a group ([aggregation](aggregation.md#output-types)):
 
 ```sql
--- Median order amount per region (continuous interpolation).
-PERCENTILE_CONT(0.5)
-  OVER (PARTITION BY [Region] ORDER BY [Amount] ASC) AS [MedianAmount]
+FROM [Shop].[Products]
+ORDER BY [Price]
+SELECT [Sku], [Price], SUM([Price]) OVER (ORDER BY [Price]) AS [Running],
+       AVG([Price]) OVER () AS [Mean],
+       COUNT(*) FILTER (WHERE [Stock] > 0) OVER (ORDER BY [Price]) AS [InStock];
 ```
+
+Returns:
+
+| Sku | Price | Running | Mean | InStock |
+|---|---|---|---|---|
+| 'HOM-3002' | 290 | 290 | 1240 | 0 |
+| 'CMP-1102' | 690 | 980 | 1240 | 1 |
+| 'CMP-1101' | 1490 | 2470 | 1240 | 2 |
+| 'ELE-2001' | 2490 | 4960 | 1240 | 3 |
+
+- `SUM` and `AVG` take a number, as over a group. A known non-numeric argument, including a numeric-looking `STRING`, a `CAST` to another type, a function with a text result such as `UPPER` and a concatenation, fails with [`TYPE_MISMATCH`](errors.md#type_mismatch), also over an empty input and in `EXPLAIN`.
+- An argument whose type only its values show, such as a `CASE` whose arms differ or a function a host registers, is checked as its values contribute, with the same code.
+- `MIN` and `MAX` keep an `OBJECT`'s, `ARRAY`'s or `VECTOR`'s whole schema when every arm's layout agrees, also over an empty or all-NULL input and in `EXPLAIN`, and give a `STRING` otherwise. A `VECTOR` literal or parameter alone gives a `STRING`.
+- An `ARRAY`'s extremes compare its stored bytes, and a `VECTOR`'s compare its components, as over a group. NULL values take no part, and an empty or all-NULL frame gives NULL.
+- `FILTER (WHERE <condition>)` before `OVER` limits the rows that contribute, and other functions of the `SELECT` read every row. A row it keeps out stays in its partition and its frame, and never evaluates the argument, on every plan.
+- `FILTER` checks its fields, parameters, functions and argument counts before any row is returned, also over an empty input and in `EXPLAIN`, which calls no function. A stored view checks its fields and functions and reads each run's parameter values.
+- `FILTER` compares as `WHERE` does: equality is NULL-safe, so `NOT ([DeliverOn] = '2026-03-05')` lets a NULL `[DeliverOn]` in, while an ordered or text comparison with NULL stays unknown under `NOT`.
+- A field compared with a literal keeps its declared width, so `200` matches an `INT8` `-56` under `=` and `IN`, as in `WHERE`, while ordered comparisons and parameters must fit the field's range. An explicit expression, such as `CAST([Value] AS INT64)`, keeps its mathematical value.
+- A condition through a polymorphic `OBJECT` or `ARRAY OBJECT` reads each row's or element's own subtype for the value and its type.
+- `FILTER` works on these aggregates and on the [percentiles](#ordered-set-aggregates-inverse-distribution). On a ranking or offset function, such as `ROW_NUMBER`, `RANK` or `LAG`, it fails with [`SYNTAX_ERROR`](errors.md#syntax_error), since those read no row's contribution.
+
+<a id="ordered-set-aggregates-inverse-distribution"></a>
+
+### Percentiles
+
+| Function | Returns | Gives |
+|---|---|---|
+| `PERCENTILE_CONT(p)` | `FLOAT64` | The value at rank `p × (rows - 1)`, interpolated between the two values beside it, over a numeric key. |
+| `PERCENTILE_DISC(p)` | The key's type | The ranked value at index `ceil(p × rows) - 1`, over any key that sorts. |
+
+```sql
+FROM [Shop].[Products]
+ORDER BY [Stock]
+SELECT [Stock], PERCENTILE_CONT(0.5) OVER (ORDER BY [Stock]) AS [Median],
+       PERCENTILE_DISC(0.5) OVER (ORDER BY [Stock]) AS [MedianValue],
+       PERCENTILE_DISC(0.5) FILTER (WHERE [Stock] > 0) OVER (ORDER BY [Stock]) AS [InStock];
+```
+
+Returns:
+
+| Stock | Median | MedianValue | InStock |
+|---|---|---|---|
+| 0 | 21 | 12 | 30 |
+| 12 | 21 | 12 | 30 |
+| 30 | 21 | 12 | 30 |
+| 45 | 21 | 12 | 30 |
+
+- The window's `ORDER BY` holds exactly one key, the ranked value, and its `ASC` or `DESC` sets the ranking's direction, as SQL's `WITHIN GROUP` does. NULL keys take no part in the ranking.
+- `PERCENTILE_CONT` needs a numeric key: a `BOOL`, or a `STRING` such as `'12.5'`, never converts. `PERCENTILE_DISC` returns a ranked value as it is, so any key that sorts works, and an `OBJECT`, `ARRAY` or `VECTOR` key fails with [`TYPE_MISMATCH`](errors.md#type_mismatch), also over an empty input and in `EXPLAIN`.
+- `p` is a finite number from 0 to 1 that no row changes: a literal or a parameter, or an expression over them. A `BOOL` or `STRING` never converts and fails with [`TYPE_MISMATCH`](errors.md#type_mismatch), so `CAST` it or use `TO_DOUBLE`. A NaN, an infinity, NULL and a value outside the range fail with [`INVALID_VALUE`](errors.md#invalid_value), and an expression over a field with [`INVALID_STATEMENT`](errors.md#invalid_statement), before any row is returned.
+- `PERCENTILE_CONT` stays inside its two finite values even where their difference overflows a `FLOAT64`. Two equal infinities give that infinity, a point between a finite value and an infinity gives the infinity, and two opposite infinities or a NaN give NaN.
+- `p = 0` and `p = 1` keep only the first or last ranked value per partition, while any other `p` keeps the partition's ranked values.
+- `FILTER (WHERE <condition>)` before `OVER` ranks only the rows it keeps, as it limits an aggregate's rows, and a row it keeps out still gets its partition's value: `InStock` ranks the three products in stock, so the product with none gets 30 too.
+
+### Errors
+
+| Code | When | Fix |
+|---|---|---|
+| [`ARITY_MISMATCH`](errors.md#arity_mismatch) | A function takes another number of arguments. | Pass the number the table above gives. |
+| [`UNKNOWN_FUNCTION`](errors.md#unknown_function) | `OVER` follows a function that is no window function, such as `FIRST_VALUE`. | Use one of the functions above, or an `ORDER BY ... LIMIT 1` subquery. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | A bucket count or an offset that is no literal, as in `NTILE bucket count must be a constant literal exact integer numeric value.`, or out of its range, and a percentile `p` outside 0 to 1. | Write a literal in its range. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | `SUM` or `AVG` of a non-numeric argument, `PERCENTILE_CONT` over a non-numeric key, or `PERCENTILE_DISC` over a key that does not sort. | `CAST` the argument, or rank a numeric key. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | `FILTER` on a ranking or offset function. | Filter the rows with `WHERE`, or compute the window in a `WITH` query. |
 
 ## Frames
+
+A frame chooses the rows an aggregate reads around the current row of its partition:
 
 ```
 {ROWS | RANGE | GROUPS} BETWEEN <bound> AND <bound> [EXCLUDE <mode>]
 {ROWS | RANGE | GROUPS} <bound> [EXCLUDE <mode>]
 ```
 
-The single-bound shorthand ends at `CURRENT ROW`: `ROWS 2 PRECEDING` is `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW`, and `ROWS UNBOUNDED PRECEDING` is `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`.
+`<bound>` is `UNBOUNDED PRECEDING`, `<n> PRECEDING`, `CURRENT ROW`, `<n> FOLLOWING` or `UNBOUNDED FOLLOWING`, with `<n>` an integer literal. The one-bound form ends at `CURRENT ROW`, so `ROWS 2 PRECEDING` is `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW`.
 
-`<bound>` is one of:
+```sql
+FROM [Shop].[Products]
+ORDER BY [Price]
+SELECT [Sku], [Price],
+       SUM([Price]) OVER (ORDER BY [Price] ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS [Neighbours],
+       SUM([Price]) OVER (ORDER BY [Price] RANGE BETWEEN 800 PRECEDING AND CURRENT ROW) AS [Within800],
+       SUM([Price]) OVER (ORDER BY [Price] ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+                          EXCLUDE CURRENT ROW) AS [Others];
+```
 
-- `UNBOUNDED PRECEDING`
-- `n PRECEDING` (n is a non-negative integer literal)
-- `CURRENT ROW`
-- `n FOLLOWING`
-- `UNBOUNDED FOLLOWING`
+Returns:
 
-`ROWS` counts physical row offsets within the partition. `RANGE` counts rows whose `ORDER BY` value is within `[current ± offset]` — ties on the `ORDER BY` key fall in the same frame regardless of position. A row whose `ORDER BY` value is NULL frames its NULL peers (all NULL-key rows form one peer run — the PostgreSQL contract). `RANGE` with an offset bound requires a single `ORDER BY` column. Ordinary aggregates require that column to have a numeric type (`INT8`/`INT16`/`INT32`/ `INT64`, `FLOAT32`/`FLOAT64`, or `DECIMAL`), including for a zero offset. This check runs before result publication and during static EXPLAIN, even for empty or all-NULL input. Temporal fields have no implicit numeric interval unit. Peer-only RANGE frames and functions that ignore frames retain their existing ordering rules. `GROUPS` counts distinct `ORDER BY` peer-groups — `n PRECEDING` starts at the first row of the peer-group `n` groups before the current row's, `n FOLLOWING` ends at the last row of the peer-group `n` groups after. `GROUPS` requires `ORDER BY` (without it every row is one giant peer-group and the frame collapses to the whole partition for any non-unbounded bound).
+| Sku | Price | Neighbours | Within800 | Others |
+|---|---|---|---|---|
+| 'HOM-3002' | 290 | 980 | 290 | 4670 |
+| 'CMP-1102' | 690 | 2470 | 980 | 4270 |
+| 'CMP-1101' | 1490 | 4670 | 2180 | 3470 |
+| 'ELE-2001' | 2490 | 3980 | 2490 | 2470 |
 
-Frame offsets are integers from `0` through `2147483647`. Bounds are resolved mathematically and clamp at the partition or numeric-key domain: a `ROWS` / `GROUPS` bound beyond the available rows or peer-groups never wraps to the opposite direction, and a `RANGE` target beyond an `INT64` or `DECIMAL` endpoint remains ordered beyond that endpoint. The streaming, buffered-partition, and buffered-all plans therefore select the same frame even at the maximum offset and at numeric storage boundaries. Decimal targets also retain their exact fraction when adding the integer offset would round to a coarser Decimal scale; that rounding cannot admit a row outside the mathematical frame. Finite `FLOAT32` / `FLOAT64` keys retain their exact binary value when applying the integer offset. Rounding cannot collapse a following boundary onto the current key or widen a frame onto a neighbouring key. NaN and infinity keep their ordinary total-order semantics.
+| Mode | Counts |
+|---|---|
+| `ROWS` | Rows, by their position in the partition. |
+| `RANGE` | The `ORDER BY` value: `800 PRECEDING` reads the rows whose key lies at most 800 below the current one, and rows that tie on the key always share a frame. |
+| `GROUPS` | Groups of rows that tie on `ORDER BY`: `1 PRECEDING` starts at the first row of the group before the current row's. |
 
-### Default frames
+### Rules
 
-- Aggregate-over-window **with** `ORDER BY` → `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` — the SQL:2003 default (PostgreSQL / SQL Server / DuckDB parity). `CURRENT ROW` in RANGE mode means "the current row and its `ORDER BY` peers", so rows tied on the ORDER BY tuple all share the same running value. For strict row-by-row running totals, spell the frame explicitly: `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`.
-- Aggregate-over-window **without** `ORDER BY` → the whole partition.
-- Ranking functions and `LAG` / `LEAD` ignore the frame entirely.
-- A RANGE frame with an **offset** bound (`n PRECEDING` / `n FOLLOWING`) requires exactly one `ORDER BY` column (value arithmetic); the default frame's `UNBOUNDED` / `CURRENT ROW` bounds work with any ORDER BY arity.
+- `RANGE` with an offset needs exactly one `ORDER BY` key of a numeric type, `INT8` to `INT64`, `FLOAT32`, `FLOAT64` or `DECIMAL`, also for an offset of 0. A date or time has no unit an offset counts in, and there is no `INTERVAL` bound.
+- Under `RANGE`, a row whose key is NULL frames the other rows whose key is NULL, which form one group, as in PostgreSQL.
+- `GROUPS` needs `ORDER BY`.
+- An offset is an integer from `0` to `2147483647`. A bound past the partition's edge stops at the edge and never wraps to the other side, on every plan.
+- The frame matters only to aggregates: ranking, offset and percentile functions read the whole partition by their own rules.
+
+<a id="default-frames"></a>
+
+### The default frame
+
+| Window | Frame |
+|---|---|
+| An aggregate with `ORDER BY` | `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, the SQL:2003 default, as in PostgreSQL, SQL Server and DuckDB: rows that tie on `ORDER BY` share one running value. |
+| An aggregate without `ORDER BY` | The whole partition. |
+| A ranking, offset or percentile function | None. |
+
+Write `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` for a running total that moves on at every row. A tie then gets the value of its position, so order by a unique key too:
+
+```sql
+FROM [Shop].[Lines]
+ORDER BY [UnitPrice], [Id]
+SELECT [UnitPrice], [Quantity],
+       SUM([Quantity]) OVER (ORDER BY [UnitPrice]) AS [Default],
+       SUM([Quantity]) OVER (ORDER BY [UnitPrice], [Id]
+                             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS [ByRow],
+       COUNT(*) OVER (ORDER BY [UnitPrice] GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW) AS [TwoPrices];
+```
+
+Returns:
+
+| UnitPrice | Quantity | Default | ByRow | TwoPrices |
+|---|---|---|---|---|
+| 690 | 2 | 3 | 2 | 2 |
+| 690 | 1 | 3 | 3 | 2 |
+| 1490 | 1 | 5 | 4 | 4 |
+| 1490 | 1 | 5 | 5 | 4 |
+| 2490 | 1 | 7 | 6 | 4 |
+| 2490 | 1 | 7 | 7 | 4 |
+
+<a id="exclude"></a>
 
 ### EXCLUDE
 
-Filters rows out of an otherwise-resolved frame:
+`EXCLUDE` removes rows from a frame:
 
-| Mode | Effect |
-|------|--------|
-| `EXCLUDE NO OTHERS` | Default. Equivalent to omitting the clause. |
-| `EXCLUDE CURRENT ROW` | Drop the current row. |
-| `EXCLUDE GROUP` | Drop the current row plus every row tied with it on `ORDER BY`. |
-| `EXCLUDE TIES` | Drop every row tied with the current row, keeping the current row itself. |
+| Mode | Removes |
+|---|---|
+| `EXCLUDE NO OTHERS` | Nothing, the default. |
+| `EXCLUDE CURRENT ROW` | The current row. |
+| `EXCLUDE GROUP` | The current row and every row that ties with it on `ORDER BY`. |
+| `EXCLUDE TIES` | Every row that ties with the current row, keeping the row itself. |
 
-## Named windows — WINDOW clause
+An aggregate over a frame that `EXCLUDE` empties is NULL, and `COUNT` is `0`.
 
-When several projections share an `OVER` spec, factor it out at the end of the query:
+### Details
 
-```sql
-FROM [Sales].[Orders]
-SELECT [OrderId],
-       SUM([Amount]) OVER [w] AS [RunningTotal],
-       RANK()        OVER [w] AS [Rank],
-       LAG([Amount]) OVER [w] AS [PrevAmount]
-WINDOW [w] AS (PARTITION BY [Customer] ORDER BY [Date] ASC);
+- A `RANGE` target beyond an `INT64` or `DECIMAL` key's range stays beyond it, never wrapping, and a `DECIMAL` bound keeps its exact fraction, so rounding never takes a row into or out of the frame.
+- A `FLOAT32` or `FLOAT64` key plus an offset keeps its exact binary value, so rounding never collapses a bound onto the current key or widens a frame onto a neighbouring key. NaN and the infinities keep the total order.
+- A sliding `FLOAT64` `SUM` or `AVG` compensates rounding as it moves, and a frame whose running state the departing rows would make unstable, or an `INT64` or `DECIMAL` sum whose step would overflow, is summed again from the frame's rows, so every plan returns the value of a fresh sum. An overflow of that fresh sum fails with [`INVALID_VALUE`](errors.md#invalid_value).
+
+<a id="named-windows--window-clause"></a>
+
+## Named windows
+
+`WINDOW` names a window that several functions share, at the end of the query:
+
+```
+FROM <source> [WHERE <condition>] [GROUP BY <expression> [, ...]] [HAVING <condition>]
+[ORDER BY <key> [ASC | DESC] [, ...]] [SKIP <n>] [LIMIT <n>]
+SELECT <function> OVER <window name> AS <name> [, ...]
+WINDOW <window name> AS (<window>) [, ...]
 ```
 
-Window names are case-insensitive and must be unique within the query. Each named definition is a full `OVER` body — including a frame if needed. Each `OVER [w]` reads its definition as an inline `OVER` body; a definition no `OVER` names is never evaluated, so the fields its keys spell are not resolved, beside GROUP BY too (an array element path there is still refused, as in every key).
-
-One query accepts at most 13,106 named-window definitions. Parsing and direct AST validation enforce the map bound before reading or traversing another definition; each definition retains the 64-expression `PARTITION BY` and 64-field `ORDER BY` limits.
-
-## Examples
+`<window>` is what an inline `OVER (...)` holds: its `PARTITION BY`, its `ORDER BY` and its frame.
 
 ```sql
--- Sequence each customer's orders by date.
-FROM [Sales].[Orders]
-SELECT [Customer], [Date], [Amount],
-       ROW_NUMBER() OVER (PARTITION BY [Customer] ORDER BY [Date] ASC) AS [Seq];
-
--- Top three orders per region by amount.
-FROM [Sales].[Orders]
-SELECT [Region], [OrderId], [Amount],
-       RANK() OVER (PARTITION BY [Region] ORDER BY [Amount] DESC) AS [Rank];
--- (filter to Rank <= 3 in the application or a CTE)
-
--- Per-customer running total.
-FROM [Sales].[Orders]
-SELECT [Customer], [Date], [Amount],
-       SUM([Amount]) OVER (PARTITION BY [Customer] ORDER BY [Date] ASC) AS [RunningTotal];
-
--- Three-row centred moving average.
-FROM [Sales].[Orders]
-SELECT [Date], [Amount],
-       AVG([Amount]) OVER (
-         ORDER BY [Date] ASC
-         ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS [Smoothed];
-
--- Lag with a default for the first row of each partition.
-FROM [Sales].[Orders]
-SELECT [Customer], [Date], [Amount],
-       LAG([Amount], 1, 0) OVER (PARTITION BY [Customer] ORDER BY [Date] ASC) AS [Prev];
-
--- Quartile bucket per region.
-FROM [Sales].[Orders]
-SELECT [Region], [OrderId], [Amount],
-       NTILE(4) OVER (PARTITION BY [Region] ORDER BY [Amount] ASC) AS [Quartile];
-
--- Range-frame: include all orders with the same date as the current row.
-FROM [Sales].[Orders]
-SELECT [Date], [Amount],
-       SUM([Amount]) OVER (
-         ORDER BY [Date] ASC
-         RANGE BETWEEN CURRENT ROW AND CURRENT ROW) AS [SameDayTotal];
-
--- GROUPS frame: spans the surrounding peer-groups by ORDER BY tuple.
--- Useful when ties on the ORDER BY column should be treated as a single
--- "step" rather than counted individually.
-FROM [Sales].[Orders]
-SELECT [Date], [Amount],
-       COUNT(*) OVER (
-         ORDER BY [Date] ASC
-         GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS [AdjacentDays];
-
--- FILTER (WHERE …) — per-aggregate row gate at the window position.
-FROM [Sales].[Orders]
-SELECT [Customer], [Date], [Amount],
-       SUM([Amount]) FILTER (WHERE [Status] = 'paid')
-         OVER (PARTITION BY [Customer] ORDER BY [Date] ASC) AS [PaidRunningTotal];
-
--- PERCENTILE_CONT — median order amount per region.
-FROM [Sales].[Orders]
-SELECT [Region], [Amount],
-       PERCENTILE_CONT(0.5) OVER (PARTITION BY [Region] ORDER BY [Amount] ASC) AS [Median];
+FROM [Shop].[Products]
+ORDER BY [Price]
+SELECT [Sku], ROW_NUMBER() OVER [w] AS [Position], SUM([Price]) OVER [w] AS [Running]
+WINDOW [w] AS (ORDER BY [Price]);
 ```
 
-## Composability
+Returns:
 
-Static EXPLAIN and nested result-schema discovery validate window shape, partition/order fields, numeric RANGE keys, literal offset/bucket arguments, and percentile ranked types through the same schema checks as execution. They do not evaluate a percentile probability expression to plan the query. Its value is validated when the statement executes, before publishing rows.
+| Sku | Position | Running |
+|---|---|---|
+| 'HOM-3002' | 1 | 290 |
+| 'CMP-1102' | 2 | 980 |
+| 'CMP-1101' | 3 | 2470 |
+| 'ELE-2001' | 4 | 4960 |
 
-Window projections run directly over JOIN and APPLY results. Partition and ordering keys resolve against the merged relations; the final query SKIP/LIMIT runs after window evaluation. A CTE may name the intermediate result for reuse.
+- A window's name compares without regard to case and is unique in its query. Its definition is a whole `OVER` body, including a frame.
+- `OVER [w]` reads the definition as an inline `OVER` body would be read. A definition no `OVER` names is never read, so the fields its keys name are not resolved, also beside `GROUP BY`, while an array element path there still fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+- A query holds at most 13,106 named windows, each with the limits of an inline window.
 
-- Window functions live alongside plain field projections in the same SELECT list.
-- `WHERE` filters are applied **before** the window is computed — partitions only see rows that survived `WHERE`.
-- `ORDER BY` at the query level is independent of the window's internal `ORDER BY`. The query's ordering is applied last.
-- `SKIP` / `LIMIT` are applied **after** the window is computed, over the full `WHERE` result — the SQL evaluation order (windowed SELECT → ORDER BY → LIMIT). A window function therefore sees every matching row even on a paginated query: `ROW_NUMBER()` keeps counting across page boundaries, and `COUNT(*) OVER ()` reports the whole-result size, not the page size.
+<a id="composability"></a>
 
-### Single-pass page total
+## Windows and paging
 
-Because the window spans the full result, `COUNT(*) OVER ()` (empty `OVER`) emits the grand total on every row — so one query returns both a page of rows and the total count without a second counting scan:
+<a id="single-pass-page-total"></a>
 
-```sql
--- Page 3 (rows 20–29) plus the total result size on each row.
-FROM [Shop].[Orders]
-WHERE [Status] = 'open'
-ORDER BY [Placed] DESC
-SKIP 20 LIMIT 10
-SELECT [OrderId], [Placed], COUNT(*) OVER () AS [Total];
-```
-
-(The typed client's `QueryPageAsync` reaches the same single-pass total for the statement without its `SKIP` and `LIMIT`: it asks for the page and the total count with the request ([request options](connecting.md#request-options)), and the engine counts the statement's rows in the pass that keeps the page's; `COUNT(*) OVER ()` is the plain-MQL equivalent.)
-
-## Streaming vs buffered evaluation
-
-The planner picks the cheapest evaluation strategy per window spec. `EXPLAIN ANALYZE.StreamingMode` reports streaming versus buffered result delivery, while the per-stage breakdown names the window stage (`WindowStreaming`, `WindowLookahead` or `WindowBufferedPartition`); a `BufferedAll` window adds no stage row:
-
-- **Streaming** — partition by `ORDER BY` matches the query's output order and each row can be emitted immediately; state is O(1) or bounded by a preceding-row frame. Positive-offset `LAG` history is admission-accounted as `StreamingState`; bounded aggregate value rings use the same lifecycle and release with the result iterator.
-- **Lookahead streaming (`WindowLookahead` stage)** — positive `LEAD` / `FOLLOWING` needs future rows before emission. The in-memory ring is admission-accounted as `StreamingState` and releases retained entries as they become ready. An explicit LEAD default has a separately accounted value ring; result delivery remains `Streaming`.
-- **BufferedPartition** — the input is partitioned but the frame needs the whole partition before first emit (e.g. `UNBOUNDED FOLLOWING`, `NTILE`, `PERCENT_RANK`, `CUME_DIST`). Raw rows use authenticated spillable replay. Decoded evaluator state is capped as described above and can terminate lazy consumption with `RESOURCE_PRESSURE`.
-- **BufferedAll** — the window's `(PARTITION BY, ORDER BY)` does not align with the query's ordering, so the executor sorts the full input before walking. Its random-access batch cannot spill safely and fails before publishing rows when it exceeds `EngineOptions.MaxInMemoryStreamingState`. A separate decoded-state owner uses the same local cap for window result vectors, cached row contexts, ordering arrays, scalar-subquery input vectors, and partition scratch state. Shared string, byte-array, vector, and boxed GUID payloads are counted by object identity. Scratch payloads release between partitions; values retained in results remain accounted through output construction or lazy consumption. Exceeding this estimate raises `RESOURCE_PRESSURE`, even when source rows fit.
-
-Buffered ordering observes statement cancellation during ordering-index preparation, every row-context lookup, and every native comparison. Empty and short inputs also check at phase boundaries. Deferred scalar-subquery windows combine statement and consumer cancellation before preparing their ordering. Cancelled preparation releases decoded-state admission and preserves the canonical `Cancellation` / `CANCELLED` outcome and operator attribution; see [statement cancellation](cancellation.md).
-
-Buffered `ROWS`, `GROUPS`, and `RANGE` aggregates share moving-frame state when nonempty frame boundaries advance monotonically and there is no exclusion. `SUM`, `AVG`, and `COUNT` use inverse transitions; `MIN` and `MAX` use a monotonic deque. Exclusions and retreating boundaries retain row-dependent evaluation; unstable floating-point or overflowing checked transitions rebuild the active frame in order.
-
-For a computed window over a polymorphic collection, the executor must first preserve the subtype envelope and rebuild a typed union row. Streaming and partition-buffered plans replay that source from bounded authenticated spill state. A `BufferedAll` plan needs random access to the complete rebuilt union; if the source exceeds `MaxInMemoryStreamingState`, the statement fails before returning rows with `RESOURCE_PRESSURE`. Add a query `ORDER BY` compatible with every window's `PARTITION BY` / `ORDER BY`, raise the cap, or reduce the input.
-
-Add a covering `ORDER BY` to your query to avoid a full-input sort on large data. Over a derived, CTE, or view source the mode depends only on that ORDER BY and the window specs, not on whether the producer's rows arrive lazily or, because they fit the cap, as one resident result. For `WindowLookahead`, peak retained rows are governed by the largest forward offset even when input order is already covered.
-
-## See also
-
-- [Aggregation](aggregation.md) — `GROUP BY`, `HAVING`, the same aggregate functions used outside `OVER`.
-- [Basic queries](queries.md) — `WHERE`, `ORDER BY`, `SELECT`.
-
-## Detailed syntax and execution
-
-
-<a id="syntax-window-functions"></a>
-
-### Window functions
+`COUNT(*) OVER ()` counts every row `WHERE` keeps, since windows run before `SKIP` and `LIMIT`, so one query returns a page and the total:
 
 ```sql
 FROM [Shop].[Orders]
-SELECT [Id], [Region], [PlacedAt],
-       ROW_NUMBER() OVER (PARTITION BY [Region] ORDER BY [PlacedAt]) AS [Rn],
-       SUM([Total]) OVER (PARTITION BY [Region] ORDER BY [PlacedAt]
-                          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS [Running];
+ORDER BY [PlacedAt] DESC
+SKIP 1
+LIMIT 2
+SELECT [CustomerId], [PlacedAt], COUNT(*) OVER () AS [Total],
+       ROW_NUMBER() OVER (ORDER BY [PlacedAt] DESC) AS [Position];
 ```
 
-Functions: `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `LAG`, `LEAD`, `NTILE`, `PERCENT_RANK`, `CUME_DIST`, `PERCENTILE_CONT(p)`, `PERCENTILE_DISC(p)`, plus aggregates (`SUM` / `AVG` / `MIN` / `MAX` / `COUNT`) used with `OVER (...)`.
+Returns:
 
-Window projections run directly over JOIN and APPLY results. Partition and ordering keys resolve against the merged relations; the final query SKIP/LIMIT runs after window evaluation. A CTE may name the intermediate result for reuse. A WHERE with `EXISTS`, `IN` or scalar subqueries filters the FROM input before the window runs; the projection keeps the input's column declarations.
+| CustomerId | PlacedAt | Total | Position |
+|---|---|---|---|
+| 1 | '2026-03-18T08:05:00Z' | 4 | 2 |
+| 2 | '2026-03-10T14:40:00Z' | 4 | 3 |
 
-Without a window-local `ORDER BY`, `ROW_NUMBER()` numbers rows in arrival order within each partition. Rows whose complete window-order tuples are equal also retain arrival order; add another ordering key when ties need a different order.
+A request can also ask for the total count beside a page of a statement's result, and the engine counts it in the pass that keeps the page ([request options](connecting.md#request-options)).
 
-ARRAY and VECTOR partition keys use equality grouping: complete array payloads and vector components, including equal signed zeros. NULL remains separate from present values. ARRAY and VECTOR window ordering keys reject before publication, including empty/all-NULL input and static EXPLAIN; use an explicitly projected scalar key to define order.
+<a id="streaming-vs-buffered-evaluation"></a>
 
-Arity is exact: `ROW_NUMBER` / `RANK` / `DENSE_RANK` / `PERCENT_RANK` / `CUME_DIST` take zero arguments; `NTILE` / `PERCENTILE_CONT` / `PERCENTILE_DISC` / `SUM` / `AVG` / `MIN` / `MAX` take one; `LAG` / `LEAD` take one to three; `COUNT` takes `*` or one expression. `COUNT()` and every excess-argument form are rejected by both parsed MQL and direct programmatic evaluation; arguments are never silently ignored.
+## Memory and plans
 
-`SUM` and `AVG` reject known nonnumeric field arguments before publication, including empty/all-NULL input and static EXPLAIN. Explicit numeric casts are supported; callbacks with an unknown return type keep contribution-time checks.
+A window streams its rows when the query's `ORDER BY` already orders them by its `PARTITION BY` and `ORDER BY`, and holds rows in memory otherwise. Add such an `ORDER BY` to a large query to avoid sorting its whole input.
 
-For `PERCENTILE_CONT` / `PERCENTILE_DISC`, `p` is a row-independent, finite numeric expression in `[0,1]`. Bool / String do not coerce; wrap a deliberate conversion in `CAST(... AS FLOAT64)` / `TO_DOUBLE(...)`. NaN, infinities, NULL, out-of-range values, and field-dependent probabilities error before a result stream is published on every plan.
+| How a window runs | When | Stage in `EXPLAIN ANALYZE` |
+|---|---|---|
+| Streaming | The rows arrive in the window's order and each row's value is known when it arrives. | `WindowStreaming` |
+| Lookahead | A `LEAD` or a frame that ends `n FOLLOWING` waits for later rows. | `WindowLookahead` |
+| One partition at a time | The value needs the whole partition, as for `UNBOUNDED FOLLOWING`, `NTILE`, `PERCENT_RANK` and `CUME_DIST`. | `WindowBufferedPartition` |
+| The whole input | The window's order differs from the query's, so the whole input is sorted first. | None |
 
-`PERCENTILE_CONT` additionally requires its single `ORDER BY` field to have a numeric schema type and always returns `FLOAT64`; numeric-looking String and Bool fields do not coerce. Its interpolation is overflow-safe for finite opposite-sign Float64 endpoints. `PERCENTILE_DISC` accepts any sortable scalar field and returns the exact selected value in that field's type. Object, Array, and Vector fields are not sortable percentile inputs and reject before publication, including for empty/all-NULL data and static EXPLAIN.
+- `EXPLAIN ANALYZE`'s `StreamingMode` says only whether the result streams to the client, never how a window runs ([EXPLAIN](explain.md)).
+- A statement's window state counts against the engine's in-memory query state limit, 64 MiB by default ([limits](../configuration.md#limits-and-background-work)), which the standalone server keeps at its default. State past it fails with [`RESOURCE_PRESSURE`](errors.md#resource_pressure), before any row is returned or while the rows stream.
+- A window that holds one partition at a time spills the partition's rows to disk, while the values it computes from them stay in memory and count against the limit. A function whose state does not grow per row, such as `NTILE`, runs over a partition of any size.
+- A window over the whole input keeps the input in memory and fails with [`RESOURCE_PRESSURE`](errors.md#resource_pressure) before any row is returned when it passes the limit, also when the rows fit but the values computed from them do not. A polymorphic source counts its rows rebuilt with every subtype's fields.
+- `LAG` with offset `n` keeps the `n` rows before, and `LEAD` with offset `n`, or a frame that ends `n FOLLOWING`, keeps the `n + 1` rows ahead, also when the rows arrive in order. Memory grows with the offset, so prefer a join to a huge offset.
+- A frame from `n PRECEDING` to `m FOLLOWING` keeps at most `n + m + 1` values. Moving frames reuse their work as they move, except where `EXCLUDE` or a bound that moves back needs each frame read again.
+- A window over a derived table, a `WITH` query or a view runs as its `ORDER BY` and windows decide, whether its input arrives row by row or at once.
+- Cancellation stops a window while it sorts and compares, also over a short input, and the statement fails with [`CANCELLED`](errors.md#cancelled) ([statement cancellation](cancellation.md)).
+- `EXPLAIN` and a nested query's schema check the window's shape, keys, range keys, literal arguments and ranked types without running it, and a percentile's `p` when the statement runs, before any row is returned.
 
-Aggregate-over-window and ordered-set aggregates accept a SQL:2003 `FILTER (WHERE …)` suffix that gates which rows feed the accumulator — siblings in the SELECT list see the unfiltered row stream:
-```sql
-SUM([Amount]) FILTER (WHERE [Status] = 'paid') OVER (PARTITION BY [Customer] ORDER BY [Date])
-```
-
-Window FILTER fields, bound parameters, scalar function names and argument counts are checked before results are published, including empty inputs. EXPLAIN and nested-query discovery perform these checks without calling the functions. Stored-view checks defer parameter values until execution. A registered function's undeclared return type is checked for BOOL/NULL when its filter value is evaluated.
-
-The parser rejects FILTER on ranking / offset functions. FILTER predicates are row-resolved: a path through a polymorphic Object or ARRAY OBJECT uses the active subtype's value and field type for each row or element, never a sibling subtype's declaration.
-
-`NTILE`'s bucket count and `LAG` / `LEAD`'s offset must be constant literals — a field ref or expression errors on every plan (the `default` arg of `LAG` / `LEAD` may be any expression). The literal must be an exact finite numeric integer in Int64 range: `2` and `2.0` accept; `2.9`, `TRUE`, and `'2'` reject rather than truncating or coercing. Offsets additionally fit Int32 and are non-negative; bucket counts fit Int32 and are positive. If an NTILE bucket count exceeds the partition size, rows occupy buckets `1..row_count` and trailing buckets are unused; streaming and buffered plans return the same result even at Int32.MaxValue. Every field in `PARTITION BY` / `ORDER BY` inside `OVER` must exist in the source schema — a typo is a loud error, never a silent all-peers / one-partition evaluation. Each window `PARTITION BY` and window-local `ORDER BY` accepts at most 64 expressions or fields respectively, including inside named `WINDOW` definitions. One `SELECT` may project at most 64 window-function expressions.
-
-`LAG` / `LEAD` result typing includes both the value and optional default arms. Compatible numerics promote to a common numeric type; mixed or uncertain kinds use a stable `STRING` wire schema so a partition-boundary default cannot be truncated or replaced with NULL. An explicit `NULL` default is type-neutral and preserves the value arm's nominal type; an explicitly cast NULL contributes its cast target type.
-
-Object/Array offset results preserve a complete common decoding schema across all value/default expression arms. Incompatible layouts or reference metadata use base64 `STRING` output. This applies to ordinary projections, wildcard `REPLACE`, joined results, and schema-only discovery.
-
-Vector offset results likewise require one common valid dimension, including literal and parameter arms. Otherwise they use `STRING` with invariant, round-trip bracketed component text for selected vectors.
-
-Window `MIN` and `MAX` also preserve proven complete Object/Array/Vector argument layouts, including for empty/all-NULL inputs and schema-only discovery. Unproven structured layouts use `STRING`; standalone vector literals and parameters retain nominal `STRING` typing. Scalar pins remain logical IDs, while whole pinned arrays retain their stored frames.
-
-Array and Vector extrema use the grouped order in every window execution mode: unsigned stored bytes for Arrays, numeric components for Vectors; NULL inputs do not contribute.
-
-Positive-offset `LAG` retains at most `min(offset, partition size)` preceding values while continuing to emit each row immediately. Its circular backing capacity and growth are charged to the statement's engine-wide `StreamingState` admission reservation and release on drain, cancellation, error, or early result disposal.
-
-Positive `LEAD` and `ROWS ... m FOLLOWING` delay emission and retain at most `min(maxForwardOffset + 1, partition size)` source rows. The lookahead ring (initial slots, retained row/value arrays, and growth) is charged to the statement's engine-wide `StreamingState` admission reservation and releases on drain, cancellation, error, or early result disposal. Disposal also drops the ring's backing-array reference. When `LEAD` has an explicit default, up to `min(offset, partition size)` evaluated defaults are retained in a separate admission-accounted circular value ring whose capacity and growth reservation is released on the same terminal paths. At exact capacity, rotation reuses the oldest slot instead of growing beyond the requested offset. Memory still scales with the requested forward offset.
-
-A streaming bounded aggregate over `ROWS n PRECEDING` through `m FOLLOWING` retains at most `min(n + m + 1, partition size)` positioned values. The circular entry array and its growth are independently admission-accounted as `StreamingState` and release on drain, cancellation, error, or early result disposal. `MIN` and `MAX` additionally account their monotonic extrema deque; `SUM`, `AVG`, and `COUNT` do not allocate extrema-only state in either streaming or buffered monotonic-frame evaluation. Buffered `RANK` / `DENSE_RANK` / `PERCENT_RANK` scan with two reusable ORDER BY tuples and retain one integer length per peer run, deriving ranks during emit; they allocate neither a key array nor an eight-byte rank per row. Buffered `CUME_DIST` scans adjacent peers in the already ordered partition, retaining two reusable key tuples plus one integer length per peer run and deriving cumulative upper bounds during emit; it does not retain or re-sort every row's ORDER BY tuple. Buffered `PERCENTILE_CONT(0|1)` and `PERCENTILE_DISC(0|1)` retain only the first/last filtered non-NULL ranked value respectively; only interior probabilities retain the full filtered rank set needed for selection or interpolation. Buffered aggregate peer/group maps exist only for semantics that use them: `RANGE`, `GROUPS`, and `EXCLUDE GROUP/TIES`; plain `ROWS`, `EXCLUDE CURRENT ROW`, and whole-partition aggregates do not allocate those maps or ORDER BY snapshots. Single-key peer/range frames retain scalar ORDER BY values; only multi-key peer semantics allocate per-row key tuples. The partition-streaming evaluator resolves frame bounds as it consumes them; the full-input evaluator may retain per-row bound and coverage arrays because its complete input is already resident for random access. Unfiltered buffered aggregates also retain no per-row filter-verdict list. Whole-partition buffered aggregates retain one output value instead of a copy per row. `COUNT(*)` and `COUNT(expr)` maintain one counter and retain no per-row value, filter-verdict, peer, or output lists, including when an aggregate `FILTER` is present. Buffered LAG/LEAD retain only the first/last `min(offset, partition size)` defaults that can be emitted; offset zero owns no default history.
-
-Window execution uses window-local `Streaming`, `BufferedPartition`, and `BufferedAll` shapes. These are not the root `EXPLAIN ANALYZE.StreamingMode`, which reports only lazy (`Streaming`) versus eager (`Buffered`) result delivery. `BufferedPartition` spills serialized source rows to authenticated replay, but decoded values, peer maps, and per-row results have no safe spill form. Their conservative high-water estimate is admission-accounted and bounded by `MaxInMemoryStreamingState`; exceeding it terminates lazy consumption with `RESOURCE_PRESSURE`. Constant-state shapes such as `NTILE` can continue when only raw row replay spills. `BufferedAll` requires a resident random-access batch and fails before publishing rows if that batch exceeds the cap. Its separate decoded-state owner also uses `MaxInMemoryStreamingState` for result vectors, cached contexts, ordering arrays, resolved scalar-subquery inputs, and partition scratch state. Retained payloads are counted by object identity so a value broadcast to many result rows is charged once. Scratch payloads release between partitions; result payloads remain accounted through output construction or lazy consumption. Source rows fitting the cap does not prove that decoded window state fits; either owner can raise `RESOURCE_PRESSURE`. Buffered `ROWS`, `GROUPS`, and `RANGE` aggregate frames share inverse-transition or monotonic-deque state when boundaries advance monotonically without exclusions. Exclusions, retreating boundaries, unstable floating-point inverse transitions, and overflowing checked transitions preserve their ordered fallback evaluation.
-
-Frames: `ROWS` / `RANGE` / `GROUPS` `BETWEEN <bound> PRECEDING|FOLLOWING AND <bound> PRECEDING|FOLLOWING|CURRENT ROW`, or the single-bound shorthand `ROWS` / `RANGE` / `GROUPS` `<bound>` that ends at `CURRENT ROW`, plus `EXCLUDE NO OTHERS|CURRENT ROW|GROUP|TIES`. `ROWS` counts physical rows; `RANGE` counts ORDER-BY-value distance (peers share a frame); `GROUPS` counts distinct ORDER-BY peer-groups. `GROUPS` requires `ORDER BY`.
-
-Frame offsets are integers in `0..2147483647`. An offset beyond the available `ROWS` / `GROUPS` clamps to the partition edge; it never wraps to the opposite direction. A `RANGE` target beyond an Int64 or Decimal storage endpoint stays mathematically beyond that endpoint rather than wrapping or throwing. Streaming, buffered-partition, and buffered-all plans resolve these boundary frames identically. Decimal fractional boundaries remain exact even when the target cannot be represented at the source value's scale. Floating-point boundaries also retain the exact binary key plus integer offset rather than rounding that sum into a stored key.
-
-**Default frame** — explicit when you write a frame, but otherwise:
-
-| Window shape | Default frame |
-|--------------|---------------|
-| Aggregate (`SUM`/`AVG`/…) **with** `ORDER BY` | `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` (running total; ORDER-BY-tied rows are peers and share the value — spell `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` for strict row-by-row) |
-| Aggregate **without** `ORDER BY` | the **whole partition** |
-| Ranking (`ROW_NUMBER` / `RANK` / `DENSE_RANK`) | frame is ignored — these only consume the ORDER BY |
-| Offset (`LAG` / `LEAD`) | frame is ignored — only the offset matters |
-| `PERCENTILE_CONT` / `PERCENTILE_DISC` | frame is ignored — the percentile is over the whole partition |
-
-`EXCLUDE` modes: `EXCLUDE NO OTHERS` (default — keep the current row), `EXCLUDE CURRENT ROW`, `EXCLUDE GROUP` (drop the current row and its peers), `EXCLUDE TIES` (drop peers but keep the current row). RANGE-frame bounds compare against the ORDER-BY value, not row position — over a numeric key, `RANGE BETWEEN 10 PRECEDING AND CURRENT ROW` frames the rows whose key lies within 10 below the current one. A bound is an integer literal: there is no `INTERVAL` bound, and a temporal key takes no offset ([frames](#frames)).
-
-Named windows: `WINDOW [w] AS (PARTITION BY [X] ORDER BY [Y])` then `OVER [w]` in the SELECT. One query accepts at most 13,106 named-window definitions. Parsing and direct AST validation enforce the map bound before reading or traversing another definition; each definition retains the 64-expression `PARTITION BY` and 64-field `ORDER BY` limits.
-
-`SKIP` / `LIMIT` apply **after** the window is computed over the full `WHERE` result (SQL window-before-LIMIT order), so a window sees every matching row even on a paginated query. `COUNT(*) OVER ()` (empty `OVER`) therefore reports the whole-result size on every row — the single-pass "page rows + grand total" idiom (no second counting scan): `… SKIP 20 LIMIT 10 SELECT [Id], COUNT(*) OVER () AS [Total]`.
-
-See [`windows.md`](windows.md).
-
-## Usage pitfalls
-
+## Common mistakes
 
 <a id="pitfall-window-default-frame-is-range--tied-rows-share-the-running-value"></a>
 
-### Window default frame is RANGE — tied rows share the running value
+### The default frame is RANGE, so ties share a running value
 
-`SUM([X]) OVER (ORDER BY [K])` uses the SQL:2003 default frame `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`: rows tied on `[K]` are peers and ALL get the sum that includes every peer (PostgreSQL parity, deterministic under ties). If you want strict row-by-row running totals, spell `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` — but note which tied row gets which value then depends on physical row order.
+Over the order lines, `SUM([Quantity]) OVER (ORDER BY [Sku])` reads `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, so every line that ties on `[Sku]` gets the sum that includes all of them. Write `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` for a value per row, and order by a unique key so that ties take a fixed order ([the default frame](#default-frames)).
 
 <a id="pitfall-large-forward-windows-retain-rows-until-their-value-is-knowable"></a>
 
-### Large forward windows retain rows until their value is knowable
+### A large forward window keeps rows until their value is known
 
-`LEAD([X], n)` and a `ROWS` frame ending in `n FOLLOWING` cannot emit the current row until the future row arrives. Peak ring occupancy is `min(n + 1, partition size)` even when the input order is covered. Mnemic charges the ring and its growth to `StreamingState` admission and releases it on every result-disposal path, but query memory still scales with `n`; do not use an enormous offset as a substitute for a join.
+`LEAD([Price], n)` and a `ROWS` frame that ends `n FOLLOWING` hold up to `n + 1` rows before they return one, also when the input arrives in order. Memory grows with `n`, so a huge offset is no substitute for a join.
 
 <a id="pitfall-window-frame-offsets-clamp-they-never-wrap"></a>
 
-### Window frame offsets clamp; they never wrap
+### Frame offsets stop at the edge
 
-Frame offsets accept `0..2147483647`. If a `ROWS` / `GROUPS` offset reaches beyond the partition, the bound clamps at the appropriate edge; Int32 arithmetic never turns a huge `FOLLOWING` into `PRECEDING`. `RANGE` targets likewise retain their mathematical order beyond Int64 / Decimal endpoints. All window plans select the same rows at these boundaries. Adding an offset cannot round a Decimal fractional boundary onto a neighbouring row and change its membership. Floating-point addition likewise cannot collapse a positive offset onto the current key. This matters when the key's representable spacing exceeds the requested offset.
+An offset from `0` to `2147483647` that reaches past the partition stops at its edge, so a huge `FOLLOWING` never turns into a `PRECEDING`, and a `RANGE` target past an `INT64` or `DECIMAL` key's range stays beyond it, on every plan.
 
 <a id="pitfall-percentile-probability-is-constant-numeric-and-finite"></a>
 
-### Percentile probability is constant, numeric, and finite
+### A percentile's `p` is a constant, finite number
 
-`PERCENTILE_CONT(p)` / `PERCENTILE_DISC(p)` require a row-independent numeric `p` in `[0,1]`. NaN does not pass the range check, and Bool / String values do not convert implicitly. Bind a numeric parameter or use an explicit `CAST(... AS FLOAT64)` / `TO_DOUBLE(...)`. Invalid values fail before lazy row enumeration, identically under buffered-all and buffered-partition plans.
+`PERCENTILE_CONT(p)` and `PERCENTILE_DISC(p)` take a `p` from 0 to 1 that no row changes. NaN fails the range check with [`INVALID_VALUE`](errors.md#invalid_value), and a `BOOL` or `STRING` never converts and fails with [`TYPE_MISMATCH`](errors.md#type_mismatch): bind a number, or write `CAST(... AS FLOAT64)` or `TO_DOUBLE(...)`. An invalid `p` fails before any row is returned, on every plan.
 
 <a id="pitfall-continuous-percentile-ranks-numeric-fields-only"></a>
 
-### Continuous percentile ranks numeric fields only
+### `PERCENTILE_CONT` ranks numbers only
 
-`PERCENTILE_CONT` requires a numeric `ORDER BY` field. A String such as `'12.5'` and a Bool do not become numbers implicitly; expose an explicitly converted numeric field upstream when that interpretation is intended. `PERCENTILE_DISC` is different: it selects an existing ranked value, so any sortable scalar field is valid and the original field type is preserved. Continuous interpolation does not overflow merely because two legal finite Float64 endpoints have opposite signs and an unrepresentable difference.
+A `STRING` such as `'12.5'` and a `BOOL` never become numbers for `PERCENTILE_CONT`, so compute a numeric field in an enclosing query where you mean that conversion. `PERCENTILE_DISC` picks a value as it is, so any key that sorts works and keeps its type.
 
 <a id="pitfall-explain-validates-ordering-having-and-windows-before-reading-rows"></a>
 
-### EXPLAIN validates ordering, HAVING, and windows before reading rows
+### `EXPLAIN` checks windows before it reads rows
 
-Static planning binds each consumer against its actual input: source/computed columns for ordinary ORDER BY, aggregate output for HAVING, and the window's partition and order schema. Missing sort keys, unbound HAVING parameters, unknown functions, and invalid window shapes fail even when an enclosing input is empty. Planning does not call HAVING functions or evaluate a percentile probability expression; value-dependent checks happen during execution.
+`EXPLAIN` binds each clause against its own input: `ORDER BY` against the source's and computed columns, `HAVING` against the aggregates and a window against its keys. A missing sort key ([`UNKNOWN_FIELD`](errors.md#unknown_field)), an unbound `HAVING` parameter ([`UNKNOWN_PARAMETER`](errors.md#unknown_parameter)), an unknown function in any clause ([`UNKNOWN_FUNCTION`](errors.md#unknown_function)) and an invalid window fail even over an empty input, while `EXPLAIN` calls no `HAVING` function and evaluates no percentile's `p`, which the run checks.
 
 <a id="pitfall-streamingmode-describes-only-root-result-delivery"></a>
 
-### `StreamingMode` describes only root result delivery
+### `StreamingMode` describes the result, not each stage
 
-`EXPLAIN ANALYZE.StreamingMode` describes only root result delivery: `Streaming`, `Buffered`, or `n/a`. Internal stages have their own execution shapes and pressure policies; do not interpret the root field as a promise that every stage is stateless or uses one universal cap.
+`EXPLAIN ANALYZE`'s `StreamingMode` is `Streaming`, `Buffered` or `n/a` for the result the client receives, and promises nothing about a window inside it ([memory and plans](#streaming-vs-buffered-evaluation)). A window over one partition at a time can still fail with [`RESOURCE_PRESSURE`](errors.md#resource_pressure) on a large partition: order the query by the window's keys, use a smaller partition or a bounded frame, or raise the limit.
 
-Windows locally choose `Streaming`, `BufferedPartition`, or `BufferedAll`. `BufferedPartition` can spill serialized source rows, but decoded values, peer maps, and per-row results are capped because they have no safe spill form; an oversized partition can therefore terminate lazy consumption with `RESOURCE_PRESSURE`. `BufferedAll` needs a resident random-access batch and fails before publishing rows when it exceeds `MaxInMemoryStreamingState`. Align query ordering with the window keys when possible, reduce partition/input cardinality, choose a bounded-state window shape, or raise the cap.
+## See also
+
+- [Aggregation](aggregation.md) — `GROUP BY`, `HAVING` and the aggregates outside `OVER`
+- [Functions and operators](functions.md) — every window function with an example
+- [Queries](queries.md) — `WHERE`, `ORDER BY` and `SELECT`
+- [EXPLAIN](explain.md) — the stages a window shows

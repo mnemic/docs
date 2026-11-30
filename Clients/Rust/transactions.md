@@ -1,0 +1,414 @@
+# Transactions
+
+Run several statements as one transaction, which the client runs again when another transaction wrote the same data first.
+
+These examples run on the sample database your [README](README.md#the-examples-collections) created.
+
+## Run a transaction
+
+`transaction` runs an async closure's statements as one transaction. It commits when the closure returns `Ok`, rolls back when it returns `Err`, and runs the closure again when the transaction collides with another. This one places an order with one line and takes the line off the product's stock:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::{Connection, TransactionOptions, Uuid, mql};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let shop = Connection::connect(&env::var("MNEMIC_URL")?).await?;
+
+    let (customer, sku, quantity) = (2, "CMP-1102", 1);
+    let order = shop
+        .transaction(
+            TransactionOptions::default(),
+            async |tx| -> mnemic::Result<Uuid> {
+                let placed = tx
+                    .execute(mql!(
+                        "INSERT INTO [Shop].[Orders] ([CustomerId]: {customer})
+                         RETURNING [Id]"
+                    ))
+                    .await?;
+                let order: Uuid = placed.rows()[0].get("Id")?;
+                tx.execute(mql!(
+                    "INSERT INTO [Shop].[Lines]
+                     ([OrderId]: {order}, [Sku]: {sku},
+                      [Quantity]: {quantity}, [UnitPrice]: 690)"
+                ))
+                .await?;
+                tx.execute(mql!(
+                    "UPDATE [Shop].[Products]
+                     SET ([Stock]: [Stock] - {quantity})
+                     WHERE [Sku] = {sku}"
+                ))
+                .await?;
+                Ok(order)
+            },
+        )
+        .await?;
+
+    let lines = shop
+        .execute(mql!(
+            "FROM [Shop].[Lines]
+             WHERE [OrderId] = {order}
+             SELECT [Sku], [Quantity]"
+        ))
+        .await?;
+    for line in lines.rows() {
+        println!(
+            "placed: {} x{}",
+            line.get::<String>("Sku")?,
+            line.get::<i32>("Quantity")?
+        );
+    }
+
+    // Cancel the order, which puts the mouse back in stock.
+    shop.batch([
+        mql!(
+            "DELETE FROM [Shop].[Lines]
+             WHERE [OrderId] = {order}"
+        ),
+        mql!(
+            "DELETE FROM [Shop].[Orders]
+             WHERE [Id] = {order}"
+        ),
+        mql!(
+            "UPDATE [Shop].[Products]
+             SET ([Stock]: [Stock] + {quantity})
+             WHERE [Sku] = {sku}"
+        ),
+    ])
+    .await?;
+    shop.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+placed: CMP-1102 x1
+```
+
+The server gives each order a fresh `Id`, which `RETURNING` hands back, so the program places a new order each time it runs. Its last statements cancel the order as one [batch](#batches), so the sample stays as your README made it. Every program on this page puts back what it changes.
+
+## When transactions collide
+
+Two transactions that write the same data at once cannot both commit: the second is refused with an error of class `Conflict`, such as [`TX_CONFLICT_FWW`](../../MqlReference/errors.md#tx_conflict_fww). The client then rolls the attempt back and runs the whole closure again, so the closure decides afresh on every run. One failure decides each attempt:
+
+| The failure that decides | What `transaction` does |
+|---|---|
+| None: the closure returned `Ok` and `COMMIT` succeeded | Returns the closure's value. |
+| An error of class `Conflict`, `Transient` or `ResourcePressure`, which `is_retryable()` reports | Runs the closure again after a short random wait, up to 5 attempts by default, and then returns the last failure. |
+| The connection ending before `COMMIT` was written, including a `SESSION_TERMINATED` notice | On a pool, runs the closure again on a new lease. On a connection, returns the `Error::Connection` or the `Error::Server`. |
+| Any other error, including one of the program's own type | Rolls back and returns it. |
+| The connection ending after `COMMIT` was written and before its answer | Returns the `Error::Connection`. The outcome is unknown, since the transaction may have committed, so nothing runs again. |
+| A `ROLLBACK` that fails after a failed attempt | Closes the connection and returns an `Error::RollbackFailed`, whose `failure()` is the attempt's and `rollback()` the rollback's. |
+
+Every Mnemic client retries by this rule ([retrying transactions](../conventions.md#retrying-transactions)). A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `transaction` runs again.
+
+The closure may run more than once, so read what it decides on inside the transaction and set what it hands back afresh on every run. Leave effects outside the database, such as sending an email, until `transaction` returned. `TransactionOptions` chooses the isolation and how often and how long the client waits between attempts:
+
+```rust title="src/main.rs"
+use std::env;
+use std::time::Duration;
+
+use mnemic::{Connection, Isolation, RetryPolicy, TransactionOptions, mql};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let shop = Connection::connect(&env::var("MNEMIC_URL")?).await?;
+
+    let options = TransactionOptions::default()
+        .with_isolation(Isolation::Serializable)
+        .with_retry(
+            RetryPolicy::default()
+                .with_max_attempts(10)
+                .with_initial_delay(Duration::from_millis(20))
+                .with_max_delay(Duration::from_millis(500)),
+        );
+    let sku = "CMP-1101";
+    let reserved = shop
+        .transaction(options, async |tx| -> mnemic::Result<bool> {
+            let read = tx
+                .execute(mql!(
+                    "FROM [Shop].[Products]
+                     WHERE [Sku] = {sku}
+                     SELECT [Stock]"
+                ))
+                .await?;
+            let stock: i32 = read.rows()[0].get("Stock")?;
+            if stock < 1 {
+                return Ok(false);
+            }
+            let left = stock - 1;
+            tx.execute(mql!(
+                "UPDATE [Shop].[Products]
+                 SET ([Stock]: {left})
+                 WHERE [Sku] = {sku}"
+            ))
+            .await?;
+            Ok(true)
+        })
+        .await?;
+    println!("reserved one keyboard: {reserved}");
+
+    // Give the keyboard back to the stock.
+    if reserved {
+        shop.execute(mql!(
+            "UPDATE [Shop].[Products]
+             SET ([Stock]: [Stock] + 1)
+             WHERE [Sku] = {sku}"
+        ))
+        .await?;
+    }
+    shop.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+reserved one keyboard: true
+```
+
+### Details
+
+- `Isolation::Default` begins the transaction at the default, `SNAPSHOT` on every engine ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), `Isolation::Snapshot` names `SNAPSHOT`, and `Isolation::Serializable` asks for serializable isolation. A serializable `COMMIT` can also fail with a `Conflict`, which a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
+- A `RetryPolicy` waits a random time up to its initial delay, 20 ms by default, after the first failed attempt. The ceiling doubles after each attempt up to its maximum delay, 1 second by default.
+- Its attempts, 5 by default, count the first run, so `with_max_attempts(1)` runs the closure once.
+- The first failure of a statement the closure sent decides, handled or not, since a statement that fails makes the transaction abort-only. A closure that handles a `Conflict` and returns its own error still runs again. Where no statement failed, the failure of `BEGIN TRANSACTION`, of the closure or of `COMMIT` decides.
+- First is by the order the statements were sent. A query whose rows end in a `Conflict` decides before a statement sent after it, also when the closure reads the rows only after that statement failed, or never reads them.
+- A statement the client refuses before sending it reached no session and aborts nothing. One refused for what it holds, such as a value it cannot bind, is the closure's own failure when the closure returns it. One refused because the connection had ended decides as the end of the connection when the closure returns it.
+- The closure's error type is your own: any type that holds no borrow, converts from `mnemic::Error` and converts into a boxed error, such as `mnemic::Error` or a `Box<dyn std::error::Error + Send + Sync>`.
+- The client reads the closure's error when it is a `mnemic::Error` or a boxed error that holds one. So a `Conflict` the closure meets on another connection and returns runs it again too. An error of another type, such as an enum of your own, runs nothing again, whatever it holds.
+- A statement whose future or rows the closure drops keeps the transaction from committing once it was written. One that still waited to be written is withdrawn and never sent.
+- The client ends a failed attempt with `ROLLBACK` only while the session holds the transaction, as the answer it read last reports ([session state](../../Protocol/requests.md#session-state)). A refused `COMMIT` already ended the transaction, and a session that ended rolled it back.
+- `ROLLBACK_CLEANUP_FAILED` from any statement of the attempt stops it, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
+- Dropping the future of `transaction` stops it, and rolls back the transaction it was in.
+- On a connection, every statement other tasks send on it meanwhile belongs to the transaction. `mnemic::blocking::Connection::transaction` takes a closure that returns its result directly.
+
+## A transaction step by step
+
+`begin` begins a transaction at the server's default isolation, `begin_with(isolation)` one of an `Isolation`, and `commit` and `rollback` end it. Nothing runs again:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::Connection;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let shop = Connection::connect(&env::var("MNEMIC_URL")?).await?;
+
+    let tx = shop.begin().await?;
+    println!("began a transaction: {}", tx.id().is_some());
+    tx.execute(
+        "UPDATE [Shop].[Products]
+         SET ([Stock]: [Stock] + 5)
+         WHERE [Sku] = 'HOM-3002'",
+    )
+    .await?;
+    tx.commit().await?;
+
+    let tx = shop.begin().await?;
+    let again = tx.execute(
+        "INSERT INTO [Shop].[Products]
+           ([Sku]: 'ELE-2001', [Name]: 'Again', [Price]: 1, [Stock]: 1)",
+    );
+    println!("{}", again.await.unwrap_err().code().unwrap_or_default());
+    println!(
+        "{}",
+        tx.commit().await.unwrap_err().code().unwrap_or_default()
+    );
+
+    // Take the five mugs off the stock again.
+    shop.execute(
+        "UPDATE [Shop].[Products]
+         SET ([Stock]: [Stock] - 5)
+         WHERE [Sku] = 'HOM-3002'",
+    )
+    .await?;
+    shop.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+began a transaction: true
+UNIQUE_VIOLATION
+UNIQUE_VIOLATION
+```
+
+- The transaction's statements are sent only behind its successful `BEGIN`.
+- `commit` sends `COMMIT` only once every statement succeeded. After a failed statement it rolls back instead and returns that failure.
+- When the `ROLLBACK` it writes there, or after a `COMMIT` that failed, fails too, it closes the connection and returns an `Error::RollbackFailed`, as `transaction` does.
+- `commit` and `rollback` consume the transaction, so nothing is sent on it once it ended, and a transaction dropped while open is rolled back.
+- `query` returns its rows as they stream. The transaction commits only once they were read to their end, and rows dropped before that keep it from committing.
+- A lease's `begin` and `begin_with` return a transaction that borrows the lease ([the pool](pooling.md#leasing-a-connection)).
+
+## Batches
+
+`batch` runs a list of statements as one transaction in about three round trips: `BEGIN TRANSACTION` and its answer, then every statement sent at once, then `COMMIT` once every one of them succeeded. Each statement is anything a `Statement` is made from, text or `mql!`:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::{BatchStep, Connection, Error, mql};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let shop = Connection::connect(&env::var("MNEMIC_URL")?).await?;
+
+    let (more, sku) = (10, "CMP-1102");
+    let outcomes = shop
+        .batch([
+            mql!(
+                "INSERT INTO [Shop].[Products]
+                   ([Sku]: 'CAB-0001', [Name]: 'USB-C cable', [Price]: 99, [Stock]: 100)
+                 ON CONFLICT DO NOTHING"
+            ),
+            mql!(
+                "UPDATE [Shop].[Products]
+                 SET ([Stock]: [Stock] + {more})
+                 WHERE [Sku] = {sku}"
+            ),
+        ])
+        .await?;
+    println!("{} statements committed together", outcomes.len());
+
+    let stopped = shop
+        .batch([
+            "INSERT INTO [Shop].[Products]
+               ([Sku]: 'CAB-0003', [Name]: 'Adapter', [Price]: 59, [Stock]: 5)",
+            "INSERT INTO [Shop].[Products]
+               ([Sku]: 'ELE-2001', [Name]: 'Again', [Price]: 1, [Stock]: 1)",
+        ])
+        .await;
+    if let Err(error) = &stopped
+        && let Error::Batch(batch) = error
+        && let BatchStep::Statement(at) = batch.step()
+    {
+        println!(
+            "statement {at} failed, so nothing committed: {:?}",
+            error.code()
+        );
+    }
+
+    // Take the cable and the mice off again, in one batch too.
+    shop.batch([
+        mql!(
+            "DELETE FROM [Shop].[Products]
+             WHERE [Sku] = 'CAB-0001'"
+        ),
+        mql!(
+            "UPDATE [Shop].[Products]
+             SET ([Stock]: [Stock] - {more})
+             WHERE [Sku] = {sku}"
+        ),
+    ])
+    .await?;
+    shop.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+2 statements committed together
+statement 1 failed, so nothing committed: Some("UNIQUE_VIOLATION")
+```
+
+- Every statement is checked before anything is sent. The first statement that fails stops the batch: the client cancels the statements still unanswered, rolls the transaction back and returns an `Error::Batch`.
+- Its `step()` is `BatchStep::Statement` with the failing statement's position, `BatchStep::Begin` when `BEGIN TRANSACTION` failed or `BatchStep::Commit` when `COMMIT` did. Its `outcomes()` hold the answers before it, and its `error()` is the failure, which `code()` and `class()` read through.
+- A batch does not run again on its own, and `batch_with` takes its `Isolation`.
+- An empty batch returns an empty `Vec` and sends nothing, not even its `BEGIN TRANSACTION`.
+
+## Distributed transactions
+
+A transaction can span several connections of one user ([distributed transactions](../../MqlReference/transactions.md#distributed-cross-connection-transactions)). `BEGIN TRANSACTION` answers with the transaction's identifier, a GUID, which another connection names in `JOIN TRANSACTION` to run its statements in the same transaction. Only the connection that began it commits it, once for all of them. Each side is a session of its own, so each runs on a connection or a lease of its own:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::{Connection, SessionState, Uuid, mql};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let url = env::var("MNEMIC_URL")?;
+    let creator = Connection::connect(&url).await?;
+    let joiner = Connection::connect(&url).await?;
+
+    let tx = creator.begin().await?;
+    let placed = tx
+        .execute(
+            "INSERT INTO [Shop].[Orders] ([CustomerId]: 2)
+             RETURNING [Id]",
+        )
+        .await?;
+    let order: Uuid = placed.rows()[0].get("Id")?;
+
+    let id = tx.id().expect("BEGIN TRANSACTION names its transaction");
+    let joined = joiner.execute(mql!("JOIN TRANSACTION {id}")).await?;
+    let held = joiner.session_state();
+    println!(
+        "joined: {}, holds it: {}",
+        joined.transaction_id() == Some(id),
+        held.contains(SessionState::JOINED_TRANSACTION)
+    );
+    joiner
+        .execute(
+            "UPDATE [Shop].[Products]
+             SET ([Stock]: [Stock] - 1)
+             WHERE [Sku] = 'CMP-1102'",
+        )
+        .await?;
+
+    tx.commit().await?;
+    joiner.reset().await?;
+    println!("after the reset: {}", joiner.holds_session_state());
+
+    // Cancel the order, and give the mouse back to the stock.
+    creator
+        .batch([
+            mql!(
+                "DELETE FROM [Shop].[Orders]
+                 WHERE [Id] = {order}"
+            ),
+            mql!(
+                "UPDATE [Shop].[Products]
+                 SET ([Stock]: [Stock] + 1)
+                 WHERE [Sku] = 'CMP-1102'"
+            ),
+        ])
+        .await?;
+    joiner.close().await?;
+    creator.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+joined: true, holds it: true
+after the reset: false
+```
+
+- The identifier is how the server names the transaction in `[Mnemic].[Transactions]` and `[Mnemic].[Locks]`, and in the messages of `TX_CONFLICT_SERIALIZABLE` and `DEADLOCK` errors.
+- A `Transaction`'s `id()` returns it, including the one `transaction` hands its closure, whose every attempt is a new transaction with an identifier of its own. `Outcome::transaction_id()` returns it for a `BEGIN TRANSACTION` or a `JOIN TRANSACTION` that `execute` ran.
+- `JOIN TRANSACTION` takes it as a parameter, which a `Uuid` binds as a `GUID`.
+- Only the creator ends the transaction. A joiner's `COMMIT` or `ROLLBACK` is refused with `INVALID_TRANSACTION_STATE`, and a write that fails on a joining connection makes the transaction abort-only for every connection, so the creator's `commit` is refused.
+- Once the creator committed or rolled back, the joiner's next statement fails with `INVALID_TRANSACTION_STATE`, saying which, and the ones after it with `TX_ABORTED`, until the joiner leaves the transaction.
+- `reset()` leaves it, as above, without ending it when the creator has not, and so does giving back a lease that joined one, whose pool resets its connection.
+- A joiner that disconnects leaves the transaction to its creator, and a creator that disconnects rolls it back.
+
+## See also
+
+- [Transactions](../../MqlReference/transactions.md) — isolation levels and what a transaction sees
+- [Client conventions](../conventions.md#retrying-transactions) — the retry rule every client follows
+- [Errors](errors.md) — the variants a transaction fails with
+- [The pool](pooling.md) — transactions on leased connections

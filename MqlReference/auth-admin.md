@@ -1,269 +1,358 @@
-# User and role administration
+# Users and roles
 
-> **In this section** — the MQL surface for managing users, role grants, and the built-in superuser. Everything here runs over the standard `ExecuteMql` opcode — no privileged client paths.
+Create users, grant them roles on a database or on the whole server, and read who may do what.
 
-Authentication is mandatory on every Mnemic server (see [Connecting](connecting.md)). Credentials, roles, grants, role permissions, and audit evidence live in hidden engine-owned master-database catalogs; userland MQL clients never reach them directly. The statements on this page are how operators read and mutate that state.
-
-Every statement on this page runs on a server-level connection, one that names no database (`tcp://host:port/`), as well as on a connection bound to a database. Either way it acts on the master database's user directory; on a server-level connection the master engine runs it.
-
-> **Authorisation.** Every statement on this page requires `MqlPermission.UserAdmin`. Statements without an `ON DATABASE` scope (`CREATE / ALTER / DROP USER`, `CREATE / ALTER / DROP ROLE`, `LIST USERS`, `LIST ROLES`, `LIST AUDIT`, server-wide `GRANT` / `REVOKE`, per-user `LIST GRANTS` and `LIST GRANTS` without scope) require server-wide UserAdmin — `sa` or a server-wide grant of a role with UserAdmin, such as `Owner`. Statements with an `ON DATABASE foo` scope (`GRANT … ON DATABASE foo`, `REVOKE … ON DATABASE foo`, `LIST GRANTS ON DATABASE foo`) require UserAdmin on that specific database — `sa`, a server-wide UserAdmin grant, or a UserAdmin grant on `foo`, such as its `Owner`.
-
-> **Engine role.** Authorization does not override role admission. `LIST` forms are non-mutating and remain available in `ReadOnly` and `Draining`. Every form that changes users, roles, or grants commits independently and requires the engine it runs on to be `Writable` — the bound database's engine, or the master engine on a server-level connection; an open transaction does not make those changes admissible while draining.
-
-> **Database scope.** `ON DATABASE` takes a database name either bare, when it is a plain identifier (`ON DATABASE myshop`), or in brackets, which any name allows (`ON DATABASE [my-shop]`). Statements print it in brackets.
-
-## Users
-
-### `CREATE USER`
+Every connection signs in as a user, and the roles granted to that user decide which statements it may run. The statements on this page manage the server's user directory, which every database shares. They run on any connection, a server-level one or one bound to a database ([server-level connections](connecting.md#server-level-connections)), and act on the same directory either way.
 
 ```sql
-CREATE USER [alice] WITH PASSWORD 'p4ss'
-CREATE USER [alice] WITH PASSWORD @password
+CREATE USER [alice] WITH PASSWORD 'correct-horse-1';
+GRANT [Writer] TO [alice] ON DATABASE [shop];
+LIST GRANTS [alice];
 ```
 
-Inserts a fresh user record with the hashed password (PBKDF2-SHA256, 16-byte salt). The user is enabled by default. The reserved name `sa` is rejected.
+Returns:
 
-**Password as a parameter.** `WITH PASSWORD` takes a string literal or a [parameter](parameters.md) that binds a `STRING`. A parameter keeps the credential out of the statement's text altogether, so no audit record, log or diagnostic that holds the text can hold it; the statement prints, and is audited, as `WITH PASSWORD @password`. A parameter the caller did not bind is `UNKNOWN_PARAMETER`, and one that binds anything else, `NULL` included, is `INVALID_VALUE`; neither refusal quotes the value. The same holds for `ALTER USER … WITH PASSWORD`.
+| Username | RoleName | DatabaseName | GrantedAt |
+|---|---|---|---|
+| 'alice' | 'Writer' | 'shop' | <instant> |
 
-**Username case.** Usernames are stored lower-cased — `CREATE USER [Alice]` and `CREATE USER [alice]` refer to the same account, and `LIST USERS` returns the lower-cased form. The folded storage backs a unique secondary index on `[Mnemic.Plugin.Auth.Users].Username` that closes the concurrent-create race (two parallel `CREATE USER [bob]` calls no longer produce two rows). Same fold applies to `ALTER USER`, `DROP USER`, and `GRANT`/`REVOKE` targets.
+Every statement on this page needs `UserAdmin`. A statement with an `ON DATABASE` scope needs it on that database, which a grant of `[Owner]` there gives. Every other statement needs it server-wide, which `sa` and a server-wide grant of `[Owner]` give.
 
-### `ALTER USER`
+## Roles and permissions
+
+<a id="roles-and-per-database-authorization"></a>
+
+A role is a set of permissions. A user holds roles through grants, each on one database or on the whole server, and the permissions of every grant that applies to a database add up.
+
+| Role | `Read` | `Write` | `Ddl` | `UserAdmin` | `SoftVetoBypass` |
+|---|---|---|---|---|---|
+| `[Reader]` | yes | no | no | no | no |
+| `[Writer]` | yes | yes | no | no | no |
+| `[Admin]` | yes | yes | yes | no | no |
+| `[Owner]` | yes | yes | yes | yes | yes |
+
+The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with any set of the permissions. The permissions are named here as `LIST ROLES` and `LIST AUDIT` show them, and `CREATE ROLE` writes them as `READ`, `WRITE`, `DDL`, `USERADMIN` and `SOFT_VETO_BYPASS`:
+
+| Permission | The statements it allows |
+|---|---|
+| `Read` | Every statement that only reads: queries, `EXPLAIN`, `DESCRIBE`, `LIST DATABASE`, `LIST PLUGINS`, `COMPLETE` and `VALIDATE`. Also `SUBSCRIBE` and `UNSUBSCRIBE`, `SET`, `SHOW`, `SET STATEMENT TIMEOUT`, `LIST QUERIES` and `CANCEL QUERY`, and transaction control: `BEGIN TRANSACTION`, `JOIN TRANSACTION`, `COMMIT` and `ROLLBACK`. |
+| `Write` | `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION`. |
+| `Ddl` | Every `CREATE`, `ALTER` and `DROP` of a collection, index, enum, type, view, materialized view, trigger, diagram or statistics, `REFRESH MATERIALIZED VIEW`, migrations and `SET CREATEDBY`, and the maintenance statements `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `ANALYZE`. |
+| `UserAdmin` | Every statement on this page, including `LIST AUDIT`. |
+| `SoftVetoBypass` | A statement that a plugin objects to only with an advisory objection, which would otherwise fail with [`PLUGIN_VETO`](errors.md#plugin_veto). A plugin's normal and critical objections apply to every user. |
+
+`ServerAdmin` is no permission a role can hold: only `sa` holds it, and no grant gives it. It is needed by the statements that act on the server, or that replace or remove a database's recovery history: `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE` and `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, the `ALTER ENGINE` statements, and the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`.
+
+### Rules
+
+- A transaction needs only `Read` to open, but each statement inside it needs its own permission, so a `[Reader]`'s `INSERT` in a transaction is refused with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege). A `[Reader]` can run several reads in one transaction.
+- `LIST QUERIES` and `[Mnemic].[ActiveQueries]` show a user without `UserAdmin` only the user's own statements, and such a user can `CANCEL QUERY` only those ([timeouts and cancellation](cancellation.md)).
+- `sa` is the built-in superuser. It signs in with the password the server starts with, `MNEMIC_ROOT_PASSWORD` or `MNEMIC_ROOT_PASSWORD_FILE` ([credentials](../security.md#credentials)), and may run every statement.
+- A grant on a database is bound to the database, not to its name: [`DROP DATABASE`](databases.md#drop-database) revokes it, and a database created again under the name starts with no grants.
+- A change of grants or roles applies to a connected session at its next statement, with no reconnect.
+
+## CREATE USER
+
+`CREATE USER` adds a user who signs in with a password.
+
+```
+CREATE USER <user> WITH PASSWORD { '<password>' | @<parameter> }
+```
 
 ```sql
-ALTER USER [alice] WITH PASSWORD 'newp';
-ALTER USER [alice] WITH PASSWORD @password;
-ALTER USER [alice] ENABLE;
-ALTER USER [alice] DISABLE;
+CREATE USER [bob] WITH PASSWORD 'battery-staple-2';
 ```
 
-`WITH PASSWORD` re-hashes and replaces the credential. `ENABLE` / `DISABLE` flip the `IsEnabled` flag — `Connect` against a disabled user fails with the same `"Authentication failed."` response a wrong-password attempt would produce, so the disabled-vs-unknown distinction does not leak. Re-`ENABLE` to restore login.
+### Rules
 
-The `sa` superuser cannot be disabled. Its password **can** be rotated online — `ALTER USER [sa] WITH PASSWORD '…'` — but only by `sa` itself: a server-wide `Owner` (who otherwise clears the UserAdmin gate) is rejected with `"Permission denied."`, because `Owner` sits below `sa` and rotating `sa`'s credential would be a privilege escalation. An online rotation survives server restarts: the configured `AuthOptions.RootPassword` (`MnemicServerOptions.Auth`) is reconciled declaratively and only re-applied to `sa` when its value *changed* since the last boot (which doubles as the break-glass recovery path if the online-rotated password is lost).
-
-### `DROP USER`
+- The user is enabled at once, and holds no grants until you grant it a role.
+- The server keeps only a salted hash of the password.
+- User names are stored in lower case, so `CREATE USER [Bob]` and `CREATE USER [bob]` name the same user, and `LIST USERS` shows `bob`. Every statement that names a user folds it the same way. Two `CREATE USER [bob]` statements that run at once create one user, and the other fails with [`DUPLICATE_NAME`](errors.md#duplicate_name).
+- Pass the password as a [parameter](parameters.md) that binds a `STRING` to keep it out of the statement's text. The statement then prints, and is audited, as `WITH PASSWORD @password`. A parameter the caller did not bind fails with [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter), and one that binds anything else, including `NULL`, with [`INVALID_VALUE`](errors.md#invalid_value). Neither refusal quotes the value.
+- A password written as a literal is masked as `'***'` wherever the server prints the statement ([how credentials are masked](#how-credentials-are-masked)).
 
 ```sql
-DROP USER [alice]
+-- fails with RESERVED_NAME
+CREATE USER [sa] WITH PASSWORD 'not-allowed-5';
 ```
 
-Removes the user and every grant they hold. The `sa` superuser is not droppable.
+## ALTER USER
 
-### `LIST USERS`
+`ALTER USER` changes a user's password, or stops and starts the user's sign-in.
+
+```
+ALTER USER <user> { WITH PASSWORD { '<password>' | @<parameter> } | ENABLE | DISABLE }
+```
 
 ```sql
-LIST USERS
+ALTER USER [bob] WITH PASSWORD 'new-battery-4';
+ALTER USER [bob] DISABLE;
+ALTER USER [bob] ENABLE;
 ```
 
-Streams every user. Result columns: `Username`, `IsEnabled`, `CreatedAt`, `LastLoginAt` (nullable). `LastLoginAt` is stamped on successful authentication (at most once per minute per user — dormancy triage doesn't need sub-minute precision); failed attempts never stamp it, so a brute-force probe can't make a dormant account look active.
+### Rules
 
-## Roles
+- `DISABLE` refuses the user's next sign-in with the same `Authentication failed.` that a wrong password gets, so a refusal never tells a disabled user from an unknown one. Sessions already signed in keep running. `ENABLE` lets the user sign in again, with every grant kept.
+- `WITH PASSWORD` takes a literal or a parameter, as `CREATE USER` does.
+- `sa` cannot be disabled.
+- Only `sa` changes `sa`'s password: `ALTER USER [sa] WITH PASSWORD '…'` from any other user, including a server-wide `[Owner]`, fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) (`Permission denied.`), since `[Owner]` ranks below `sa`.
+- A password `sa` sets this way lasts across restarts. The password the server starts with replaces it only at a start where that password has changed since the last start, which is how you recover a lost `sa` password.
 
-Two flavours of role exist:
+## DROP USER
 
-- **Built-in roles** — `Reader`, `Writer`, `Admin`, `Owner`. Hierarchical: Writer ≥ Reader, Admin ≥ Writer, Owner ≥ Admin. Defined by Mnemic and unkillable. See [Connecting → Roles and per-database authorization](connecting.md#roles-and-per-database-authorization) for the canonical permission matrix.
-- **Custom roles** — operator-defined via `CREATE ROLE`. Per-permission semantics: each of the five flags (`READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`) is independent. Granting a custom role with `WRITE: TRUE` does **not** imply `READ: TRUE`; set both flags when both are wanted.
+`DROP USER` removes a user and every grant the user holds.
 
-Multiple grants compose additively: a user holding both `Reader` and a custom `WriteOnly` role for the same database gets read + write on that database (the bitmaps OR together). `ALTER ROLE` changes a custom role's flags in place.
-
-### `CREATE ROLE`
+```
+DROP USER <user>
+```
 
 ```sql
-CREATE ROLE [Auditor] WITH (READ: TRUE, WRITE: FALSE, DDL: FALSE, USERADMIN: FALSE, SOFT_VETO_BYPASS: FALSE);
-CREATE ROLE [Reporter] WITH (READ: TRUE);        -- omitted flags = FALSE
-CREATE ROLE [Inert];                             -- WITH clause optional, every flag = FALSE
-CREATE ROLE [BreakGlass] WITH (SOFT_VETO_BYPASS: TRUE); -- bypass-only, no other privileges
+DROP USER [bob];
 ```
 
-The four built-in role names (`Reader`, `Writer`, `Admin`, `Owner`) are reserved — the executor rejects them. Duplicate role names (case-insensitive) are rejected. Permission keys are case-insensitive; duplicate keys (`READ: TRUE, READ: FALSE`) are a parse error so a typo doesn't silently overwrite the prior value.
+`sa` cannot be dropped.
 
-`USERADMIN: TRUE` lets holders run user / role administration statements within the granted scope — the same gate that `Owner` clears.
+## LIST USERS
 
-`SOFT_VETO_BYPASS: TRUE` is an additive grant that suppresses `VetoPriority.Soft` fragments from plugin `IWriteGuard` / `IReadGate` dispatch for sessions carrying the bit. `Normal` and `Critical` fragments are not suppressed for anyone — only the advisory layer is overridable. The built-in `Owner` role already carries the bit automatically; custom roles must opt in explicitly. The grant can stand alone (a break-glass operator whose only privilege is overriding advisory vetoes) or compose with any other flag.
-
-### `ALTER ROLE`
+`LIST USERS` lists every user of the server, in no defined order. Here they are `sa` and `alice`, who has never signed in:
 
 ```sql
-ALTER ROLE [Auditor] WITH (WRITE: TRUE);                 -- add write, keep the rest
-ALTER ROLE [Auditor] WITH (READ: FALSE, DDL: TRUE);      -- change two flags
+LIST USERS;
 ```
 
-Changes the flags of a custom role that the statement names; every flag it does not name keeps its value. The list names at least one flag, each once, with the keys `CREATE ROLE` takes. Built-in roles keep their fixed permissions and are rejected with `RESERVED_NAME`; an unknown role fails with `UNKNOWN_OBJECT`. Sessions holding the role feel the change at their next statement, as they feel a `GRANT` or `REVOKE`. The role keeps its name, identity and grants.
+Returns:
 
-### `DROP ROLE`
+| Username | IsEnabled | CreatedAt | LastLoginAt |
+|---|---|---|---|
+| ... | ... | ... | ... |
+| 'alice' | TRUE | <instant> | NULL |
+| ... | ... | ... | ... |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Username` | `STRING` | The user's name, in lower case. |
+| `IsEnabled` | `BOOL` | Whether the user may sign in. |
+| `CreatedAt` | `DATETIME` | When the user was created. |
+| `LastLoginAt` | `DATETIME` (nullable) | The user's last sign-in, recorded at most once a minute. A failed attempt never records one, so a probe cannot make a dormant account look active. |
+
+## CREATE ROLE
+
+`CREATE ROLE` defines a role of your own with the permissions you name.
+
+```
+CREATE ROLE <role> [WITH (<permission>: { TRUE | FALSE } [, ...])]
+```
 
 ```sql
-DROP ROLE [Auditor]
+CREATE ROLE [Auditor] WITH (READ: TRUE);
+CREATE ROLE [BreakGlass] WITH (SOFT_VETO_BYPASS: TRUE);
 ```
 
-Removes the custom role, its permission row, and every grant referencing it (mirrors `DROP USER`'s grant-cleanup pattern, so a dropped role doesn't leave dangling assignments). Built-in role names are rejected.
+### Rules
 
-## Grants
+- The permission keys are `READ`, `WRITE`, `DDL`, `USERADMIN` and `SOFT_VETO_BYPASS`, written in any case. A key the list leaves out is `FALSE`, and a role created without `WITH` has no permission.
+- Each permission stands alone: `WRITE: TRUE` does not give `READ`, so set both when a role needs both.
+- A key named twice fails with [`SYNTAX_ERROR`](errors.md#syntax_error), so a typo never overwrites the value before it.
+- The built-in role names `Reader`, `Writer`, `Admin` and `Owner` fail with [`RESERVED_NAME`](errors.md#reserved_name), and a name a role has already, compared without regard to case, with [`DUPLICATE_NAME`](errors.md#duplicate_name).
+- `[BreakGlass]` above holds only `SoftVetoBypass`: an operator who may override advisory objections and nothing else.
 
-Both built-in and custom roles can be granted. Custom roles must be created via `CREATE ROLE` first.
+## ALTER ROLE
 
-### `GRANT`
+`ALTER ROLE` changes the permissions of a role of your own.
+
+```
+ALTER ROLE <role> WITH (<permission>: { TRUE | FALSE } [, ...])
+```
 
 ```sql
-GRANT [Reader] TO [alice];                      -- server-wide
-GRANT [Writer] TO [alice] ON DATABASE myshop;   -- per-database
-GRANT [Writer] TO [alice] ON DATABASE [my-shop]; -- a name that is no plain identifier
+ALTER ROLE [Auditor] WITH (DDL: TRUE);
 ```
 
-Grants are idempotent — re-granting an existing assignment changes nothing. `GRANT` reports the grants it adds: `AFFECTED 1` for a new assignment, `AFFECTED 0` when the user already holds the role in that scope. Server-wide grants apply to every database; per-database grants apply only to the named database. The user's effective permission for a given database is the union of every matching grant: the permission flags of their roles OR together.
+Every permission the list does not name keeps its value. The list names at least one permission, each once. The role keeps its name and its grants, and sessions that hold it see the change at their next statement. A built-in role fails with [`RESERVED_NAME`](errors.md#reserved_name), and a role that does not exist with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
 
-A per-database grant is bound to the database itself, not to its name. `ON DATABASE` must name a database that exists: a name no database holds fails with `UNKNOWN_OBJECT`, so a grant never waits for a database to be created under that name. `DROP DATABASE` revokes every grant on the database together with the drop, also across a crash or restart, and a database created again under the same name is a new database that starts with no grants — grant again after re-creating it. A `GRANT` whose database is dropped while the statement runs fails with `UNKNOWN_OBJECT` and grants nothing; it never applies to a database that takes the name meanwhile.
+## DROP ROLE
 
-### `REVOKE`
+`DROP ROLE` removes a role of your own and every grant of it.
+
+```
+DROP ROLE <role>
+```
 
 ```sql
-REVOKE [Writer] FROM [alice] ON DATABASE myshop;
-REVOKE [Reader] FROM [alice];                   -- server-wide
+DROP ROLE [BreakGlass];
 ```
 
-`REVOKE` removes the grant of exactly the scope it names — a server-wide `REVOKE` leaves a per-database grant of the same role in place — and reports the grants it removes: `AFFECTED 1`, or `AFFECTED 0` when the user holds no such grant in that scope. Revoking from an unknown user fails with `UNKNOWN_OBJECT`, as granting to one does, and so does revoking on a database that does not exist.
+A built-in role fails with [`RESERVED_NAME`](errors.md#reserved_name).
 
-Grant changes (`GRANT`, `REVOKE`, `ALTER ROLE`, `DROP USER`, `DROP ROLE`, and the grants `DROP DATABASE` revokes) take effect on already-connected sessions at their **next statement** — no reconnect is required because privileges resolve before each statement. `ALTER USER … DISABLE` follows the opposite convention: it blocks new logins but does not terminate existing sessions. The process-lifetime invalidation generation cannot wrap and alias an old session snapshot: at its terminal `INT64` value, live sessions conservatively reload grants (and their derived permission bitmap) on every statement.
+## LIST ROLES
 
-### `LIST ROLES`
+`LIST ROLES` lists every role, built-in or your own, in no defined order. Beside the four built-in roles, it lists `[Auditor]` with the permissions `CREATE ROLE` and `ALTER ROLE` gave it:
 
 ```sql
-LIST ROLES
+LIST ROLES;
 ```
 
-Streams every role row. Result columns: `Name`, `Description` (nullable; a built-in role's names the statements its permission tier adds, a custom role has none), `IsBuiltIn`, and one `BOOL` per permission flag — `Read`, `Write`, `Ddl`, `UserAdmin`, `SoftVetoBypass` — saying what the role permits, for built-in and custom roles alike. Custom roles created via `CREATE ROLE` appear with `IsBuiltIn = false`.
+Returns:
 
-### `LIST AUDIT`
+| Name | Description | IsBuiltIn | Read | Write | Ddl | UserAdmin | SoftVetoBypass |
+|---|---|---|---|---|---|---|---|
+| ... | ... | ... | ... | ... | ... | ... | ... |
+| 'Auditor' | NULL | FALSE | TRUE | FALSE | TRUE | FALSE | FALSE |
+| ... | ... | ... | ... | ... | ... | ... | ... |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Name` | `STRING` | The role's name. |
+| `Description` | `STRING` (nullable) | For a built-in role, the statements its permissions allow. A role of your own has none. |
+| `IsBuiltIn` | `BOOL` | Whether the role is one of the four built-in roles. |
+| `Read`, `Write`, `Ddl`, `UserAdmin`, `SoftVetoBypass` | `BOOL` | Whether the role holds each permission. |
+
+## GRANT
+
+`GRANT` gives a user a role on one database, or on every database of the server.
+
+```
+GRANT <role> TO <user> [ON DATABASE <database>]
+```
 
 ```sql
-LIST AUDIT
+GRANT [Auditor] TO [alice];
+GRANT [Reader] TO [alice] ON DATABASE shop;
 ```
 
-Streams every persisted authorisation-audit row through `RowsAsync`; the server does not first accumulate the retained log in memory. Result columns: `Timestamp`, `Username`, `Statement`, `Decision` (`Allow` / `Deny`), `Reason`, `TargetDatabase` (the only nullable column; null = server-wide).
+### Rules
 
-Before scanning, `LIST AUDIT` waits for every audit event already accepted by the server's bounded writer channel to be processed. A successful statement is therefore visible to an immediately following `LIST AUDIT` unless persistence failed through the configured, observable audit-failure policy. `DropWrite` only requires enqueue before the protected operation continues; `FailOperation` and `Shutdown` wait for durable audit persistence first. The server persists the events queued together as one batch, in acceptance order and in one master transaction, so concurrent statements under a strict mode share one durable write, and each is answered only once its whole batch is durable. When an event cannot be admitted or persisted, `Shutdown` also quarantines every engine the server hosts with `AUDIT_FAILSTOP` — the master and every tenant database, including one opened while the master still carries the fault — so no database keeps running audited work without its trail ([health](health.md)). The accepted/processed barrier rebases at `INT64` maximum only at quiescence; with live backlog it rejects the new event through `AuditFailureMode` instead of wrapping and allowing an early audit read. Persisted audit `Sequence` maximum is likewise terminal: it may be exported and verified after reopen, but no later event can wrap negative or reuse the identity. Credentials are always masked as `'***'` in the stored statement, in parse-error server logs, and in every statement text the engine prints for diagnostics: `[Mnemic].[ActiveQueries]`, `[Mnemic].[SlowQueries]` and the slow-query log, and `[Mnemic].[StatementStats]` fingerprints. The mask follows the statement's shape rather than its literal, so it also covers a credential the parser rejects — unquoted, bracketed, followed by more tokens, after a misspelled `PASSWORD` or a missing `WITH`, or inside MQL written as the string-literal text of [`COMPLETE` or `VALIDATE`](editor-assistance.md), which those statements refuse — and comments between `PASSWORD` and the value, or after it, cannot place a cleartext password in any of them. A password bound as a parameter is no text to mask: the parameter stays as written. A user statement that carries a credential but does not parse keeps its `SYNTAX_ERROR` code with a withheld message instead of the parser's diagnostic, which could quote the credential.
+- Without `ON DATABASE` the grant is server-wide and applies to every database, including databases created later.
+- `ON DATABASE` takes a database name bare when it is a plain identifier, such as `shop`, or in brackets, which any name allows, such as `[my-shop]`. The statement prints it in brackets.
+- `ON DATABASE` must name a database that exists. A name no database holds fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), so a grant never waits for a database created later under the name. A database dropped while the statement runs fails it the same way, and it never applies to a database that takes the name meanwhile.
+- A grant the user holds already changes nothing. `GRANT` answers `AFFECTED 1` for a new grant and `AFFECTED 0` for one the user holds.
 
-Audit rows are only written when the server is started with the auth plugin's `AuthOptions.AuditMode` (`MnemicServerOptions.Auth`) ≠ `Off`. `DenialsOnly` records every `"Permission denied."` event; `AllowsAndDenials` adds every successful authorisation for a full query-by-actor history. Every enabled mode also requires `AuthOptions.AuditAnchor`: an absolute append-only anchor-file path, an independently provisioned HMAC key of at least 32 bytes, and a stable non-empty deployment `BindingId`. Startup authenticates that external high-water state before accepting queries and rejects a missing, modified, mismatched, or database-ahead/behind committed tail. Keep the anchor and key outside the database trust boundary; colocating either with the database defeats tail-rollback detection. The anchor retains one credential-redacted recovery copy per audit event and is not shortened by database `AuditRetention`; protect and rotate that external audit archive under the operator's evidence-retention policy. Database retention is bounded by `AuthOptions.AuditRetention` (default 90 days, not a claim of compliance with any particular retention regime); a background loop the auth plugin runs prunes rows older than the threshold every `AuthOptions.AuditPruneInterval` (default 1 hour).
+## REVOKE
 
-The audit surface lives in the hidden master-DB collection `[Mnemic.Plugin.Auth.AuthorizationAudit]` — userland MQL only reaches it through `LIST AUDIT`; direct `FROM [Mnemic.Plugin.Auth.AuthorizationAudit]` queries are filtered by the engine-internal hidden-collection guard.
+`REVOKE` takes a role away from a user, in the scope the statement names.
 
-### `LIST GRANTS`
+```
+REVOKE <role> FROM <user> [ON DATABASE <database>]
+```
 
 ```sql
-LIST GRANTS;                         -- every grant on the server
-LIST GRANTS [alice];                 -- everything alice holds
-LIST GRANTS ON DATABASE myshop;      -- everyone with access to myshop
+REVOKE [Auditor] FROM [alice];
+REVOKE [Reader] FROM [alice] ON DATABASE shop;
 ```
 
-Without a scope, `LIST GRANTS` streams every grant of every user, server-wide and per database.
+`REVOKE` removes only the grant of the scope it names, so a server-wide `REVOKE` leaves a grant of the same role on a database in place. It answers `AFFECTED 1`, or `AFFECTED 0` when the user holds no such grant. An unknown user, role or database fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
 
-The `[user]` form streams every grant the named user holds, each row naming the user as the directory stores it (lower-cased), whatever spelling the statement used; it returns no rows for a user that does not exist.
+## LIST GRANTS
 
-The `ON DATABASE name` form streams every grant whose scope applies to the named database — i.e. the grants on the database that holds `name` plus every server-wide grant; for a name no database holds, only the server-wide grants. This is the operator's view of "who can do what on this database".
+`LIST GRANTS` lists grants: every grant, the grants of one user, or the grants that apply to one database.
 
-Result columns (every form): `Username`, `RoleName`, `DatabaseName` (nullable; null = server-wide), `GrantedAt`. `DatabaseName` is the database's current name, read from the server's database registry. Rows come in no guaranteed order.
+```
+LIST GRANTS
+LIST GRANTS <user>
+LIST GRANTS ON DATABASE <database>
+```
+
+After the revokes above, `alice` holds one grant that applies to `shop`, and nobody holds a server-wide one:
+
+```sql
+LIST GRANTS ON DATABASE [shop];
+```
+
+Returns:
+
+| Username | RoleName | DatabaseName | GrantedAt |
+|---|---|---|---|
+| 'alice' | 'Writer' | 'shop' | <instant> |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Username` | `STRING` | The user, as the directory stores the name, in lower case. |
+| `RoleName` | `STRING` | The role granted. |
+| `DatabaseName` | `STRING` (nullable) | The database's current name, or `NULL` for a server-wide grant. |
+| `GrantedAt` | `DATETIME` | When the grant was made. |
+
+### Rules
+
+- Without a scope, it lists every grant of every user, server-wide and on each database.
+- `LIST GRANTS <user>` lists the user's grants, and no rows for a user that does not exist.
+- `LIST GRANTS ON DATABASE <database>` lists everyone who can act on the database: the grants on it, and every server-wide grant. For a name no database holds, it lists only the server-wide grants.
+- Rows come in no defined order.
+
+## LIST AUDIT
+
+`LIST AUDIT` lists the authorization decisions the server recorded, while audit is on. Audit is off by default, so on a server that does not turn it on it returns no rows:
+
+```sql
+LIST AUDIT;
+```
+
+Returns:
+
+| Timestamp | Username | Statement | Decision | Reason | TargetDatabase |
+|---|---|---|---|---|---|
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Timestamp` | `DATETIME` | When the server decided. |
+| `Username` | `STRING` | The user the statement ran as. |
+| `Statement` | `STRING` | The statement's text, with each credential masked. |
+| `Decision` | `STRING` | `Allow` or `Deny`. |
+| `Reason` | `STRING` | The permission decided, such as `UserAdmin denied`. |
+| `TargetDatabase` | `STRING` (nullable) | The database the statement ran on, or `NULL` for a server-wide one. |
+
+### Rules
+
+- The server records decisions only while audit is on, which the standalone server's `MNEMIC_AUDIT_MODE` turns on ([audit](../security.md#audit)). `DenialsOnly` records every refusal, and `AllowsAndDenials` adds every statement the server allowed.
+- A statement that ran shows in a `LIST AUDIT` run right after it. Its record is missing only when the server could not keep it and `MNEMIC_AUDIT_FAILURE_MODE` is `DropWrite`, which counts the lost record on `/metrics`. `FailOperation` and `Shutdown` refuse the statement rather than run it without its record, and `Shutdown` also quarantines every database with [`AUDIT_FAILSTOP`](errors.md#audit_failstop).
+- The server deletes rows older than `MNEMIC_AUDIT_RETENTION`, 90 days by default, in an hourly pass.
+- Audit on needs an anchor file outside the data volume, its key and a binding id: `MNEMIC_AUDIT_ANCHOR_FILE`, `MNEMIC_AUDIT_ANCHOR_KEY_FILE` and `MNEMIC_AUDIT_BINDING_ID` ([audit settings](../configuration.md#audit)). At each start the server checks the trail against the anchor and refuses a trail that was rolled back or moved ahead of it. A trail that holds rows beside an anchor that holds none refuses the start with [`AUDIT_ANCHOR_MISSING`](errors.md#audit_anchor_missing), since whoever removed the anchor could have rolled the trail back. Put the anchor back, or start once with `MNEMIC_AUDIT_ANCHOR_REPROVISION=true`, which makes a new anchor at the trail's head and records that it did.
+- A restore of the server's identity rolls the trail back to its backup, which the anchor accepts and records ([RESTORE SERVER](maintenance.md#restore-server--verify)).
+- The trail lives in a hidden collection of the server's own database, which only `LIST AUDIT` reads.
+
+### How credentials are masked
+
+The server masks every credential as `'***'` in the statements it prints: in the audit trail, in its log of a statement that does not parse, and in `[Mnemic].[ActiveQueries]`, `[Mnemic].[SlowQueries]`, the slow-query log and `[Mnemic].[StatementStats]` ([system collections](system-collections.md)).
+
+- The mask follows the statement's shape rather than its literal, so it covers a password the parser refuses: one unquoted or in brackets, one followed by more words, one after a misspelt `PASSWORD` or a missing `WITH`, and one inside text that [`COMPLETE` or `VALIDATE`](editor-assistance.md) reads.
+- Comments before or after the password cannot move it out of the mask.
+- A statement that carries a credential but does not parse fails with [`SYNTAX_ERROR`](errors.md#syntax_error) and a withheld message, since the parser's message could quote the credential: `The statement does not parse. Its parser diagnostic is withheld because the statement text carries a credential.`
+- A password bound as a parameter is no text to mask: the parameter stays as written.
+
+## Sign-in
+
+A sign-in that fails, for an unknown user, a wrong password or a disabled user, fails with [`AUTHENTICATION_FAILED`](errors.md#authentication_failed) and the message `Authentication failed.`, so a refusal never tells which. The server spends the same work on each, so its answer's timing does not tell either. A statement the user may not run fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) and the message `Permission denied.`.
+
+The server limits failed sign-ins per client address and per address and user name, and bounds how long a connection may take to sign in ([authentication](../Protocol/connection.md#authentication)). A statement sent before sign-in succeeds fails with [`AUTHENTICATION_REQUIRED`](errors.md#authentication_required).
 
 ## Errors
 
-A statement the directory refuses fails as the caller's error (class `User`) with one of these codes:
+The statements on this page fail with these codes, all of class `User`:
 
-| Code | When |
-|------|------|
-| `RESERVED_NAME` | `CREATE USER [sa]`, `ALTER USER [sa] DISABLE`, `DROP USER [sa]`; `CREATE ROLE`, `ALTER ROLE` or `DROP ROLE` naming a built-in role. |
-| `DUPLICATE_NAME` | `CREATE USER` or `CREATE ROLE` naming one that exists (user names compare lower-cased, role names case-insensitively). |
-| `UNKNOWN_OBJECT` | `ALTER USER` or `DROP USER` of a user that does not exist; `ALTER ROLE` or `DROP ROLE` of a role that does not exist; `GRANT` or `REVOKE` naming an unknown role; `GRANT` to or `REVOKE` from an unknown user; `GRANT` or `REVOKE` `ON DATABASE` naming a database that does not exist, or one dropped while the statement ran. |
-| `INSUFFICIENT_PRIVILEGE` | The caller lacks UserAdmin at the statement's scope, or someone other than `sa` changes `sa`'s password. |
+| Code | When it happens |
+|---|---|
+| [`RESERVED_NAME`](errors.md#reserved_name) | `CREATE USER [sa]`, `ALTER USER [sa] DISABLE` or `DROP USER [sa]`, and `CREATE ROLE`, `ALTER ROLE` or `DROP ROLE` of a built-in role. |
+| [`DUPLICATE_NAME`](errors.md#duplicate_name) | `CREATE USER` or `CREATE ROLE` of a name that exists. User names compare in lower case, role names without regard to case. |
+| [`UNKNOWN_OBJECT`](errors.md#unknown_object) | `ALTER USER`, `DROP USER`, `ALTER ROLE` or `DROP ROLE` of one that does not exist, `GRANT` or `REVOKE` of an unknown role or user, and `ON DATABASE` naming a database that does not exist or was dropped while the statement ran. |
+| [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller lacks `UserAdmin` at the statement's scope, or a user other than `sa` changes `sa`'s password. |
+| [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter), [`INVALID_VALUE`](errors.md#invalid_value) | A password parameter the caller did not bind, or one that binds no `STRING`. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | A statement that does not parse, including a permission key named twice. |
 
 `REVOKE` of a grant the user does not hold, and a repeated `GRANT`, succeed with `AFFECTED 0`.
 
-## Examples
+### Details
 
-### Bootstrap a new database and its owner
+The statements that change users, roles or grants each commit on their own, and need the engine they run on to accept writes: the bound database's, or the server's own on a server-level connection. A database that its role made read-only refuses them with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and one that is draining with [`ENGINE_DRAINING`](errors.md#engine_draining), even inside an open transaction ([engine health](health.md)). The `LIST` statements change nothing and run in both.
 
-```sql
-CREATE DATABASE [inventory];
-CREATE USER [warehouse] WITH PASSWORD 's3cret';
-GRANT [Owner] TO [warehouse] ON DATABASE inventory;
-```
+## Common mistakes
 
-### Rotate a user's password
-
-```sql
-ALTER USER [alice] WITH PASSWORD 'newp4ss'
-```
-
-### Audit who has access to a database
-
-```sql
-LIST GRANTS ON DATABASE myshop
-```
-
-### Disable a user without losing their grants
-
-```sql
-ALTER USER [alice] DISABLE;
--- ... later ...
-ALTER USER [alice] ENABLE;
-```
+- **Granting `[Writer]` and expecting migrations to run.** Migrations need `Ddl`, which `[Admin]` and `[Owner]` hold. Grant `[Admin]` to the user that runs migrations and `[Writer]` to the application ([create an application user](../operations.md#create-an-application-user)).
+- **Granting before the database exists.** `GRANT … ON DATABASE` of a missing database fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). Create the database first, and grant again after a drop and re-create.
+- **Expecting `DISABLE` to end sessions.** It refuses the user's next sign-in only. Sessions already signed in keep running until they close.
+- **Writing a password into a script.** A literal password is masked in what the server prints, but it is in your script. Bind it as a parameter.
 
 ## See also
 
-- [Connecting](connecting.md) — credentials transport, `tcps://`, SHA-256 certificate pins, mTLS.
-
-## Detailed syntax and execution
-
-
-<a id="syntax-auth-admin"></a>
-
-### Auth admin
-
-```sql
-CREATE USER [alice] WITH PASSWORD 'secret';
-ALTER  USER [alice] WITH PASSWORD 'newsecret';  -- rotate password
-ALTER  USER [alice] DISABLE;                    -- block sign-in (keeps the row)
-ALTER  USER [alice] ENABLE;                     -- re-enable
-DROP   USER [alice];
-
-CREATE ROLE [Auditor] WITH (READ: TRUE, WRITE: FALSE, DDL: FALSE, USERADMIN: FALSE, SOFT_VETO_BYPASS: FALSE);
-CREATE ROLE [BreakGlass] WITH (SOFT_VETO_BYPASS: TRUE);  -- override-only role
-ALTER  ROLE [Auditor] WITH (WRITE: TRUE);                -- change the named flags only
-DROP   ROLE [Auditor];
-
-GRANT  [Reader] TO [alice];                     -- server-wide
-GRANT  [Writer] TO [alice] ON DATABASE [shop];  -- per-database
-REVOKE [Reader] FROM [alice];
-
-LIST USERS;
-LIST ROLES;
-LIST GRANTS;                                    -- every grant
-LIST GRANTS [alice];
-LIST GRANTS ON DATABASE [shop];
-LIST AUDIT;                                     -- when audit-mode is on
-```
-
-All forms require `USERADMIN` and run on a server-level connection as well as on one bound to a database; authorization does not override engine-role admission. The `LIST` forms are non-mutating and remain available in `ReadOnly` and `Draining`. Forms that change users, roles, or grants commit independently and require the engine they run on to be `Writable` — the bound database's, or the master engine on a server-level connection; an open transaction does not make them admissible while draining.
-
-`LIST AUDIT` takes an accepted-event read barrier before scanning: every audit event the server accepted before the list began has been processed, so a successful statement is visible to an immediately following audit query unless its persistence followed the configured audit-failure path. Rows stream through `RowsAsync` with non-null `Timestamp`, `Username`, `Statement`, `Decision`, and `Reason`; only `TargetDatabase` is nullable. `DropWrite` requires enqueue before the protected operation continues, while `FailOperation` and `Shutdown` wait for durable audit persistence first. An event `Shutdown` cannot admit or persist quarantines every engine the server hosts with `AUDIT_FAILSTOP`, including a tenant opened while the master still carries the fault. The accepted/processed barrier rebases at `INT64` maximum only when no queued event or waiter can still name the old epoch; otherwise admission rejects via the configured audit-failure policy. Persisted audit `Sequence` maximum is a terminal record retained across reopen for export/verification, and later events are rejected rather than wrapping or reusing an identity. Every credential is masked as `'***'` in audit statements, parse-error logs, and the diagnostic statement text of `[Mnemic].[ActiveQueries]`, `[Mnemic].[SlowQueries]`, the slow-query log and `[Mnemic].[StatementStats]`, in any spelling (quoted or not, with comments around it, after a misspelled or missing keyword); a user statement that carries one but does not parse reports `SYNTAX_ERROR` with a withheld message. An enabled `AuthOptions.AuditMode` requires `AuthOptions.AuditAnchor` (absolute append-only file path, independent HMAC key of at least 32 bytes, and stable non-empty deployment `BindingId`). Startup authenticates and reconciles this external high-water boundary before serving MQL; a missing/mismatched anchor or committed database-tail rollback fails closed. Keep the file and key outside the database trust boundary. The append-only anchor retains one credential-redacted recovery row per event and is not shortened by database `AuditRetention`; it has its own operator-managed evidence-retention/rotation policy.
-
-**Grants are bound to the database, not its name.** `ON DATABASE` names a database that exists, or the statement fails with `UNKNOWN_OBJECT`. `DROP DATABASE` revokes every grant on the database with the drop, durably, and a database created again under the name starts with none.
-
-**Grant changes bite live sessions.** `GRANT` / `REVOKE` / `ALTER ROLE` / `DROP USER` / `DROP ROLE` and the grants `DROP DATABASE` revokes take effect on already-connected sessions at their next statement — no reconnect needed because privileges resolve per statement. `ALTER USER … DISABLE` follows the opposite convention: it blocks new logins but does not terminate existing sessions. The process-lifetime invalidation generation cannot wrap and alias an old session snapshot: at terminal `INT64`, sessions conservatively reload grants and their derived permission bitmap on every statement.
-
-**Disabled vs unknown users.** `ALTER USER … DISABLE` sets a flag on the user row; sign-in attempts return a deliberately indistinguishable error from "user not found" so an attacker can't enumerate accounts via timing or wording. Re-enable with `ALTER USER … ENABLE`. `DROP USER` removes the row entirely (and all assignments to it).
-
-**Rotating the `sa` superuser.** `ALTER USER [sa] WITH PASSWORD '…'` rotates the built-in superuser's password online (no restart), but **only `sa` itself may run it** — a server-wide `Owner` is denied with `INSUFFICIENT_PRIVILEGE` (`Owner` is below `sa`, so this would be privilege escalation). `sa` cannot be dropped or disabled. An online rotation persists across restarts; the configured `RootPassword` only re-applies when its value changes between boots (the break-glass reset path).
-
-**Username case.** Usernames are stored lower-cased — `CREATE USER [Alice]` and `CREATE USER [alice]` refer to the same account, and `LIST USERS` returns the lower-cased form. Same fold applies to `ALTER USER`, `DROP USER`, and the user side of `GRANT` / `REVOKE`. Backed by a unique index on `[Mnemic.Plugin.Auth.Users].Username` so concurrent `CREATE USER` on the same name never produces two rows.
-
-**Custom roles.** Built-in roles (`Reader` / `Writer` / `Admin` / `Owner`) keep their hierarchical interpretation. `CREATE ROLE` mints a custom role with five independent boolean flags:
-
-| Flag | Permits |
-|------|---------|
-| `READ` | every read-only MQL statement (`FROM`, `EXPLAIN`, `LIST` of read-only system collections, `DESCRIBE COLLECTION`, `DESCRIBE VIEW`), `SUBSCRIBE` / `UNSUBSCRIBE`, and transaction control (`BEGIN` / `JOIN TRANSACTION`, `COMMIT`, `ROLLBACK`) — each statement inside a transaction still needs its own flag. |
-| `WRITE` | DML — `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL`, `CANCEL VERSION`, `ON CONFLICT`. |
-| `DDL` | schema management — `CREATE/ALTER/DROP COLLECTION/INDEX/ENUM/TYPE/VIEW/MATERIALIZED VIEW/TRIGGER/STATISTICS`, `REFRESH MATERIALIZED VIEW`, migrations, `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `DEFRAGMENT`, `SHRINK`, `ANALYZE`. |
-| `USERADMIN` | user / role / grant management + `LIST AUDIT`. |
-| `SOFT_VETO_BYPASS` | suppress `VetoPriority.Soft` fragments from plugin `IWriteGuard` / `IReadGate` dispatch. `Normal` and `Critical` fragments still apply to everyone — only the advisory layer is overridable. Built-in `Owner` carries the bit automatically; custom roles must opt in. |
-
-Flags compose via OR across grants — a user with two roles gets the union of their permissions. The five-flag breakdown persists in the hidden `[Mnemic.Plugin.Auth.RolePermissions]` collection.
-
-See [`auth-admin.md`](auth-admin.md).
+- [Security](../security.md) — credentials, certificates and audit for an operator
+- [Databases](databases.md) — what `DROP DATABASE` does to grants
+- [Sessions](connecting.md) — server-level connections and sign-in
+- [Errors](errors.md) — every code and what to do

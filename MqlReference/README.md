@@ -1,70 +1,86 @@
-# MQL Reference
+# MQL reference
 
-**Mnemic Query Language (MQL)** is the text-based query and command language for Mnemic. Every operation — queries, inserts, updates, deletes, schema management, transactions, maintenance — flows through MQL. Any language that can send MQL text over TCP can do everything the .NET typed client can do.
+Learn MQL here, then look up the statement for any task: reading, writing, schema changes, change notifications or administration.
 
-This reference is split into focused pages by topic. Start with [Syntax](syntax.md) for the lexical conventions, then jump to whichever area you need.
+Every query, write, schema change and administration task is an MQL statement. Every Mnemic client sends MQL and nothing else, so a program in any language that sends MQL text over TCP can do everything a client does ([clients](../Clients/README.md)). New to MQL? Read the [concepts](concepts.md), then take [the tour](tour.md). Run any statement by hand in the [shell](../shell.md#run-a-statement) or in [Studio](../studio.md#run-a-statement).
 
-## Getting started
+## Learn MQL
 
-- [Syntax conventions](syntax.md) — identifiers, strings, comments, multi-statement scripts
-- [Document literals](document-literals.md) — the `(...)` / `[...]` value syntax used across INSERT / UPDATE / REPLACE
+<a id="getting-started"></a>
 
-## Queries
+- [Concepts](concepts.md) — databases, collections, documents, versions, migrations and sessions, with a glossary
+- [The sample database](sample-database.md) — the `shop` database the examples run on: its setup script, its data and how to start over
+- [A tour of MQL](tour.md) — a first session of statements, from an empty database to a subscription
+- [Coming from SQL](coming-from-sql.md) — the seven differences that change a result, and the SQL habits whose form changes
+- [Syntax](syntax.md) — names in brackets, strings, numbers, comments, white space and scripts of several statements
+- [Document literals](document-literals.md) — the `(...)` and `[...]` values that `INSERT`, `UPDATE` and `REPLACE` write
+- [Parameters](parameters.md) — `@name` values sent beside a statement, and the types they bind
+- [Sessions](connecting.md) — what a connection holds, server-level connections, and the request options beside a statement
 
-- [Basic queries](queries.md) — `FROM`, `SERIES` row sources, `WHERE`, `JOIN`, `ORDER BY`, `SKIP` / `LIMIT`, a page of a statement's result, `SELECT`, `EXPLAIN`
-- [Aggregation](aggregation.md) — `GROUP BY`, `HAVING`, `COUNT` / `SUM` / `AVG` / `MIN` / `MAX`
-- [Window functions](windows.md) — `OVER (...)`, `PARTITION BY`, `ORDER BY`, frames, named `WINDOW`
-- [Common Table Expressions](cte.md) — `WITH` and `WITH RECURSIVE`
-- [Temporal queries](temporal.md) — `AS OF`, `IN BETWEEN`, instant expressions, per-period reads over a `SERIES`, `LAST PER`
-- [Array queries](arrays.md) — `[]` element semantics and correlated `MATCH`
-- [Vector search](vectors.md) — `VECTOR(n)`, distance functions, `NEAREST`, and optional Vamana ANN indexes
-- [Parameterized queries](parameters.md) — `@parameters`
-- [Query metadata](system-collections.md#meta-fields) — the virtual `Meta` field on every result
-- [Read sources](read-sources.md) — a request option: which read each column of a result came from, how each read chose its versions, and where its version bounds lie in the rows
+## Reading data
 
-## Mutations
+<a id="queries"></a>
 
-- [DML](dml.md) — `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL`, `CANCEL VERSION`, `INSERT … ON CONFLICT` (UPSERT), `RETURNING`
-- [Concurrency control](dml.md#concurrency-control) — `EXPECTED REVISION`, `SKIP IF UNCHANGED`, `FORCE WRITE`
-- [Transactions](transactions.md) — `BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK`, distributed transactions
+- [Queries](queries.md) — `FROM`, `WHERE`, `ORDER BY`, `SKIP` and `LIMIT`, `SELECT`, set operations and a page of a result
+- [Joins and APPLY](joins.md) — `JOIN`, `LEFT JOIN`, `CROSS JOIN`, `OMIT INNER KEY`, `CROSS APPLY` and `OUTER APPLY`
+- [Functions and operators](functions.md) — computed projections, the built-in functions, and scalar `CONTAINS` and `STARTSWITH`
+- [Aggregation](aggregation.md) — `GROUP BY`, `HAVING`, `COUNT`, `SUM`, `AVG`, `MIN` and `MAX`
+- [Window functions](windows.md) — `OVER (...)`, `PARTITION BY`, `ORDER BY`, frames and named windows
+- [WITH queries](cte.md) — `WITH` and `WITH RECURSIVE`
+- [Array queries](arrays.md) — testing an array's elements with `[]` and `MATCH`, and editing an array in place
+- [Temporal queries](temporal.md) — `AS OF`, `IN BETWEEN`, instant expressions, per-period reads and `LAST PER`
+- [SERIES](series.md) — row sources of calendar steps or integers
+- [Vector search](vectors.md) — `VECTOR(n)`, distance functions, `NEAREST` and Vamana indexes
+- [Read sources](read-sources.md) — which read each column of a result came from, and how each read chose its versions
+- [EXPLAIN](explain.md) — `EXPLAIN`, `EXPLAIN ANALYZE` and `FORMAT JSON` plans
+
+## Writing data
+
+<a id="mutations"></a>
+
+- [Insert, update and delete](dml.md) — `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL`, `CANCEL VERSION`, `ON CONFLICT` and `RETURNING`, with the checks `EXPECTED REVISION`, `SKIP IF UNCHANGED` and `FORCE WRITE`
+- [Transactions](transactions.md) — `BEGIN TRANSACTION`, `COMMIT` and `ROLLBACK`, what a transaction sees, and distributed transactions
 
 ## Schema
 
-- [Schema definition (DDL)](ddl.md) — `CREATE` / `ALTER` / `DROP COLLECTION`, field types, modifiers, foreign keys (incl. `PINNED REFERENCES`), `WITH CHECK` constraints, `DESCRIBE`
-- [Polymorphism](polymorphism.md) — collection-level and field-level subtypes
-- [Enums](enums.md) — `CREATE` / `ALTER` / `DROP ENUM`
-- [Composite types](composite-types.md) — `CREATE` / `DROP TYPE`, field-of-type composition, `EXTENDS` inheritance
-- [Indexes](indexes.md) — `CREATE` / `DROP` / `ALTER INDEX`, `UNIQUE`, covering, partial / filtered, vector ANN
-- [Column-group statistics](analyze.md#declaring-column-group-statistics) — `CREATE` / `DROP STATISTICS` declare correlated field groups inside a migration; `ANALYZE` collects their distributions after it commits
-- [Migrations](migrations.md) — `BEGIN MIGRATION` / `COMMIT MIGRATION`, `MERGE` / `SCRIPT`
-- [Triggers](triggers.md) — `CREATE` / `DROP TRIGGER`, `[Mnemic].[Triggers]` catalog (row images, event timing, and conditions)
-- [Views](views.md) — `CREATE` / `ALTER` / `DROP VIEW`, parse-time inlining, `[Mnemic].[Views]` catalog
-- [Materialized views](materialized-views.md) — `CREATE` / `ALTER` / `REFRESH` / `DROP MATERIALIZED VIEW`, maintained refresh, `[Mnemic].[MaterializedViews]` catalog
-- [Database diagrams](diagrams.md) — `CREATE` / `ALTER` / `DROP DIAGRAM`, box positions bound to their relations by identity, `EXPECTED REVISION`, `[Mnemic].[Diagrams]` catalog
+- [Migrations](migrations.md) — `BEGIN MIGRATION` and `COMMIT MIGRATION`, the schema level, `MERGE` and `SCRIPT`
+- [Collections and fields](ddl.md) — `CREATE`, `ALTER` and `DROP COLLECTION`, field types, modifiers, references, `CHECK` constraints and `DESCRIBE`
+- [Subtypes](polymorphism.md) — subtypes of a collection and of an object field, and `SUBTYPE` in queries
+- [Enums](enums.md) — `CREATE`, `ALTER` and `DROP ENUM`
+- [Composite types](composite-types.md) — `CREATE`, `ALTER` and `DROP TYPE`, fields of a type, and `EXTENDS`
+- [Indexes](indexes.md) — `CREATE`, `ALTER` and `DROP INDEX`: compound, covering, partial, unique, array-element, online and expiry indexes
+- [Views](views.md) — `CREATE`, `ALTER`, `DROP` and `DESCRIBE VIEW`, and querying a view
+- [Materialized views](materialized-views.md) — `CREATE`, `ALTER`, `REFRESH` and `DROP MATERIALIZED VIEW`, and maintained refresh
+- [Triggers](triggers.md) — `CREATE` and `DROP TRIGGER`: row images, timing and conditions
+- [Diagrams](diagrams.md) — `CREATE`, `ALTER` and `DROP DIAGRAM`: database diagrams stored in the database
 
-## Server
+## Change notifications
 
-- [Connecting](connecting.md) — `tcp://` vs `tcps://`, SHA-256 certificate pins, mTLS, the request options beside a statement's text
-- [Database management](databases.md) — `CREATE` / `DROP` / `REOPEN` / `LIST DATABASE`, `LIST PLUGINS`
-- [User and role administration](auth-admin.md) — `CREATE` / `ALTER` / `DROP USER`, `GRANT` / `REVOKE`, `LIST USERS / ROLES / GRANTS`
-- [Subscriptions](subscriptions.md) — `SUBSCRIBE` / `UNSUBSCRIBE` (TCP push)
-- [Maintenance](maintenance.md) — `BACKUP`, WAL archiving, point-in-time recovery, verified `RESTORE`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK`, `RECLAIM ORPHAN PAGES`, `SET CREATEDBY`
-- [Statistics + cost-based planner](analyze.md) — `ANALYZE`, `[Mnemic].[Statistics]`, `EstimatedRows` in `EXPLAIN`
-- [Timeouts and cancellation](cancellation.md) — `SET STATEMENT TIMEOUT`, `LIST QUERIES`, `CANCEL QUERY`, `[Mnemic].[ActiveQueries]`, FIN detection
-- [Engine health](health.md) — `[Mnemic].[Health]` virtual collection, `Quarantined` admission gate, fault domains
-- [Editor assistance](editor-assistance.md) — `COMPLETE` (what fits at a position) and `VALIDATE` (what does not parse), plugins' statements included
+- [Subscriptions](subscriptions.md) — `SUBSCRIBE` and `UNSUBSCRIBE`: pushes for changed documents, their dependencies and plugin channels
+
+## Administration
+
+<a id="server"></a>
+
+- [Databases](databases.md) — `CREATE`, `DROP`, `REOPEN` and `LIST DATABASE`, and `LIST PLUGINS`
+- [Users and roles](auth-admin.md) — the built-in roles, `CREATE`, `ALTER` and `DROP USER`, `GRANT` and `REVOKE`, and the `LIST` statements
+- [Backup and maintenance](maintenance.md) — `BACKUP`, WAL archiving, point-in-time recovery, verified `RESTORE`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `SET CREATEDBY`
+- [Planner statistics](analyze.md) — `ANALYZE`, `[Mnemic].[Statistics]`, and `CREATE STATISTICS` for fields whose values go together
+- [Timeouts and cancellation](cancellation.md) — `SET STATEMENT TIMEOUT`, `LIST QUERIES`, `CANCEL QUERY` and `[Mnemic].[ActiveQueries]`
+- [Engine health](health.md) — `[Mnemic].[Health]`, quarantine and fault domains
+- [Editor assistance](editor-assistance.md) — `COMPLETE`, what fits at a position, and `VALIDATE`, what does not parse
 
 ## Reference
 
-- [System virtual collections](system-collections.md) — `[Mnemic].[Collections]`, `[Mnemic].[Enums]`, `[Mnemic].[Metrics]`, `[Mnemic].[Migrations]`, `[Mnemic].[Triggers]`, `[Mnemic].[Views]`, `[Mnemic].[MaterializedViews]`, `[Mnemic].[Diagrams]`
-- [Practical examples](examples.md) — paginated lists, audit trails, hierarchies, joins, FK cascades, billing reports, etc.
-- [Reserved keywords](keywords.md) — the full keyword list grouped by area
-- [Common errors](errors.md) — error messages and what triggers them
+- [System collections](system-collections.md) — the `[Mnemic]` collections that describe a database, and the `Meta` fields every row carries
+- [Errors](errors.md) — every error code, what it means and what to do
+- [Reserved keywords](keywords.md) — every word MQL reads as a keyword
+- [Recipes](examples.md) — worked answers to adapt: paged lists, running totals, a tree walk, upserts, a document's history and more
 
 ## Conventions across this reference
 
-- User-defined names require brackets, including `[Namespace].[Collection]`, `[Namespace].[TypeName]`, `[FieldName]`, database names, aliases, and named windows; brackets are always accepted, and the `ON DATABASE` scope of the user and role administration statements also takes a plain identifier ([authentication](auth-admin.md)). Built-in type keywords, function names, session-parameter keys, and grammar options remain unbracketed; see [Syntax conventions](syntax.md).
-- Single-quoted strings, doubled to escape (`'O''Brien'`). Line comments use `--`; block comments use `/* ... */` and may nest up to 100 levels. Unterminated block comments reject; quoted delimiters remain literal content.
-- All keywords are case-insensitive.
-- All `STRING` value comparisons are case-insensitive under the active .NET invariant simple-lowercase mapping, followed by ordinal comparison (`'café' = 'CAFÉ'` matches). This is neither linguistic collation nor Unicode Default Case Folding: ignorable characters stay significant and no normalization occurs. The header fingerprints the exact effective mapping and policy. If a runtime or globalization-backend change alters it, open durably invalidates and rebuilds every derived index before publishing the new profile; an interruption repeats that work on reopen.
-- `NOW` resolves at execute time, not parse time.
+- Every name you define is in square brackets, `[Namespace].[Collection]` and `[Field]`, and keywords are read in any case ([identifiers](syntax.md#identifiers)).
+- Text is in single quotes, with a quote doubled: `'O''Brien'` ([strings](syntax.md#strings)).
+- `STRING` values compare without regard to case, the same on every server: `'café' = 'CAFÉ'` ([string case-sensitivity](queries.md#string-case-sensitivity)).
+- Examples run on [the sample database](sample-database.md), plus at most one setup block a page names. After a read, "Returns:" shows the table it returns. A statement meant to fail starts with `-- fails with <CODE>`, and one that reads [parameters](parameters.md) starts with a comment that gives their values, such as `-- @tag = 'wireless'`.
+- A statement's form is shown as an outline in the notation of [reading the syntax](syntax.md#reading-the-syntax).

@@ -1,0 +1,974 @@
+{
+  "accepted": [
+    {
+      "name": "every part over TLS",
+      "url": "tcps://app:s3cret@db.example.com:5150/shop",
+      "scheme": "tcps",
+      "user": "app",
+      "password": "s3cret",
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "scheme in upper case",
+      "url": "TCP://app@db.example.com/shop",
+      "scheme": "tcp",
+      "user": "app",
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "scheme in mixed case",
+      "url": "TcpS://db.example.com/shop",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "no user information",
+      "url": "tcp://db.example.com:6000",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 6000,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "user without a password",
+      "url": "tcps://app@db.example.com:5150/my%20db",
+      "scheme": "tcps",
+      "user": "app",
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "my db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "empty password",
+      "url": "tcp://app:@db.example.com/shop",
+      "scheme": "tcp",
+      "user": "app",
+      "password": "",
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "password holding colons",
+      "url": "tcp://a%40b:p%3Aw:x@127.0.0.1:1/",
+      "scheme": "tcp",
+      "user": "a@b",
+      "password": "p:w:x",
+      "host": "127.0.0.1",
+      "port": 1,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "encoded at in the password",
+      "url": "tcp://app:p%40ss@[::1]:6000/",
+      "scheme": "tcp",
+      "user": "app",
+      "password": "p@ss",
+      "host": "::1",
+      "port": 6000,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "encoded percent",
+      "url": "tcp://u:p%25@h/100%25",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p%",
+      "host": "h",
+      "port": 5150,
+      "database": "100%",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "encoded slash in the database",
+      "url": "tcp://u:p@h:1/a%2Fb",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "h",
+      "port": 1,
+      "database": "a/b",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "percent-encoding in lower case",
+      "url": "tcp://u%c3%a5:p@h/d%c3%b6",
+      "scheme": "tcp",
+      "user": "uå",
+      "password": "p",
+      "host": "h",
+      "port": 5150,
+      "database": "dö",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "percent-encoding in mixed case",
+      "url": "tcp://u:p@h/%C3%a5",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "h",
+      "port": 5150,
+      "database": "å",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "raw non-ASCII as its own UTF-8",
+      "url": "tcp://användare:lösen@h/databas_ö",
+      "scheme": "tcp",
+      "user": "användare",
+      "password": "lösen",
+      "host": "h",
+      "port": 5150,
+      "database": "databas_ö",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "four-byte UTF-8 from percent-encoding",
+      "url": "tcp://u:p@h/%F0%9F%98%80",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "h",
+      "port": 5150,
+      "database": "\uD83D\uDE00",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "IPv4 address",
+      "url": "tcp://u:p@192.0.2.10/db",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "192.0.2.10",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "IPv6 loopback with a port",
+      "url": "tcp://u:p@[::1]:7000/my%20db",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "::1",
+      "port": 7000,
+      "database": "my db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "IPv6 compressed without a port",
+      "url": "tcp://u:p@[2001:db8::1]/%C3%A5%C3%A4%C3%B6",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "2001:db8::1",
+      "port": 5150,
+      "database": "åäö",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "IPv6 in eight groups",
+      "url": "tcp://u:p@[0:0:0:0:0:0:0:1]:1/",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "0:0:0:0:0:0:0:1",
+      "port": 1,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "IPv6 unspecified address",
+      "url": "tcp://u:p@[::]:1/",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "::",
+      "port": 1,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "IPv6 with an embedded IPv4 address",
+      "url": "tcp://u:p@[::ffff:192.0.2.1]/db",
+      "scheme": "tcp",
+      "user": "u",
+      "password": "p",
+      "host": "::ffff:192.0.2.1",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "IPv6 with :: standing for one group",
+      "url": "tcp://[1:2:3:4:5:6:7::]/db",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "1:2:3:4:5:6:7::",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "lowest port",
+      "url": "tcp://h:1/db",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 1,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "highest port",
+      "url": "tcp://h:65535/db",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 65535,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "default port written out",
+      "url": "tcp://h:5150/db",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "port of five digits with leading zeros",
+      "url": "tcp://h:00080/db",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 80,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "lone slash",
+      "url": "tcp://app:pw@h/",
+      "scheme": "tcp",
+      "user": "app",
+      "password": "pw",
+      "host": "h",
+      "port": 5150,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "blank database",
+      "url": "tcp://h/%20%09",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": " \t",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of an ideographic space",
+      "url": "tcp://h/%E3%80%80",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u3000",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a no-break space",
+      "url": "tcp://h/%C2%A0",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u00A0",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a next line",
+      "url": "tcp://h/%C2%85",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u0085",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a figure space",
+      "url": "tcp://h/%E2%80%87",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u2007",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a narrow no-break space",
+      "url": "tcp://h/%E2%80%AF",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u202F",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a line separator",
+      "url": "tcp://h/%E2%80%A8",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u2028",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of every white space character",
+      "url": "tcp://h/%09%0A%0B%0C%0D%20%C2%85%C2%A0%E1%9A%80%E2%80%80%E2%80%81%E2%80%82%E2%80%83%E2%80%84%E2%80%85%E2%80%86%E2%80%87%E2%80%88%E2%80%89%E2%80%8A%E2%80%A8%E2%80%A9%E2%80%AF%E2%81%9F%E3%80%80",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\t\n\u000B\f\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000",
+      "serverLevel": true,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a zero-width space, which is no white space",
+      "url": "tcp://h/%E2%80%8B",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "​",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "database of an information separator, which is no white space",
+      "url": "tcp://h/%1C",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u001C",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a byte order mark, which is no white space",
+      "url": "tcp://h/%EF%BB%BF",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\uFEFF",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "database of a Mongolian vowel separator, which is no white space",
+      "url": "tcp://h/%E1%A0%8E",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "᠎",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "database with no-break spaces around its name, which is not blank",
+      "url": "tcp://h/%C2%A0shop%C2%A0",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "\u00A0shop\u00A0",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "a fingerprint in upper case",
+      "url": "tcps://app:s3cret@db.example.com:5150/shop?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": "app",
+      "password": "s3cret",
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint in lower case",
+      "url": "tcps://db.example.com/shop?fingerprint=5c8ff8ebc0fda8176e71306ccd79810780031f5d787bcea74c5b4549ab9bc3b6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint with a colon between every two pairs",
+      "url": "tcps://db.example.com/shop?fingerprint=5C:8F:F8:EB:C0:FD:A8:17:6E:71:30:6C:CD:79:81:07:80:03:1F:5D:78:7B:CE:A7:4C:5B:45:49:AB:9B:C3:B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint with colons between some of its pairs",
+      "url": "tcps://db.example.com/shop?fingerprint=5C8FF8EB:C0FDA817:6E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint whose colons are percent-encoded",
+      "url": "tcps://db.example.com/shop?fingerprint=5C%3A8F%3AF8%3AEB%3AC0%3AFD%3AA8%3A17%3A6E%3A71%3A30%3A6C%3ACD%3A79%3A81%3A07%3A80%3A03%3A1F%3A5D%3A78%3A7B%3ACE%3AA7%3A4C%3A5B%3A45%3A49%3AAB%3A9B%3AC3%3AB6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint whose first digits are percent-encoded",
+      "url": "tcps://db.example.com/shop?fingerprint=%35%438FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint after a percent-encoded database",
+      "url": "tcps://app@[::1]:6000/my%20db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": "app",
+      "password": null,
+      "host": "::1",
+      "port": 6000,
+      "database": "my db",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint after a lone slash",
+      "url": "tcps://h:1/?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 1,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint after the host",
+      "url": "tcps://h?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a fingerprint on a scheme in upper case",
+      "url": "TCPS://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    }
+  ],
+  "refused": [
+    {
+      "name": "another scheme",
+      "url": "http://u:p@h:1/db",
+      "rule": "scheme"
+    },
+    {
+      "name": "a scheme with one slash",
+      "url": "tcp:/u:p@h:1/db",
+      "rule": "scheme"
+    },
+    {
+      "name": "a longer scheme",
+      "url": "tcpx://h/db",
+      "rule": "scheme"
+    },
+    {
+      "name": "no scheme",
+      "url": "h:5150/db",
+      "rule": "scheme"
+    },
+    {
+      "name": "a query string",
+      "url": "tcp://u:p@h:1/db?timeout=5",
+      "rule": "query"
+    },
+    {
+      "name": "a query string after a lone slash",
+      "url": "tcp://u:p@h:1/?db",
+      "rule": "query"
+    },
+    {
+      "name": "a query string after the host",
+      "url": "tcp://h?x",
+      "rule": "query"
+    },
+    {
+      "name": "an unencoded question mark in the password",
+      "url": "tcp://u:p?w@h:1/db",
+      "rule": "port"
+    },
+    {
+      "name": "an unencoded question mark in the user",
+      "url": "tcp://u?x:p@h:1/db",
+      "rule": "query"
+    },
+    {
+      "name": "a fragment",
+      "url": "tcp://u:p@h:1/db#top",
+      "rule": "fragment"
+    },
+    {
+      "name": "an empty fragment after the host",
+      "url": "tcp://h#",
+      "rule": "fragment"
+    },
+    {
+      "name": "a second path segment",
+      "url": "tcp://u:p@h:1/a/b",
+      "rule": "path"
+    },
+    {
+      "name": "a slash after the database",
+      "url": "tcp://u:p@h:1/db/",
+      "rule": "path"
+    },
+    {
+      "name": "two slashes after the host",
+      "url": "tcp://h//",
+      "rule": "path"
+    },
+    {
+      "name": "a second at",
+      "url": "tcp://u:p@a@h:1/db",
+      "rule": "at"
+    },
+    {
+      "name": "an empty user before a password",
+      "url": "tcp://:p@h:1/db",
+      "rule": "user"
+    },
+    {
+      "name": "empty user information",
+      "url": "tcp://@h:1/db",
+      "rule": "user"
+    },
+    {
+      "name": "an empty user and an empty password",
+      "url": "tcp://:@h:1/db",
+      "rule": "user"
+    },
+    {
+      "name": "a percent before no hexadecimal digits",
+      "url": "tcp://u:p%zz@h:1/db",
+      "rule": "percent"
+    },
+    {
+      "name": "a percent before one hexadecimal digit",
+      "url": "tcp://u:p%2@h:1/db",
+      "rule": "percent"
+    },
+    {
+      "name": "a percent ending the database",
+      "url": "tcp://u:p@h:1/db%",
+      "rule": "percent"
+    },
+    {
+      "name": "a percent before one hexadecimal digit ending the database",
+      "url": "tcp://u:p@h/%4",
+      "rule": "percent"
+    },
+    {
+      "name": "a percent before a non-hexadecimal letter in the user",
+      "url": "tcp://u%g1@h/db",
+      "rule": "percent"
+    },
+    {
+      "name": "a byte no UTF-8 holds",
+      "url": "tcp://u:p@h:1/d%FFb",
+      "rule": "utf8"
+    },
+    {
+      "name": "a sequence cut short",
+      "url": "tcp://u:p@h/%C3",
+      "rule": "utf8"
+    },
+    {
+      "name": "an encoded surrogate",
+      "url": "tcp://u:p@h/%ED%A0%80",
+      "rule": "utf8"
+    },
+    {
+      "name": "an overlong encoding",
+      "url": "tcp://u:p@h/%C0%AF",
+      "rule": "utf8"
+    },
+    {
+      "name": "a code point above U+10FFFF",
+      "url": "tcp://u:p@h/%F4%90%80%80",
+      "rule": "utf8"
+    },
+    {
+      "name": "a lone continuation byte in the user",
+      "url": "tcp://u%80:p@h/db",
+      "rule": "utf8"
+    },
+    {
+      "name": "an empty host before a port",
+      "url": "tcp://u:p@:1/db",
+      "rule": "host"
+    },
+    {
+      "name": "an empty host before the path",
+      "url": "tcp://u:p@/db",
+      "rule": "host"
+    },
+    {
+      "name": "nothing after the scheme",
+      "url": "tcp://",
+      "rule": "host"
+    },
+    {
+      "name": "a percent in the host",
+      "url": "tcp://h%41/db",
+      "rule": "host"
+    },
+    {
+      "name": "a closing bracket in the host",
+      "url": "tcp://h]/db",
+      "rule": "host"
+    },
+    {
+      "name": "an opening bracket inside the host",
+      "url": "tcp://h[1]/db",
+      "rule": "host"
+    },
+    {
+      "name": "a bracketed host followed by no port",
+      "url": "tcp://[::1]x/db",
+      "rule": "host"
+    },
+    {
+      "name": "an unclosed bracket",
+      "url": "tcp://u:p@[::1/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "a bracketed name",
+      "url": "tcp://u:p@[not-an-address]:1/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "a bracketed address with a zone",
+      "url": "tcp://u:p@[fe80::1%25eth0]:1/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "a bracketed address with a raw zone",
+      "url": "tcp://u:p@[fe80::1%eth0]:1/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "two compressions",
+      "url": "tcp://u:p@[1::2::3]:1/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "a bracketed IPv4 address",
+      "url": "tcp://u:p@[192.0.2.1]:1/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "empty brackets",
+      "url": "tcp://[]/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "a group of five digits",
+      "url": "tcp://[12345::1]/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "nine groups",
+      "url": "tcp://[1:2:3:4:5:6:7:8:9]/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "seven groups without a compression",
+      "url": "tcp://[1:2:3:4:5:6:7]/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "three colons",
+      "url": "tcp://[:::1]/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "an embedded IPv4 address of three parts",
+      "url": "tcp://[::ffff:192.0.2]/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "an empty port",
+      "url": "tcp://u:p@h:/db",
+      "rule": "port"
+    },
+    {
+      "name": "an empty port after an IPv6 address",
+      "url": "tcp://u:p@[::1]:/db",
+      "rule": "port"
+    },
+    {
+      "name": "port zero",
+      "url": "tcp://u:p@h:0/db",
+      "rule": "port"
+    },
+    {
+      "name": "a port above 65535",
+      "url": "tcp://u:p@h:65536/db",
+      "rule": "port"
+    },
+    {
+      "name": "a port of five nines",
+      "url": "tcp://h:99999/db",
+      "rule": "port"
+    },
+    {
+      "name": "a port of six digits",
+      "url": "tcp://h:000080/db",
+      "rule": "port"
+    },
+    {
+      "name": "a port with a letter",
+      "url": "tcp://u:p@h:5x/db",
+      "rule": "port"
+    },
+    {
+      "name": "a port with a plus sign",
+      "url": "tcp://h:+80/db",
+      "rule": "port"
+    },
+    {
+      "name": "a negative port",
+      "url": "tcp://h:-1/db",
+      "rule": "port"
+    },
+    {
+      "name": "a port in Arabic-Indic digits",
+      "url": "tcp://h:٨٠/db",
+      "rule": "port"
+    },
+    {
+      "name": "a port in fullwidth digits",
+      "url": "tcp://h:８０/db",
+      "rule": "port"
+    },
+    {
+      "name": "an empty query",
+      "url": "tcps://h/db?",
+      "rule": "query"
+    },
+    {
+      "name": "a fingerprint beside another parameter",
+      "url": "tcps://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6&timeout=5",
+      "rule": "query"
+    },
+    {
+      "name": "a fingerprint parameter named in upper case",
+      "url": "tcps://h/db?FINGERPRINT=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "query"
+    },
+    {
+      "name": "an empty parameter before the fingerprint",
+      "url": "tcps://h/db?&fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "query"
+    },
+    {
+      "name": "a fingerprint of 63 digits",
+      "url": "tcps://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint of 65 digits",
+      "url": "tcps://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6A",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint with a digit that is not hexadecimal",
+      "url": "tcps://h/db?fingerprint=G5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "an empty fingerprint",
+      "url": "tcps://h/db?fingerprint=",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint parameter without a value",
+      "url": "tcps://h/db?fingerprint",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint ending in a colon",
+      "url": "tcps://h/db?fingerprint=5C:8F:F8:EB:C0:FD:A8:17:6E:71:30:6C:CD:79:81:07:80:03:1F:5D:78:7B:CE:A7:4C:5B:45:49:AB:9B:C3:B6:",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint with a colon inside a pair",
+      "url": "tcps://h/db?fingerprint=5:C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint with two colons between pairs",
+      "url": "tcps://h/db?fingerprint=5C::8F:F8:EB:C0:FD:A8:17:6E:71:30:6C:CD:79:81:07:80:03:1F:5D:78:7B:CE:A7:4C:5B:45:49:AB:9B:C3:B6",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint with spaces between pairs",
+      "url": "tcps://h/db?fingerprint=5C%208F%20F8%20EB%20C0%20FD%20A8%2017%206E%2071%2030%206C%20CD%2079%2081%2007%2080%2003%201F%205D%2078%207B%20CE%20A7%204C%205B%2045%2049%20AB%209B%20C3%20B6",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a fingerprint with a percent before no hexadecimal digits",
+      "url": "tcps://h/db?fingerprint=%G08FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "percent"
+    },
+    {
+      "name": "a fingerprint given twice",
+      "url": "tcps://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6&fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "duplicate"
+    },
+    {
+      "name": "a fingerprint on a tcp URL",
+      "url": "tcp://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "tls"
+    },
+    {
+      "name": "a fingerprint on a tcp URL whose scheme is in upper case",
+      "url": "TCP://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "tls"
+    }
+  ]
+}

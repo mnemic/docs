@@ -1,0 +1,1669 @@
+{
+  "setup": [
+    "BEGIN MIGRATION 0",
+    "CREATE COLLECTION [Kit].[Scalars] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [I8] INT8, [I16] INT16, [I64] INT64, [F32] FLOAT32, [F64] FLOAT64, [Dec] DECIMAL, [Flag] BOOL, [Uid] GUID, [At] DATETIME, [Day] DATEONLY, [Time] TIMEONLY, [Text] STRING, [Data] BYTES)",
+    "CREATE COLLECTION [Kit].[Nested] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [Address] OBJECT ([City] STRING NOT NULL, [PostalCode] STRING), [Scores] ARRAY INT32, [Tags] ARRAY STRING, [Blobs] ARRAY BYTES, [Lines] ARRAY OBJECT ([Sku] STRING NOT NULL, [Qty] INT32 NOT NULL), [Matrix] ARRAY ARRAY INT32, [Embedding] VECTOR(3))",
+    "CREATE COLLECTION [Kit].[Vehicles] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [Label] STRING NOT NULL) WITH SUBTYPE [Car] ([Doors] INT32 NOT NULL) WITH SUBTYPE [Bike] ([Gears] INT32 NOT NULL)",
+    "CREATE COLLECTION [Kit].[Customers] (Temporal: TRUE) WITH SCHEMA ([Id] INT64 PRIMARY KEY, [Name] STRING NOT NULL)",
+    "CREATE COLLECTION [Kit].[Orders] WITH SCHEMA ([Id] GUID PRIMARY KEY, [CustomerId] INT64 REFERENCES [Kit].[Customers], [Pin] INT64 PINNED REFERENCES [Kit].[Customers], [Pins] ARRAY INT64 PINNED REFERENCES [Kit].[Customers], [Total] DECIMAL NOT NULL, [Groups] ARRAY ARRAY INT64)",
+    "CREATE COLLECTION [Kit].[Grids] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [Cells] ARRAY ARRAY OBJECT ([Kind] STRING NOT NULL) WITH SUBTYPE [Wall] ([Height] INT32 NOT NULL) WITH SUBTYPE [Door] ([Width] INT32 NOT NULL))",
+    "COMMIT MIGRATION",
+    "INSERT INTO [Kit].[Scalars] ([Id]: 1, [I8]: -128, [I16]: 32767, [I64]: 9007199254740993, [F32]: 1.5, [F64]: 0.1, [Dec]: 12.50, [Flag]: TRUE, [Uid]: '0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13', [At]: '2024-06-15T10:30:45.1234567+02:00', [Day]: '2024-02-29', [Time]: '12:34:56.7890123', [Text]: 'åäö 日本語', [Data]: 'AP8QgA==')",
+    "INSERT INTO [Kit].[Scalars] ([Id]: 2)",
+    "INSERT INTO [Kit].[Scalars] ([Id]: 3, [I8]: 127, [I16]: -32768, [I64]: -9223372036854775808, [F32]: -0.0, [F64]: -2.5, [Dec]: 79228162514264337593543950335, [Flag]: FALSE, [Uid]: '00000000-0000-0000-0000-000000000000', [At]: '0001-01-01T00:00:00.0000000+00:00', [Day]: '0001-01-01', [Time]: '00:00:00', [Text]: '', [Data]: '')",
+    "INSERT INTO [Kit].[Scalars] ([Id]: 4, [I64]: 9223372036854775807, [Dec]: -0.0000000000000000000000000001, [At]: '9999-12-31T23:59:59.9999999+00:00', [Day]: '9999-12-31', [Time]: '23:59:59.9999999', [Text]: '\uD83D\uDE00')",
+    "INSERT INTO [Kit].[Scalars] ([Id]: 5, [Dec]: -0.00)",
+    "INSERT INTO [Kit].[Nested] ([Id]: 1, [Address]: ([City]: 'Stockholm', [PostalCode]: '11122'), [Scores]: [1, -2, 3], [Tags]: ['a', '', 'åäö'], [Blobs]: ['AP8=', ''], [Lines]: [([Sku]: 'A-1', [Qty]: 2), ([Sku]: 'B-2', [Qty]: 1)], [Matrix]: [[1, 2], [], [3]], [Embedding]: VECTOR[1, -0.5, 0])",
+    "INSERT INTO [Kit].[Nested] ([Id]: 2, [Address]: ([City]: 'Malmö'), [Scores]: [], [Tags]: [])",
+    "INSERT INTO [Kit].[Vehicles] SUBTYPE [Car] ([Id]: 1, [Label]: 'roadster', [Doors]: 2)",
+    "INSERT INTO [Kit].[Vehicles] SUBTYPE [Bike] ([Id]: 2, [Label]: 'tourer', [Gears]: 21)",
+    "INSERT INTO [Kit].[Customers] ([Id]: 7, [Name]: 'Ada')",
+    "INSERT INTO [Kit].[Orders] ([Id]: '0193f2a1-7b5c-7d12-9f3b-a2c8d5e16024', [CustomerId]: 7, [Pin]: PIN(7, 1), [Pins]: [PIN(7, 1), PIN(7, 1)], [Total]: 99.95, [Groups]: [[1], []])",
+    "INSERT INTO [Kit].[Orders] ([Id]: '0193f2a1-7b5c-7d13-a04c-b3d9e6f27135', [Pins]: [], [Total]: 5, [Groups]: [[1]])",
+    "INSERT INTO [Kit].[Grids] ([Id]: 1, [Cells]: [[SUBTYPE [Wall] ([Kind]: 'brick', [Height]: 3), SUBTYPE [Door] ([Kind]: 'oak', [Width]: 2)], []])",
+    "BEGIN MIGRATION 1",
+    "CREATE COLLECTION [Kit].[Fleet] WITH SCHEMA ([Id] INT32 PRIMARY KEY) WITH SUBTYPE [Truck] ([Axles] INT32 NOT NULL) WITH SUBTYPE [Trailer] ()",
+    "COMMIT MIGRATION",
+    "INSERT INTO [Kit].[Fleet] SUBTYPE [Truck] ([Id]: 1, [Axles]: 3)",
+    "INSERT INTO [Kit].[Fleet] SUBTYPE [Trailer] ([Id]: 2)",
+    "BEGIN MIGRATION 2",
+    "ALTER COLLECTION [Kit].[Fleet] ADD SUBTYPE [Truck] ([Payload] INT32 NOT NULL DEFAULT 40, [Note] STRING)",
+    "ALTER COLLECTION [Kit].[Fleet] ADD SUBTYPE [Trailer] ([Length] INT32 NOT NULL DEFAULT 12)",
+    "COMMIT MIGRATION",
+    "BEGIN MIGRATION 3",
+    "CREATE ENUM [Kit].[Color] (INT32) VALUES (1 = 'Red', 2 = 'Green')",
+    "CREATE TYPE [Kit].[Money] AS ([Amount] DECIMAL NOT NULL, [Currency] STRING NOT NULL DEFAULT 'SEK') WITH CHECK ([Amount] >= 0)",
+    "CREATE COLLECTION [Kit].[Catalog] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [Status] STRING NOT NULL DEFAULT 'new', [Qty] INT32 NOT NULL, [Doubled] INT64 AS ([Qty] * 2), [Tripled] INT64 AS ([Qty] * 3) STORED, [Color] [Kit].[Color], [Price] [Kit].[Money])",
+    "COMMIT MIGRATION",
+    "INSERT INTO [Kit].[Catalog] ([Id]: 1, [Qty]: 4, [Color]: 2, [Price]: ([Amount]: 9.50))",
+    "BEGIN MIGRATION 4",
+    "CREATE TYPE [String] AS ([Some] INT32)",
+    "CREATE TYPE [int32] AS ([Other] BOOL)",
+    "CREATE COLLECTION [Kit].[Keywords] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [S] STRING, [I] INT32, [Named] [STRING])",
+    "COMMIT MIGRATION",
+    "INSERT INTO [Kit].[Keywords] ([Id]: 1, [S]: 'x', [I]: 5, [Named]: ([Some]: 7))"
+  ],
+  "cases": [
+    {
+      "name": "every scalar type, present and null",
+      "mql": "FROM [Kit].[Scalars] ORDER BY [Id] SELECT [Id], [I8], [I16], [I64], [F32], [F64], [Dec], [Flag], [Uid], [At], [Day], [Time], [Text], [Data]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000e0001020002004964090100020049380a0100030049313602010003004936340b01000300463332030100030046363404010003004465630001000400466c61670501000300556964060100020041740701000300446179080100040054696d650c01000400546578740d0100040044617461",
+      "rows": [
+        "00005c000000700000000100000080ff7f01000000000020000000c03f9a9999999999b93fe2040000000000000000000000000200010193f2a17b5c7d118e2a91b7c4d05f1307ff7d73158ddc08780080460b00cb7cfd766900000010000000c3a5c3a4c3b620e697a5e69cace8aa9e00ff1080",
+        "fe3f5c0000005c00000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "00005c00000060000000030000007f008000000000000000800000008000000000000004c0ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "b6215c0000006400000004000000000000ffffffffffffff7f00000000000000000000000001000000000000000000000000001c800000000000000000000000000000000000ff3f37f47528ca2b0000dab93700ffbf692ac900000004000000f09f9880",
+        "be3f5c0000005c00000005000000000000000000000000000000000000000000000000000000000000000000000000000000000280000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "I8",
+              "type": "INT8",
+              "nullable": true
+            },
+            {
+              "name": "I16",
+              "type": "INT16",
+              "nullable": true
+            },
+            {
+              "name": "I64",
+              "type": "INT64",
+              "nullable": true
+            },
+            {
+              "name": "F32",
+              "type": "FLOAT32",
+              "nullable": true
+            },
+            {
+              "name": "F64",
+              "type": "FLOAT64",
+              "nullable": true
+            },
+            {
+              "name": "Dec",
+              "type": "DECIMAL",
+              "nullable": true
+            },
+            {
+              "name": "Flag",
+              "type": "BOOL",
+              "nullable": true
+            },
+            {
+              "name": "Uid",
+              "type": "GUID",
+              "nullable": true
+            },
+            {
+              "name": "At",
+              "type": "DATETIME",
+              "nullable": true
+            },
+            {
+              "name": "Day",
+              "type": "DATEONLY",
+              "nullable": true
+            },
+            {
+              "name": "Time",
+              "type": "TIMEONLY",
+              "nullable": true
+            },
+            {
+              "name": "Text",
+              "type": "STRING",
+              "nullable": true
+            },
+            {
+              "name": "Data",
+              "type": "BYTES",
+              "nullable": true
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "I8": -128,
+            "I16": 32767,
+            "I64": "9007199254740993",
+            "F32": "1.5",
+            "F64": "0.1",
+            "Dec": "12.50",
+            "Flag": true,
+            "Uid": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+            "At": "2024-06-15T10:30:45.1234567+02:00",
+            "Day": "2024-02-29",
+            "Time": "12:34:56.7890123",
+            "Text": "åäö 日本語",
+            "Data": "00ff1080"
+          },
+          {
+            "Id": 2,
+            "I8": null,
+            "I16": null,
+            "I64": null,
+            "F32": null,
+            "F64": null,
+            "Dec": null,
+            "Flag": null,
+            "Uid": null,
+            "At": null,
+            "Day": null,
+            "Time": null,
+            "Text": null,
+            "Data": null
+          },
+          {
+            "Id": 3,
+            "I8": 127,
+            "I16": -32768,
+            "I64": "-9223372036854775808",
+            "F32": "-0",
+            "F64": "-2.5",
+            "Dec": "79228162514264337593543950335",
+            "Flag": false,
+            "Uid": "00000000-0000-0000-0000-000000000000",
+            "At": "0001-01-01T00:00:00.0000000+00:00",
+            "Day": "0001-01-01",
+            "Time": "00:00:00.0000000",
+            "Text": "",
+            "Data": ""
+          },
+          {
+            "Id": 4,
+            "I8": null,
+            "I16": null,
+            "I64": "9223372036854775807",
+            "F32": null,
+            "F64": null,
+            "Dec": "-0.0000000000000000000000000001",
+            "Flag": null,
+            "Uid": null,
+            "At": "9999-12-31T23:59:59.9999999+00:00",
+            "Day": "9999-12-31",
+            "Time": "23:59:59.9999999",
+            "Text": "\uD83D\uDE00",
+            "Data": null
+          },
+          {
+            "Id": 5,
+            "I8": null,
+            "I16": null,
+            "I64": null,
+            "F32": null,
+            "F64": null,
+            "Dec": "-0.00",
+            "Flag": null,
+            "Uid": null,
+            "At": null,
+            "Day": null,
+            "Time": null,
+            "Text": null,
+            "Data": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "nested objects, arrays and a vector",
+      "mql": "FROM [Kit].[Nested] ORDER BY [Id] SELECT [Id], [Address], [Scores], [Tags], [Blobs], [Lines], [Matrix], [Embedding]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000800010200020049640e010007004164647265737302000c00000400436974790c01000a00506f7374616c436f64650f0100060053636f7265730100000700456c656d656e740f01000400546167730c00000700456c656d656e740f01000500426c6f62730d00000700456c656d656e740f010005004c696e65730e00000700456c656d656e7402000c00000300536b7501000003005174790f010006004d61747269780f00000700456c656d656e740100000700456c656d656e741001000900456d62656464696e6703000000",
+      "rows": [
+        "002100000040000000500000006700000075000000a1000000c9000000010000000009000000160000000900000053746f636b686f6c6d0500000031313132320300000001000000feffffff030000000300000001000000610000000006000000c3a5c3a4c3b6020000000200000000ff00000000020000001000000000090000000200000003000000412d311000000000090000000100000003000000422d32030000000c00000002000000010000000200000004000000000000000800000001000000030000000000803f000000bf00000000",
+        "f02100000034000000380000003c0000003c0000003c0000003c00000002000000020900000013000000060000004d616c6dc3b60000000000000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Address",
+              "type": "OBJECT",
+              "nullable": true,
+              "fields": [
+                {
+                  "name": "City",
+                  "type": "STRING",
+                  "nullable": false
+                },
+                {
+                  "name": "PostalCode",
+                  "type": "STRING",
+                  "nullable": true
+                }
+              ]
+            },
+            {
+              "name": "Scores",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "INT32",
+                "nullable": false
+              }
+            },
+            {
+              "name": "Tags",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "STRING",
+                "nullable": false
+              }
+            },
+            {
+              "name": "Blobs",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "BYTES",
+                "nullable": false
+              }
+            },
+            {
+              "name": "Lines",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "OBJECT",
+                "nullable": false,
+                "fields": [
+                  {
+                    "name": "Sku",
+                    "type": "STRING",
+                    "nullable": false
+                  },
+                  {
+                    "name": "Qty",
+                    "type": "INT32",
+                    "nullable": false
+                  }
+                ]
+              }
+            },
+            {
+              "name": "Matrix",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "ARRAY",
+                "nullable": false,
+                "element": {
+                  "name": "Element",
+                  "type": "INT32",
+                  "nullable": false
+                }
+              }
+            },
+            {
+              "name": "Embedding",
+              "type": "VECTOR",
+              "nullable": true,
+              "dimensions": 3
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "Address": {
+              "City": "Stockholm",
+              "PostalCode": "11122"
+            },
+            "Scores": [
+              1,
+              -2,
+              3
+            ],
+            "Tags": [
+              "a",
+              "",
+              "åäö"
+            ],
+            "Blobs": [
+              "00ff",
+              ""
+            ],
+            "Lines": [
+              {
+                "Sku": "A-1",
+                "Qty": 2
+              },
+              {
+                "Sku": "B-2",
+                "Qty": 1
+              }
+            ],
+            "Matrix": [
+              [
+                1,
+                2
+              ],
+              [],
+              [
+                3
+              ]
+            ],
+            "Embedding": [
+              "1",
+              "-0.5",
+              "0"
+            ]
+          },
+          {
+            "Id": 2,
+            "Address": {
+              "City": "Malmö",
+              "PostalCode": null
+            },
+            "Scores": [],
+            "Tags": [],
+            "Blobs": null,
+            "Lines": null,
+            "Matrix": null,
+            "Embedding": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a polymorphic collection's rows",
+      "mql": "FROM [Kit].[Vehicles] ORDER BY [Id]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff0101000000090005005f7479706502000300436172010000000100010000000500446f6f7273040042696b65010000000100010000000500476561727305000c00000005005f7479706501020000020049640c00000005004c6162656c0e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e0d0101000800456e76656c6f7065",
+      "rows": [
+        "00150000001c0000002800000058000000010000000300000043617208000000726f6164737465720b30000000000000000000000000000000000000000000000001000000000000000019b49858158ddc0800000100000020000000000d00000014000000010000000300000043617208000000726f6164737465720002000000",
+        "00150000001d0000002700000057000000020000000400000042696b6506000000746f757265720b3000000000000000000000000000000000000000000000000100000000000000001bb49858158ddc080000010000001f000000000d00000015000000020000000400000042696b6506000000746f757265720015000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "_type",
+              "type": "STRING",
+              "nullable": false
+            },
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Label",
+              "type": "STRING",
+              "nullable": false
+            },
+            {
+              "name": "Meta",
+              "type": "OBJECT",
+              "nullable": false,
+              "fields": [
+                {
+                  "name": "ValidFrom",
+                  "type": "DATETIME",
+                  "nullable": true
+                },
+                {
+                  "name": "ValidTo",
+                  "type": "DATETIME",
+                  "nullable": true
+                },
+                {
+                  "name": "Revision",
+                  "type": "INT64",
+                  "nullable": false
+                },
+                {
+                  "name": "CreatedBy",
+                  "type": "BYTES",
+                  "nullable": true
+                },
+                {
+                  "name": "Sealed",
+                  "type": "BOOL",
+                  "nullable": false
+                },
+                {
+                  "name": "CreatedAt",
+                  "type": "DATETIME",
+                  "nullable": false
+                },
+                {
+                  "name": "SchemaVersion",
+                  "type": "INT32",
+                  "nullable": false
+                }
+              ]
+            },
+            {
+              "name": "Envelope",
+              "type": "BYTES",
+              "nullable": true
+            }
+          ],
+          "discriminator": "_type",
+          "subtypes": [
+            {
+              "value": "Car",
+              "fields": [
+                {
+                  "name": "Doors",
+                  "type": "INT32",
+                  "nullable": false
+                }
+              ]
+            },
+            {
+              "value": "Bike",
+              "fields": [
+                {
+                  "name": "Gears",
+                  "type": "INT32",
+                  "nullable": false
+                }
+              ]
+            }
+          ]
+        },
+        "rows": [
+          {
+            "_type": "Car",
+            "Id": 1,
+            "Label": "roadster",
+            "Meta": {
+              "ValidFrom": null,
+              "ValidTo": null,
+              "Revision": "1",
+              "CreatedBy": null,
+              "Sealed": false,
+              "CreatedAt": "2024-06-15T08:30:00.0000025+00:00",
+              "SchemaVersion": 1
+            },
+            "Envelope": "20000000000d00000014000000010000000300000043617208000000726f6164737465720002000000"
+          },
+          {
+            "_type": "Bike",
+            "Id": 2,
+            "Label": "tourer",
+            "Meta": {
+              "ValidFrom": null,
+              "ValidTo": null,
+              "Revision": "1",
+              "CreatedBy": null,
+              "Sealed": false,
+              "CreatedAt": "2024-06-15T08:30:00.0000027+00:00",
+              "SchemaVersion": 1
+            },
+            "Envelope": "1f000000000d00000015000000020000000400000042696b6506000000746f757265720015000000"
+          }
+        ],
+        "extensions": [
+          {
+            "Doors": 2
+          },
+          {
+            "Gears": 21
+          }
+        ]
+      }
+    },
+    {
+      "name": "subtype fields added after the rows were written",
+      "mql": "FROM [Kit].[Fleet] ORDER BY [Id]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff0103000000090005005f7479706502000500547275636b02000000030001000000050041786c65730100040007005061796c6f6164020034300c01000004004e6f74650700547261696c65720200000001000100040006004c656e6774680200313204000c00000005005f7479706501020000020049640e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e0d0101000800456e76656c6f7065",
+      "rows": [
+        "00110000001a0000004a0000000100000005000000547275636b0b3000000000000000000000000000000000000000000000000100000000000000002ab49858158ddc080000010000001200000000090000000100000005000000547275636b040d0000000300000028000000",
+        "00110000001c0000004c0000000200000007000000547261696c65720b3000000000000000000000000000000000000000000000000100000000000000002cb49858158ddc080000010000001400000000090000000200000007000000547261696c6572000c000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 3,
+          "fields": [
+            {
+              "name": "_type",
+              "type": "STRING",
+              "nullable": false
+            },
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Meta",
+              "type": "OBJECT",
+              "nullable": false,
+              "fields": [
+                {
+                  "name": "ValidFrom",
+                  "type": "DATETIME",
+                  "nullable": true
+                },
+                {
+                  "name": "ValidTo",
+                  "type": "DATETIME",
+                  "nullable": true
+                },
+                {
+                  "name": "Revision",
+                  "type": "INT64",
+                  "nullable": false
+                },
+                {
+                  "name": "CreatedBy",
+                  "type": "BYTES",
+                  "nullable": true
+                },
+                {
+                  "name": "Sealed",
+                  "type": "BOOL",
+                  "nullable": false
+                },
+                {
+                  "name": "CreatedAt",
+                  "type": "DATETIME",
+                  "nullable": false
+                },
+                {
+                  "name": "SchemaVersion",
+                  "type": "INT32",
+                  "nullable": false
+                }
+              ]
+            },
+            {
+              "name": "Envelope",
+              "type": "BYTES",
+              "nullable": true
+            }
+          ],
+          "discriminator": "_type",
+          "subtypes": [
+            {
+              "value": "Truck",
+              "fields": [
+                {
+                  "name": "Axles",
+                  "type": "INT32",
+                  "nullable": false
+                },
+                {
+                  "name": "Payload",
+                  "type": "INT32",
+                  "nullable": false
+                },
+                {
+                  "name": "Note",
+                  "type": "STRING",
+                  "nullable": true
+                }
+              ]
+            },
+            {
+              "value": "Trailer",
+              "fields": [
+                {
+                  "name": "Length",
+                  "type": "INT32",
+                  "nullable": false
+                }
+              ]
+            }
+          ]
+        },
+        "rows": [
+          {
+            "_type": "Truck",
+            "Id": 1,
+            "Meta": {
+              "ValidFrom": null,
+              "ValidTo": null,
+              "Revision": "1",
+              "CreatedBy": null,
+              "Sealed": false,
+              "CreatedAt": "2024-06-15T08:30:00.0000042+00:00",
+              "SchemaVersion": 1
+            },
+            "Envelope": "1200000000090000000100000005000000547275636b040d0000000300000028000000"
+          },
+          {
+            "_type": "Trailer",
+            "Id": 2,
+            "Meta": {
+              "ValidFrom": null,
+              "ValidTo": null,
+              "Revision": "1",
+              "CreatedBy": null,
+              "Sealed": false,
+              "CreatedAt": "2024-06-15T08:30:00.0000044+00:00",
+              "SchemaVersion": 1
+            },
+            "Envelope": "1400000000090000000200000007000000547261696c6572000c000000"
+          }
+        ],
+        "extensions": [
+          {
+            "Axles": 3,
+            "Payload": 40,
+            "Note": null
+          },
+          {
+            "Length": 12
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reference, a pinned reference and an array of them",
+      "mql": "FROM [Kit].[Orders] ORDER BY [Id] SELECT [Id], [CustomerId], [Pin], [Pins], [Total]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000500050200020049640209000a00437573746f6d65724964050000000000020902030050696e0500000000000f0902040050696e730200000700456c656d656e740500000000000400000500546f74616c",
+      "rows": [
+        "003d0000000193f2a17b5c7d129f3ba2c8d5e160240700000000000000070000000000000001000000000000000b270000000000000000000000000200020000000700000000000000010000000000000007000000000000000100000000000000",
+        "063d0000000193f2a17b5c7d13a04cb3d9e6f271350000000000000000000000000000000000000000000000000500000000000000000000000000000000000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [
+        "/expected/schema/fields/1/targetId",
+        "/expected/schema/fields/2/targetId",
+        "/expected/schema/fields/3/targetId"
+      ],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "GUID",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "CustomerId",
+              "type": "INT64",
+              "nullable": true,
+              "targetId": 5
+            },
+            {
+              "name": "Pin",
+              "type": "INT64",
+              "nullable": true,
+              "pinned": true,
+              "targetId": 5
+            },
+            {
+              "name": "Pins",
+              "type": "ARRAY",
+              "nullable": true,
+              "pinned": true,
+              "targetId": 5,
+              "element": {
+                "name": "Element",
+                "type": "INT64",
+                "nullable": false
+              }
+            },
+            {
+              "name": "Total",
+              "type": "DECIMAL",
+              "nullable": false
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": "0193f2a1-7b5c-7d12-9f3b-a2c8d5e16024",
+            "CustomerId": "7",
+            "Pin": {
+              "Id": "7",
+              "Revision": "1"
+            },
+            "Pins": [
+              {
+                "Id": "7",
+                "Revision": "1"
+              },
+              {
+                "Id": "7",
+                "Revision": "1"
+              }
+            ],
+            "Total": "99.95"
+          },
+          {
+            "Id": "0193f2a1-7b5c-7d13-a04c-b3d9e6f27135",
+            "CustomerId": null,
+            "Pin": null,
+            "Pins": [],
+            "Total": "5"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an array of arrays of pinned references, collected from arrays of them",
+      "mql": "FROM [Kit].[Orders] SELECT COLLECT_ARRAY([Pins] ORDER BY [Id]) AS [PinLists]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff0101000000000001000f0100080050696e4c697374730f08020700456c656d656e740200000700456c656d656e74050000000000",
+      "rows": [
+        "000500000002000000240000000200000007000000000000000100000000000000070000000000000001000000000000000400000000000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [
+        "/expected/schema/fields/0/element/targetId"
+      ],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "PinLists",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "ARRAY",
+                "nullable": false,
+                "pinned": true,
+                "targetId": 5,
+                "element": {
+                  "name": "Element",
+                  "type": "INT64",
+                  "nullable": false
+                }
+              }
+            }
+          ]
+        },
+        "rows": [
+          {
+            "PinLists": [
+              [
+                {
+                  "Id": "7",
+                  "Revision": "1"
+                },
+                {
+                  "Id": "7",
+                  "Revision": "1"
+                }
+              ],
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an array of arrays of pinned references, each element replaced by an array of them",
+      "mql": "FROM (FROM [Kit].[Orders] SELECT [Id], [Pins], [Groups]) [o] ORDER BY [Id] SELECT * REPLACE ([Pins] AS [Groups][])",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000300050000020049640f0902040050696e730200000700456c656d656e740500000000000f0100060047726f7570730f08020700456c656d656e740200000700456c656d656e74050000000000",
+      "rows": [
+        "00190000003d0000000193f2a17b5c7d129f3ba2c8d5e16024020000000700000000000000010000000000000007000000000000000100000000000000020000002400000002000000070000000000000001000000000000000700000000000000010000000000000024000000020000000700000000000000010000000000000007000000000000000100000000000000",
+        "00190000001d0000000193f2a17b5c7d13a04cb3d9e6f2713500000000010000000400000000000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [
+        "/expected/schema/fields/1/targetId",
+        "/expected/schema/fields/2/element/targetId"
+      ],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "GUID",
+              "nullable": false
+            },
+            {
+              "name": "Pins",
+              "type": "ARRAY",
+              "nullable": true,
+              "pinned": true,
+              "targetId": 5,
+              "element": {
+                "name": "Element",
+                "type": "INT64",
+                "nullable": false
+              }
+            },
+            {
+              "name": "Groups",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "ARRAY",
+                "nullable": false,
+                "pinned": true,
+                "targetId": 5,
+                "element": {
+                  "name": "Element",
+                  "type": "INT64",
+                  "nullable": false
+                }
+              }
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": "0193f2a1-7b5c-7d12-9f3b-a2c8d5e16024",
+            "Pins": [
+              {
+                "Id": "7",
+                "Revision": "1"
+              },
+              {
+                "Id": "7",
+                "Revision": "1"
+              }
+            ],
+            "Groups": [
+              [
+                {
+                  "Id": "7",
+                  "Revision": "1"
+                },
+                {
+                  "Id": "7",
+                  "Revision": "1"
+                }
+              ],
+              [
+                {
+                  "Id": "7",
+                  "Revision": "1"
+                },
+                {
+                  "Id": "7",
+                  "Revision": "1"
+                }
+              ]
+            ]
+          },
+          {
+            "Id": "0193f2a1-7b5c-7d13-a04c-b3d9e6f27135",
+            "Pins": [],
+            "Groups": [
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an array of arrays of polymorphic objects",
+      "mql": "FROM [Kit].[Grids] ORDER BY [Id] SELECT [Id], [Cells]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000200010200020049640f0100050043656c6c730f14000700456c656d656e740e34000700456c656d656e7402000c000004004b696e640c000005005f7479706505005f747970650200040057616c6c010001000006004865696768740400446f6f7201000100000500576964746805005f74797065",
+      "rows": [
+        "000900000001000000020000005000000002000000230000001a00000000090000001200000005000000627269636b0400000057616c6c00030000002100000018000000000900000010000000030000006f616b04000000446f6f7200020000000400000000000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Cells",
+              "type": "ARRAY",
+              "nullable": true,
+              "element": {
+                "name": "Element",
+                "type": "ARRAY",
+                "nullable": false,
+                "element": {
+                  "name": "Element",
+                  "type": "OBJECT",
+                  "nullable": false,
+                  "fields": [
+                    {
+                      "name": "Kind",
+                      "type": "STRING",
+                      "nullable": false
+                    },
+                    {
+                      "name": "_type",
+                      "type": "STRING",
+                      "nullable": false
+                    }
+                  ],
+                  "discriminator": "_type",
+                  "subtypes": [
+                    {
+                      "value": "Wall",
+                      "fields": [
+                        {
+                          "name": "Height",
+                          "type": "INT32",
+                          "nullable": false
+                        }
+                      ]
+                    },
+                    {
+                      "value": "Door",
+                      "fields": [
+                        {
+                          "name": "Width",
+                          "type": "INT32",
+                          "nullable": false
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "discriminator": "_type",
+                "subtypes": []
+              }
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "Cells": [
+              [
+                {
+                  "Kind": "brick",
+                  "_type": "Wall",
+                  "Height": 3
+                },
+                {
+                  "Kind": "oak",
+                  "_type": "Door",
+                  "Width": 2
+                }
+              ],
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a parameter in the filter",
+      "mql": "FROM [Kit].[Scalars] WHERE [Id] = @id SELECT [Id], [Text]",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "INT32",
+          "value": 1
+        }
+      ],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000200010200020049640c0100040054657874",
+      "rows": [
+        "00090000000100000010000000c3a5c3a4c3b620e697a5e69cace8aa9e"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Text",
+              "type": "STRING",
+              "nullable": true
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "Text": "åäö 日本語"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a page of rows with the total count",
+      "mql": "FROM [Kit].[Scalars] ORDER BY [Id] SELECT [Id]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": true,
+        "readSources": false,
+        "pageOffset": 1,
+        "pageLimit": 2
+      },
+      "schema": "ff01010000000000010001020002004964",
+      "rows": [
+        "0002000000",
+        "0003000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "5"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 2
+          },
+          {
+            "Id": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "a projected VECTOR parameter",
+      "mql": "FROM [Kit].[Scalars] WHERE [Id] = @id SELECT [Id], @v AS [V]",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "INT32",
+          "value": 1
+        },
+        {
+          "name": "v",
+          "type": "VECTOR",
+          "value": [
+            "0.25",
+            "-1"
+          ]
+        }
+      ],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff0101000000000002000102000200496410010001005602000000",
+      "rows": [
+        "0009000000010000000000803e000080bf"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "V",
+              "type": "VECTOR",
+              "nullable": true,
+              "dimensions": 2
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "V": [
+              "0.25",
+              "-1"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a default, computed columns, an enum and a named type with its checks",
+      "mql": "FROM [Kit].[Catalog] ORDER BY [Id] SELECT [Id], [Status], [Qty], [Doubled], [Tripled], [Color], [Price]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000700010200020049640c000406005374617475730500276e65772701000003005174790201080700446f75626c656409005b5174795d202a2032000500000001000000000201080700547269706c656409005b5174795d202a2033010500000001000000000141000500436f6c6f72000000000000400080000000000000e10e01c00500507269636502000400000600416d6f756e740c0004080043757272656e637905002753454b27000000000000400080000000000000f1010000000d005b416d6f756e745d203e3d2030050000000100000000",
+      "rows": [
+        "00250000002c000000010000000400000008000000000000000c0000000000000002000000030000006e65770015000000b60300000000000000000000000002000300000053454b"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [
+        "/expected/schema/fields/5/enumId",
+        "/expected/schema/fields/6/typeId"
+      ],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Status",
+              "type": "STRING",
+              "nullable": false
+            },
+            {
+              "name": "Qty",
+              "type": "INT32",
+              "nullable": false
+            },
+            {
+              "name": "Doubled",
+              "type": "INT64",
+              "nullable": true,
+              "computed": "virtual"
+            },
+            {
+              "name": "Tripled",
+              "type": "INT64",
+              "nullable": true,
+              "computed": "stored"
+            },
+            {
+              "name": "Color",
+              "type": "INT32",
+              "nullable": true,
+              "enumId": "00000000-0000-4000-8000-0000000000e1"
+            },
+            {
+              "name": "Price",
+              "type": "OBJECT",
+              "nullable": true,
+              "typeId": "00000000-0000-4000-8000-0000000000f1",
+              "fields": [
+                {
+                  "name": "Amount",
+                  "type": "DECIMAL",
+                  "nullable": false
+                },
+                {
+                  "name": "Currency",
+                  "type": "STRING",
+                  "nullable": false
+                }
+              ]
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "Status": "new",
+            "Qty": 4,
+            "Doubled": "8",
+            "Tripled": "12",
+            "Color": 2,
+            "Price": {
+              "Amount": "9.50",
+              "Currency": "SEK"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "type keywords beside types named with their letters, which only a bracketed name names",
+      "mql": "FROM [Kit].[Keywords] ORDER BY [Id] SELECT [Id], [S], [I], [Named]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000400010200020049640c01000100530101000100490e014005004e616d656401000101000400536f6d65000000000000400080000000000000f2",
+      "rows": [
+        "001100000016000000010000000500000001000000780007000000"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [
+        "/expected/schema/fields/3/typeId"
+      ],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "S",
+              "type": "STRING",
+              "nullable": true
+            },
+            {
+              "name": "I",
+              "type": "INT32",
+              "nullable": true
+            },
+            {
+              "name": "Named",
+              "type": "OBJECT",
+              "nullable": true,
+              "typeId": "00000000-0000-4000-8000-0000000000f2",
+              "fields": [
+                {
+                  "name": "Some",
+                  "type": "INT32",
+                  "nullable": true
+                }
+              ]
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "S": "x",
+            "I": 5,
+            "Named": {
+              "Some": 7
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the read sources of a query",
+      "mql": "FROM [Kit].[Scalars] WHERE [Id] = 1 SELECT [Id], [Text], [I64] + 1 AS [Next]",
+      "parameters": [],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": true
+      },
+      "schema": "ff010100000004000300010200020049640c010004005465787402010004004e65787401000002000000000003000100000000000101000000000102000101000000",
+      "rows": [
+        "001100000001000000020000000000200010000000c3a5c3a4c3b620e697a5e69cace8aa9e"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [
+        "/expected/schema/readSources/reads/0/collectionId"
+      ],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT32",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Text",
+              "type": "STRING",
+              "nullable": true
+            },
+            {
+              "name": "Next",
+              "type": "INT64",
+              "nullable": true
+            }
+          ],
+          "readSources": {
+            "reads": [
+              {
+                "mode": "Current",
+                "collectionId": 2,
+                "validFrom": null,
+                "validTo": null
+              }
+            ],
+            "entries": [
+              {
+                "path": [
+                  0
+                ],
+                "kind": "Row",
+                "reads": [
+                  0
+                ]
+              },
+              {
+                "path": [
+                  1
+                ],
+                "kind": "Row",
+                "reads": [
+                  0
+                ]
+              },
+              {
+                "path": [
+                  2
+                ],
+                "kind": "Computed",
+                "reads": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        "rows": [
+          {
+            "Id": 1,
+            "Text": "åäö 日本語",
+            "Next": "9007199254740994"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an integral DECIMAL where an INT64 is",
+      "mql": "FROM [Kit].[Customers] WHERE [Id] = @id LIMIT @limit SELECT [Id], [Name]",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "DECIMAL",
+          "value": "7.0"
+        },
+        {
+          "name": "limit",
+          "type": "DECIMAL",
+          "value": "1"
+        }
+      ],
+      "options": {
+        "includeTotalCount": false,
+        "readSources": false
+      },
+      "schema": "ff010100000000000200020200020049640c000004004e616d65",
+      "rows": [
+        "000d000000070000000000000003000000416461"
+      ],
+      "end": {
+        "statementOutcome": false,
+        "totalCount": "-1"
+      },
+      "varies": [],
+      "expected": {
+        "schema": {
+          "version": 1,
+          "fields": [
+            {
+              "name": "Id",
+              "type": "INT64",
+              "nullable": false,
+              "primaryKey": true
+            },
+            {
+              "name": "Name",
+              "type": "STRING",
+              "nullable": false
+            }
+          ]
+        },
+        "rows": [
+          {
+            "Id": "7",
+            "Name": "Ada"
+          }
+        ]
+      }
+    }
+  ],
+  "malformed": [
+    {
+      "name": "a field name with a dot",
+      "schema": "ff010100000000000200010200020049640c0100040054652e74",
+      "rows": []
+    },
+    {
+      "name": "a field name ending in []",
+      "schema": "ff010100000000000200010200020049640c0100040054655b5d",
+      "rows": []
+    },
+    {
+      "name": "a field name holding [",
+      "schema": "ff010100000000000200010200020049640c0100040054655b74",
+      "rows": []
+    },
+    {
+      "name": "a field name holding ]",
+      "schema": "ff010100000000000200010200020049640c0100040054655d74",
+      "rows": []
+    },
+    {
+      "name": "a nullable element of an array of scalars",
+      "schema": "ff010100000000000800010200020049640e010007004164647265737302000c00000400436974790c01000a00506f7374616c436f64650f0100060053636f7265730101000700456c656d656e740f01000400546167730c00000700456c656d656e740f01000500426c6f62730d00000700456c656d656e740f010005004c696e65730e00000700456c656d656e7402000c00000300536b7501000003005174790f010006004d61747269780f00000700456c656d656e740100000700456c656d656e741001000900456d62656464696e6703000000",
+      "rows": []
+    },
+    {
+      "name": "a nullable element of an array of objects",
+      "schema": "ff010100000000000800010200020049640e010007004164647265737302000c00000400436974790c01000a00506f7374616c436f64650f0100060053636f7265730100000700456c656d656e740f01000400546167730c00000700456c656d656e740f01000500426c6f62730d00000700456c656d656e740f010005004c696e65730e01000700456c656d656e7402000c00000300536b7501000003005174790f010006004d61747269780f00000700456c656d656e740100000700456c656d656e741001000900456d62656464696e6703000000",
+      "rows": []
+    },
+    {
+      "name": "a nullable element of an array of arrays",
+      "schema": "ff010100000000000800010200020049640e010007004164647265737302000c00000400436974790c01000a00506f7374616c436f64650f0100060053636f7265730100000700456c656d656e740f01000400546167730c00000700456c656d656e740f01000500426c6f62730d00000700456c656d656e740f010005004c696e65730e00000700456c656d656e7402000c00000300536b7501000003005174790f010006004d61747269780f01000700456c656d656e740100000700456c656d656e741001000900456d62656464696e6703000000",
+      "rows": []
+    },
+    {
+      "name": "a nullable element of an inner array",
+      "schema": "ff010100000000000800010200020049640e010007004164647265737302000c00000400436974790c01000a00506f7374616c436f64650f0100060053636f7265730100000700456c656d656e740f01000400546167730c00000700456c656d656e740f01000500426c6f62730d00000700456c656d656e740f010005004c696e65730e00000700456c656d656e7402000c00000300536b7501000003005174790f010006004d61747269780f00000700456c656d656e740101000700456c656d656e741001000900456d62656464696e6703000000",
+      "rows": []
+    },
+    {
+      "name": "a nullable element of an array of pins",
+      "schema": "ff010100000000000500050200020049640209000a00437573746f6d65724964050000000000020902030050696e0500000000000f0902040050696e730201000700456c656d656e740500000000000400000500546f74616c",
+      "rows": []
+    },
+    {
+      "name": "a pinned element of an array of pins",
+      "schema": "ff010100000000000500050200020049640209000a00437573746f6d65724964050000000000020902030050696e0500000000000f0902040050696e730200020700456c656d656e740500000000000400000500546f74616c",
+      "rows": []
+    },
+    {
+      "name": "a pinned element of an inner array of pins",
+      "schema": "ff0101000000000001000f0100080050696e4c697374730f08020700456c656d656e740200020700456c656d656e74050000000000",
+      "rows": []
+    },
+    {
+      "name": "the pinned flag on an array of arrays of pins",
+      "schema": "ff0101000000000001000f0102080050696e4c697374730f08020700456c656d656e740200000700456c656d656e74050000000000",
+      "rows": []
+    },
+    {
+      "name": "the polymorphic flag on an array of polymorphic arrays",
+      "schema": "ff010100000000000200010200020049640f0500050043656c6c730f14000700456c656d656e740e34000700456c656d656e7402000c000004004b696e640c000005005f7479706505005f747970650200040057616c6c010001000006004865696768740400446f6f7201000100000500576964746805005f74797065",
+      "rows": []
+    },
+    {
+      "name": "a nullable polymorphic element of an inner array",
+      "schema": "ff010100000000000200010200020049640f0100050043656c6c730f14000700456c656d656e740e35000700456c656d656e7402000c000004004b696e640c000005005f7479706505005f747970650200040057616c6c010001000006004865696768740400446f6f7201000100000500576964746805005f74797065",
+      "rows": []
+    },
+    {
+      "name": "a polymorphic mapping without the Envelope column",
+      "schema": "ff0101000000090005005f7479706502000300436172010000000100010000000500446f6f7273040042696b65010000000100010000000500476561727304000c00000005005f7479706501020000020049640c00000005004c6162656c0e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e",
+      "rows": []
+    },
+    {
+      "name": "a polymorphic mapping whose Envelope column is named envelope",
+      "schema": "ff0101000000090005005f7479706502000300436172010000000100010000000500446f6f7273040042696b65010000000100010000000500476561727305000c00000005005f7479706501020000020049640c00000005004c6162656c0e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e0d0101000800656e76656c6f7065",
+      "rows": []
+    },
+    {
+      "name": "a polymorphic mapping whose Envelope column is not engine-managed",
+      "schema": "ff0101000000090005005f7479706502000300436172010000000100010000000500446f6f7273040042696b65010000000100010000000500476561727305000c00000005005f7479706501020000020049640c00000005004c6162656c0e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e0d0100000800456e76656c6f7065",
+      "rows": []
+    },
+    {
+      "name": "a polymorphic mapping whose Envelope column is a STRING",
+      "schema": "ff0101000000090005005f7479706502000300436172010000000100010000000500446f6f7273040042696b65010000000100010000000500476561727305000c00000005005f7479706501020000020049640c00000005004c6162656c0e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e0c0101000800456e76656c6f7065",
+      "rows": []
+    },
+    {
+      "name": "two field names the same without regard to case",
+      "schema": "ff010100000000000e0001020002004964090100020049380a0100030049313602010003004936340b01000300463332030100030046363404010003006441590001000400466c61670501000300556964060100020041740701000300446179080100040054696d650c01000400546578740d0100040044617461",
+      "rows": []
+    },
+    {
+      "name": "two field names the same by a mapping Unicode 16.0 added",
+      "schema": "ff010100000000000e00010200020049640901000200c69b0a010003004931360201000300ea9f9c0b01000300463332030100030046363404010003004465630001000400466c61670501000300556964060100020041740701000300446179080100040054696d650c01000400546578740d0100040044617461",
+      "rows": []
+    },
+    {
+      "name": "a NULL fixed-width field holding a nonzero byte",
+      "schema": "ff010100000000000e0001020002004964090100020049380a0100030049313602010003004936340b01000300463332030100030046363404010003004465630001000400466c61670501000300556964060100020041740701000300446179080100040054696d650c01000400546578740d0100040044617461",
+      "rows": [
+        "fe3f5c0000005c00000002000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      ]
+    },
+    {
+      "name": "a NULL variable-width field holding a byte",
+      "schema": "ff010100000000000e0001020002004964090100020049380a0100030049313602010003004936340b01000300463332030100030046363404010003004465630001000400466c61670501000300556964060100020041740701000300446179080100040054696d650c01000400546578740d0100040044617461",
+      "rows": [
+        "fe3f5c0000005d0000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000078"
+      ]
+    },
+    {
+      "name": "a polymorphic row whose column differs from its envelope",
+      "schema": "ff0101000000090005005f7479706502000300436172010000000100010000000500446f6f7273040042696b65010000000100010000000500476561727305000c00000005005f7479706501020000020049640c00000005004c6162656c0e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e0d0101000800456e76656c6f7065",
+      "rows": [
+        "00150000001c0000002800000058000000010000000300000043617208000000526f6164737465720b30000000000000000000000000000000000000000000000001000000000000000019b49858158ddc0800000100000020000000000d00000014000000010000000300000043617208000000726f6164737465720002000000"
+      ]
+    },
+    {
+      "name": "an empty extension for a subtype with extension fields",
+      "schema": "ff0101000000090005005f7479706502000300436172010000000100010000000500446f6f7273040042696b65010000000100010000000500476561727305000c00000005005f7479706501020000020049640c00000005004c6162656c0e00010004004d657461070006010000090056616c696446726f6d06010000070056616c6964546f0200000008005265766973696f6e0d01000109004372656174656442790000000006005365616c6564060000000900437265617465644174010000000d00536368656d6156657273696f6e0d0101000800456e76656c6f7065",
+      "rows": [
+        "00150000001c0000002800000058000000010000000300000043617208000000726f6164737465720b30000000000000000000000000000000000000000000000001000000000000000019b49858158ddc0800000100000020000000000d00000014000000010000000300000043617208000000726f616473746572"
+      ]
+    }
+  ]
+}

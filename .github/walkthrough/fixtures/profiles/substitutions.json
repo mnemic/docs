@@ -1,0 +1,9 @@
+{
+  "description": "Substitutes two names a fixture page uses, lists a third the page uses only inside longer names, and a fourth that only another substitution's replacement holds.",
+  "substitutions": [
+    { "find": "ghcr.io/mnemic/mnemic:1", "replace": "example/server:test" },
+    { "find": "--name mnemic", "replace": "--name walk-1" },
+    { "find": "mnemic-data", "replace": "walk-data" },
+    { "find": "walk-1", "replace": "chained" }
+  ]
+}

@@ -1,207 +1,328 @@
 # Views
 
-A view is a named, persisted SELECT statement. Querying a view inlines its body so the result is exactly what the underlying SELECT would produce — but you write the predicate / projection / join once, in one place, and every caller agrees on it.
+Name a read query once and query it like a collection, so every caller filters, joins and projects the same way.
 
-## DDL
+## What it is
 
-```mql
-CREATE [OR REPLACE] VIEW [Ns].[Name] AS <from-query>;
-ALTER VIEW [Ns].[Name] AS <new-from-query>;
-ALTER VIEW [Ns].[Name] RENAME TO [Ns].[NewName];
-DROP VIEW [Ns].[Name] [CASCADE];
-DESCRIBE VIEW [Ns].[Name];
+A view is a named read query stored in the database. A query that reads the view runs the view's query in its place, so the result is what that query would return. A view stores no rows, so what it returns is always current. Views are schema, so you create and change them inside a [migration](migrations.md).
 
-FROM [Mnemic].[Views];  -- catalog of every view in the database
-```
-
-### Example
-
-```mql
-CREATE VIEW [Sales].[BigOrders] AS
-    FROM [Sales].[Orders] WHERE [Total] >= 1000;
-
--- Use it just like a collection
-FROM [Sales].[BigOrders] WHERE [Customer] = 'Acme';
-
--- View on view
-CREATE VIEW [Sales].[HugeOrders] AS
-    FROM [Sales].[BigOrders] WHERE [Total] >= 10000;
-
--- Rename, or move to another namespace; [Sales].[HugeOrders] keeps reading it
-ALTER VIEW [Sales].[BigOrders] RENAME TO [Reports].[LargeOrders];
-```
-
-`RENAME TO` takes the complete destination name, as `ALTER COLLECTION ... RENAME TO` does: another namespace moves the view there, and that namespace needs no separate creation. The view keeps its ID, body, creation time and every dependent: views, materialized views and trigger bodies that read it bind its identity, so they follow it to the new name without being rewritten, and an INCREMENTAL materialized view keeps maintaining from it. The old name stops resolving and is free for another collection or view, even later in the same migration. Renaming a view to its own name changes nothing; a casing-only change updates the stored spelling. Like every view change, a rename runs in a migration: ABORT restores the old name, and COMMIT publishes the new one to other sessions.
-
-## How inlining works
-
-When a query references a view in `FROM`, `JOIN`, a lateral `CROSS APPLY` / `OUTER APPLY`, or a scalar / `EXISTS` / `IN` subquery inside `WHERE` / `HAVING`, the executor substitutes the view's body before dispatch. The same inlining applies to subqueries inside `UPDATE`, `REPLACE`, `DELETE`, and `CANCEL VERSION` predicates. Set-operation branches share one transitive binding scope, so view references work from either side of `UNION`, `INTERSECT`, and `EXCEPT`. Conceptually:
-
-```mql
--- You write
-FROM [Sales].[BigOrders] WHERE [Customer] = 'Acme';
-
--- Executor runs the equivalent of
-WITH [BigOrders] AS (
-    FROM [Sales].[Orders] WHERE [Total] >= 1000
-)
-FROM [BigOrders] WHERE [Customer] = 'Acme';
-```
-
-A CTE name is unqualified, so the expansion is shown with a local name; the view itself keeps its qualified identity.
-
-View-on-view chains expand transitively, however long: execution, schema discovery and `EXPLAIN` walk a chain link by link, and the expanded views do not count toward the 9,362 definitions a `WITH` list accepts. Cycles are detected and rejected at query-dispatch time with `User / INVALID_DEFINITION`.
-
-`EXPLAIN` and `EXPLAIN ANALYZE` resolve read queries through transitive plain views. Static EXPLAIN validates schema without reading rows; ANALYZE executes the query. Both honor the current migration's private view definitions.
-
-## Lifecycle and write rules
-
-- **Views are read-only.** `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL`, and `CANCEL VERSION` reject a view target with the classified `User / VIEW_READ_ONLY` diagnostic. Target the underlying collection, or use a materialized view when the query result itself must be stored.
-- **Every supported query-source position is inlined.** This includes top-level and nested `FROM`, `JOIN`, lateral APPLY, set-operation branches, query or DML `WHERE` / `HAVING` subqueries, and scalar subqueries inside SELECT expressions, CASE arms, and window arguments.
-- **The migration owner reads its own view changes.** Queries, DML subqueries, `DESCRIBE VIEW`, and MANUAL materialized-view seeding use earlier CREATE, ALTER, REPLACE, and DROP operations in the same migration. Other sessions see committed definitions until COMMIT; ABORT restores the prior definitions. Read-only checks and relation name checks follow the owner's current state.
-- **Relation removal uses Restrict by default.** `DROP COLLECTION` and `DROP VIEW` reject a direct or transitive dependent view, and a view (or a view in the `CASCADE` closure) that a trigger body reads, naming the trigger. Pending additions protect their sources; pending removals and replacements release their former dependencies. Remove a chain outside-in in one migration. Commit checks concurrent dependencies and name conflicts.
-- **Renames preserve static dependencies.** Collection, namespace and view renames retain bound collection and view IDs. Stored view bodies and binding payloads remain unchanged; current query text is rendered from those identities. Reusing an old name cannot redirect a stored reference to a new object.
-- **Collection schema changes validate dependent plain views.** ADD, DROP, RENAME FIELD, and other schema changes succeed when every affected view still binds against the migration's resulting schema. Wildcard views derive new fields automatically. Checks include join conditions, ordering, aggregate filters, windows, and nested queries without executing the view or requiring its runtime parameter values. An invalid direct or transitive definition names the offending view and aborts the migration. Earlier view replacements or removals in the same migration participate in this schema check. Commit rechecks the latest dependencies: a source generation that standalone structural work changed after the migration read it rolls the migration back with the transient `MIGRATION_CONFLICT`, and running it again reads the published definitions. Materialized-view and trigger protections also apply.
-- **Explicit `CASCADE` removes the complete plain-view closure for DROP.** `DROP VIEW` and `DROP COLLECTION` preflight the dependency graph, reject a reachable cycle without mutation (`INVALID_DEFINITION`), and remove dependent views deepest-first. Collection and namespace rename still accept `CASCADE`; their bound static dependencies remain intact and no dependent views are dropped.
-- **No materialised column list.** `[Mnemic].[Views]` stores the SELECT body but not its output schema. `DESCRIBE VIEW` plans that body against current source generations, abandons its unconsumed row source, and returns the derived fields in the same one-row `[Mnemic].[Collections]` shape as `DESCRIBE COLLECTION`. A view has no key, so `PrimaryKey` is empty and no field is `IsPrimaryKey` or `IsAutoIncrement`, even when the body projects its source's key; and `Fields` lists only data columns, never the private `Meta` and `Envelope` slots a query appends, which a collection's row omits too.
-
-## Maintained dependents
-
-A plain view can feed an INCREMENTAL materialized view, including through other plain views. Its physical inputs drive full recomputation. ALTER VIEW and CREATE OR REPLACE VIEW validate and rebuild affected maintained generations in the same migration; MANUAL snapshots keep their prior contents. A rename rebuilds nothing: maintenance continues from the same inputs under the view's new name. Invalid output fields, keys, or dependency cycles abort the migration. DROP and CASCADE require removing or retargeting all materialized dependents first. See [materialized views](materialized-views.md#plain-views-as-maintained-sources).
-
-## Validation rules
-
-`CREATE VIEW` rejects:
-
-- a duplicate name (use `CREATE OR REPLACE` to overwrite);
-- a body that is not a read query (FROM, WITH, and set expressions are accepted): `CREATE VIEW [App].[V] AS DELETE FROM [App].[Items]` reports `SYNTAX_ERROR` `CREATE VIEW body must be a read query (FROM, WITH or a set operation), not DELETE.`;
-- a name in the `[Mnemic]` / `[Mnemic.*]` namespace;
-- a name that collides with an existing real collection;
-- a body that does not bind: a field its sources do not declare, anywhere in the body (a projection expression, an aggregate, `WHERE`, an ordering, a nested query), or an array element path where one value per row is read (a column, a grouping, ordering or window key, an aggregate or function argument; [element paths read no single value](queries.md#array-element-paths-read-no-single-value)). The body binds over catalog metadata, without reading rows, exactly as a later migration that revalidates the view binds it, so the definition is refused now instead of blocking every later change to its sources: `CREATE VIEW [App].[V] AS FROM [App].[Items] SELECT [Id], [Nope] + 1 AS [X]` reports `UNKNOWN_FIELD` `Invalid definition for view '[App].[V]': Unknown field 'Nope' in expression.` `CREATE OR REPLACE VIEW` and `ALTER VIEW` bind the new body the same way, against the other definitions in effect before the replacement; a reference cycle the new body closes is still rejected at dispatch time.
-
-`ALTER VIEW`, its `RENAME TO` form included, rejects an unknown view name with `UNKNOWN_OBJECT` (use `CREATE VIEW`). `ALTER VIEW ... RENAME TO` applies the name rules of `CREATE VIEW` to its destination: a name a collection, another view or a materialized view already holds is `DUPLICATE_NAME`, a `[Mnemic]` / `[Mnemic.*]` destination is `RESERVED_NAMESPACE`, and a transient-backing segment is `RESERVED_NAME`. `DROP VIEW` rejects an unknown view name, and without `CASCADE` rejects a view that other views reference (see *Lifecycle and write rules* above).
-
-Programmatically constructed `CREATE`, `ALTER`, `ALTER ... RENAME`, and `DROP VIEW` statements must use the same exact canonical `[Ns].[Name]` identity accepted by parsed MQL. Malformed UTF-16 and non-canonical names fail before any dependency or catalog lookup, so they cannot alias a different persisted view.
-
-## Persistence
-
-Views persist to the catalog collection `[Mnemic].[Views]`:
-
-| Field           | Type            | Notes |
-|-----------------|-----------------|-------|
-| `Id`            | `GUID`          | primary key, synthesized at CREATE |
-| `Name`          | `STRING`        | the view's bracketed name. UNIQUE secondary index (case-insensitive) — duplicates are rejected at the catalog level. |
-| `NamespaceId`   | `GUID`          | the identity of the view's namespace, stable across a namespace rename |
-| `BodyText`      | `STRING`        | the canonical text of the SELECT body, rendered with the current names of the objects it reads (a rename shows the new name), not the text as written |
-| `CreatedAt`     | `DATETIMEOFFSET`| at CREATE |
-| `LastAlteredAt` | `DATETIMEOFFSET`| at last CREATE / ALTER, a rename included |
-
-Definitions survive engine restart: on first use after reopen, the catalog is scanned and every read body is re-parsed with its complete CTE and set scopes. Malformed or non-read bodies and duplicate persisted names fail closed on first use; Mnemic neither disables the definition nor chooses/deletes a duplicate.
-
-## Comparison with CTEs
-
-Both name a query. Differences:
-
-| | **View** | **CTE** |
-|---|---|---|
-| Surface | MQL DDL (`CREATE VIEW`) | Inline `WITH [name] AS (...)` |
-| Scope | Database-wide, every query sees it | One query only |
-| Persistence | Survives engine restart | Lives for one statement |
-| Multi-call use | One definition, many callers | Each caller redefines |
-
-Use a view when the same SELECT will be reused across many queries or callers. Use a CTE when the named subquery is local to one statement.
-
-## See also
-
-- [System collections](system-collections.md) — the catalog views, including `[Mnemic].[Views]`.
-- [CTEs](cte.md) — the intra-query naming primitive.
-
-## Detailed syntax and execution
-
-
-<a id="syntax-create--alter--drop--describe-view"></a>
-
-### CREATE / ALTER / DROP / DESCRIBE VIEW
+This view lists the products in stock, and the query reads it as it would a collection:
 
 ```sql
-CREATE [OR REPLACE] VIEW [Ns].[Name] AS <from-query>;
-ALTER VIEW [Ns].[Name] AS <new-from-query>;
-ALTER VIEW [Ns].[Name] RENAME TO [Ns].[NewName];
-DROP VIEW [Ns].[Name] [CASCADE];
-DESCRIBE VIEW [Ns].[Name];
+BEGIN MIGRATION 1;
+CREATE VIEW [Shop].[InStock] AS
+FROM [Shop].[Products] WHERE [Stock] > 0 SELECT [Sku], [Name], [Price], [Stock];
+COMMIT MIGRATION;
 
-FROM [Mnemic].[Views];  -- catalog
+FROM [Shop].[InStock] WHERE [Price] < 2000 ORDER BY [Price] SELECT [Sku], [Name], [Price];
 ```
 
-Views are named SELECTs. Inlined at query dispatch via a synthesized CTE wrap, so a `FROM [Sales].[BigOrders]` runs as if the user had pasted the view's body inline.
+Returns:
 
-**Current rules:**
-- Views reject every DML target form (`INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL`, `CANCEL VERSION`) with `User / VIEW_READ_ONLY`.
-- Views auto-inline from top-level/nested FROM, JOIN, lateral APPLY, and scalar / IN / EXISTS subqueries in query or DML predicates.
-- `UNION`, `INTERSECT`, and `EXCEPT` branches share one complete transitive view-binding scope.
-- Scalar subqueries in SELECT expressions participate in the same view expansion and dependency discovery, including CASE arms and window arguments.
-- The migration owner reads its private view definitions in queries, DML subqueries, DESCRIBE VIEW, and MANUAL materialized-view seeding. Earlier CREATE/ALTER/REPLACE/DROP statements take effect immediately for that owner; other sessions see committed definitions until COMMIT. ABORT restores them.
-- View names cannot collide with real collections, including pending owner definitions and competing publications. Dropping or renaming a view frees its name for an owner collection, view or materialized view in the same migration, which a rename may give it: the definitions that read either relation stay bound to its identity, and a later drop by the name is judged by the definitions that read the relation the name now holds.
-- `ALTER VIEW ... RENAME TO` renames or moves a view to a complete destination name, keeping its ID, body, bindings and creation time; dependent views, materialized views and triggers follow its identity. An identical name changes nothing, and a casing-only change updates the stored spelling.
-- Programmatic CREATE / ALTER / DROP nodes must carry an exact canonical `[Ns].[Name]`; malformed UTF-16 and non-canonical identities fail before dependency or catalog lookup and cannot alias another persisted view.
-- View bodies are read queries, including leading `WITH`, set expressions, and derived sources. Canonical persistence retains all bindings and branches.
-- View-on-view chains expand transitively, however long; cycles are rejected at dispatch time (`INVALID_DEFINITION`).
-- Restrict is the default: DROP VIEW is rejected while other views reference the target (transitively); DROP COLLECTION likewise rejects dependent views. Collection and namespace rename preserve their static identity bindings. Pending additions protect their sources; pending removals or replacements release former dependencies. Remove the chain outside-in within one migration. Commit rechecks concurrent dependencies and names.
-- Schema-only ALTER COLLECTION permits changes when all affected plain views still bind, including join conditions, ordering, aggregate filters, windows, and nested queries. Validation does not execute the view or require runtime parameter values. Wildcard outputs follow the new schema. Earlier view replacements and removals participate in the check; invalid direct or transitive bodies abort the migration. Commit rechecks the latest view definitions and source generations, rejecting conflicting concurrent changes. Trigger and materialized-view protections still apply.
-- `DROP VIEW` and `DROP COLLECTION` accept `CASCADE`; they reject reachable cycles and remove the dependent plain-view closure deepest-first in the same migration outcome. `CASCADE` on collection or namespace rename preserves views.
-- `DESCRIBE VIEW` plans the stored body against live source schemas and returns the derived fields in the `DESCRIBE COLLECTION` row shape: an empty `PrimaryKey`, no key or auto-increment field, and data columns only (no `Meta` or `Envelope`). View columns are not persisted separately.
-- `[Mnemic]` / `[Mnemic.*]` namespace is rejected.
+| Sku | Name | Price |
+|---|---|---|
+| 'CMP-1102' | 'Ergonomic mouse' | 690 |
+| 'CMP-1101' | 'Mechanical keyboard' | 1490 |
 
-See [`views.md`](views.md).
+<a id="create--alter--drop--describe-view"></a>
+<a id="syntax-create--alter--drop--describe-view"></a>
 
-## Usage pitfalls
+## CREATE VIEW
 
+`CREATE VIEW` stores a read query under a name.
 
-<a id="pitfall-view-references-are-inlined-from-every-supported-query-source-position"></a>
+```
+CREATE [OR REPLACE] VIEW <view> AS <query>
+```
 
-### View references are inlined from every supported query-source position
+A view can read another view, and its query can join, group and use subqueries as any read query does:
 
-The view inliner walks top-level and nested `FROM`, every `JOIN` target, lateral `CROSS APPLY` / `OUTER APPLY`, and scalar / `EXISTS` / `IN` subqueries inside query or DML `WHERE` / `HAVING`. View-on-view chains are collected transitively. Scalar subqueries in SELECT expressions, including CASE arms and window arguments, participate in the same traversal. Every scalar subquery must select one column and return at most one row; zero rows produces NULL and a second row raises an error.
+```sql
+BEGIN MIGRATION 2;
+CREATE VIEW [Shop].[Bargains] AS
+FROM [Shop].[InStock] WHERE [Price] < 1000;
 
-`UNION`, `INTERSECT`, and `EXCEPT` give the complete set operation one transitive binding scope. Both branches therefore resolve the same immutable view generation.
+CREATE VIEW [Shop].[OrderLines] AS
+FROM [Shop].[Lines] [l] JOIN [Shop].[Products] [p] ON [l].[Sku] = [p].[Sku]
+SELECT [l].[OrderId] AS [OrderId], [p].[Name] AS [Product], [l].[Quantity] AS [Quantity];
+COMMIT MIGRATION;
+
+FROM [Shop].[OrderLines] WHERE [OrderId] = '10000000-0000-4000-8000-000000000001'
+ORDER BY [Product] SELECT [Product], [Quantity];
+```
+
+Returns:
+
+| Product | Quantity |
+|---|---|
+| 'Aurora headphones' | 1 |
+| 'Ergonomic mouse' | 2 |
+
+`CREATE OR REPLACE VIEW` replaces the query of a view that exists, and creates the view when none does:
+
+```sql
+BEGIN MIGRATION 3;
+CREATE OR REPLACE VIEW [Shop].[Bargains] AS
+FROM [Shop].[InStock] WHERE [Price] < 800;
+COMMIT MIGRATION;
+```
+
+### Rules
+
+- The query is a read query: it starts with `FROM`, `WITH` or a set operation.
+- The name is no collection's, view's or materialized view's ([`DUPLICATE_NAME`](errors.md#duplicate_name)), and is outside the `[Mnemic]` and `[Mnemic.*]` namespaces ([`RESERVED_NAMESPACE`](errors.md#reserved_namespace)). Use `CREATE OR REPLACE` to replace a view of that name.
+- The query binds when you create the view: every field it names, anywhere in the query, must be one its sources declare. A mistake fails with [`UNKNOWN_FIELD`](errors.md#unknown_field) now, instead of blocking every later change to the view's sources.
+- An array element path cannot stand where one value per row is read, such as a column, a grouping, ordering or window key, or an aggregate or function argument. It fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) ([element paths read no single value](queries.md#array-element-paths-read-no-single-value)).
+- A view is created inside a migration ([`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) outside one). Later statements of the migration read it at once, and other sessions read it once the migration commits ([Rules](#lifecycle-and-write-rules)).
+
+## Query a view
+
+Read a view wherever a query reads a collection: in `FROM`, in a `JOIN`, in `CROSS APPLY` and `OUTER APPLY`, in either branch of a set operation, and in a subquery. A subquery in the `WHERE` of an `UPDATE`, `REPLACE`, `DELETE` or `CANCEL VERSION` can read one too.
+
+```sql
+FROM [Shop].[Customers]
+WHERE [Id] IN (FROM [Shop].[Orders] [o] JOIN [Shop].[OrderLines] [ol] ON [o].[Id] = [ol].[OrderId]
+               WHERE [ol].[Product] = 'Mechanical keyboard' SELECT [o].[CustomerId])
+ORDER BY [Id] SELECT [Name];
+```
+
+Returns:
+
+| Name |
+|---|
+| 'Bruno Costa' |
+| 'Chen Wei' |
+
+A view is read-only: a write that targets it fails with [`VIEW_READ_ONLY`](errors.md#view_read_only), so write to the collection it reads instead.
+
+```sql
+-- fails with VIEW_READ_ONLY
+UPDATE [Shop].[InStock] SET ([Stock]: 0) WHERE [Sku] = 'CMP-1102';
+```
+
+## DESCRIBE VIEW
+
+`DESCRIBE VIEW` returns the fields a view's query produces, in the row shape [`DESCRIBE COLLECTION`](ddl.md#describe-collection) returns.
+
+```
+DESCRIBE VIEW <view>
+```
+
+```sql
+DESCRIBE VIEW [Shop].[OrderLines];
+```
+
+The row's `Fields` holds one document per column of the view, with its name, type, nullability and reference:
+
+| Field | Type | Nullable | References |
+|---|---|---|---|
+| `OrderId` | `GUID` | No | `[Shop].[Orders]` |
+| `Product` | `STRING` | Yes | |
+| `Quantity` | `INT32` | No | |
+
+The database stores a view's query, not its columns, so `DESCRIBE VIEW` plans the query against its sources as they are now. A view has no key, so `PrimaryKey` is empty and no field is a key or auto-increment field, even when the query projects its source's key. `Fields` lists data columns only, never the `Meta` and `Envelope` fields a query adds, which a collection's row omits too.
+
+## ALTER VIEW
+
+`ALTER VIEW` replaces a view's query, or renames the view.
+
+```
+ALTER VIEW <view> AS <query>
+ALTER VIEW <view> RENAME TO <new view>
+```
+
+```sql
+BEGIN MIGRATION 4;
+ALTER VIEW [Shop].[InStock] AS
+FROM [Shop].[Products] WHERE [Stock] >= 10 SELECT [Sku], [Name], [Price], [Stock];
+ALTER VIEW [Shop].[Bargains] RENAME TO [Shop].[Deals];
+COMMIT MIGRATION;
+
+FROM [Mnemic].[Views] ORDER BY [Name] SELECT [Name], [BodyText];
+```
+
+Returns:
+
+| Name | BodyText |
+|---|---|
+| '[Shop].[Deals]' | 'FROM [Shop].[InStock] WHERE [Price] < 800' |
+| '[Shop].[InStock]' | 'FROM [Shop].[Products] WHERE [Stock] >= 10 SELECT [Sku], [Name], [Price], [Stock]' |
+| '[Shop].[OrderLines]' | 'FROM [Shop].[Lines] [l] JOIN [Shop].[Products] [p] ON [l].[Sku] = [p].[Sku] SELECT [l].[OrderId] AS [OrderId], [p].[Name] AS [Product], [l].[Quantity] AS [Quantity]' |
+
+### Rules
+
+- `ALTER VIEW ... AS` binds the new query as `CREATE VIEW` does, against the other definitions in effect before the change.
+- `RENAME TO` takes the complete new name, as `ALTER COLLECTION ... RENAME TO` does. Another namespace moves the view there, and that namespace needs no separate creation.
+- A renamed view keeps its ID, query and creation time. The views, materialized views and trigger bodies that read it follow it to the new name without being rewritten.
+- The old name stops resolving at once, and is free for another collection or view, even later in the same migration.
+- Renaming a view to its own name changes nothing. A change of letter case only updates the stored spelling.
+
+## DROP VIEW
+
+`DROP VIEW` deletes a view.
+
+```
+DROP VIEW <view> [CASCADE]
+```
+
+A view that another view reads cannot be dropped alone. It fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), naming the views that read it:
+
+```sql
+-- fails with DEPENDENT_OBJECTS_EXIST
+BEGIN MIGRATION 5;
+DROP VIEW [Shop].[InStock];
+```
+
+`CASCADE` drops the view and every view that reads it, directly or through other views:
+
+```sql
+BEGIN MIGRATION 5;
+DROP VIEW [Shop].[InStock] CASCADE;
+COMMIT MIGRATION;
+
+FROM [Mnemic].[Views] ORDER BY [Name] SELECT [Name];
+```
+
+Returns:
+
+| Name |
+|---|
+| '[Shop].[OrderLines]' |
+
+<a id="lifecycle-and-write-rules"></a>
+
+## Rules
+
+- **Views are read-only.** `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION` refuse a view with [`VIEW_READ_ONLY`](errors.md#view_read_only). Write to the underlying collection, or use a [materialized view](materialized-views.md) when the query's result itself must be stored.
+- **View statements run in a migration.** `CREATE`, `ALTER` and `DROP VIEW` are schema changes. Later statements of the same migration read the changes at once: in queries, in DML subqueries, in `DESCRIBE VIEW` and when a `MANUAL` materialized view is seeded. Other sessions read the committed definitions until `COMMIT MIGRATION`, and `ABORT MIGRATION` restores them.
+- **A dropped object cannot leave a view behind.** `DROP COLLECTION` and `DROP VIEW` refuse an object that a view reads, directly or through other views, with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), and name that view. They also refuse a view that a trigger body reads, naming the trigger. Drop a chain of views from the outside in, in one migration, or drop it with `CASCADE`.
+- **A schema change must leave every view able to bind.** `ALTER COLLECTION` succeeds only while every view that reads the collection still binds against the schema the migration produces. A change that removes a field a view reads fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), and the migration ends. The message names the view and the field. The check covers join conditions, orderings, aggregate filters, windows and nested queries, without running the view. A view that selects `*` gains new fields by itself.
+- **Renames keep views bound.** A view is bound to the identities of the collections and views it reads, never their names. Renaming a collection, a namespace or a view moves every view that reads it along, and an old name that another object takes later never redirects a view.
+
+### Errors
+
+| Code | When | Fix |
+|---|---|---|
+| [`VIEW_READ_ONLY`](errors.md#view_read_only) | A write targets a view. | Write to the collection the view reads. |
+| [`DUPLICATE_NAME`](errors.md#duplicate_name) | `CREATE VIEW` or `RENAME TO` names a collection, a view or a materialized view that exists. | Pick another name, or use `CREATE OR REPLACE VIEW` for a view. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | The query names a field its sources do not declare, or a schema change would remove one a view reads. | Fix the query, or change the view in the same migration first. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | The query reads an array element path where one value per row is read. | Read the array whole, or test its elements in a predicate. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | The query is not a read query: `CREATE VIEW [Shop].[V] AS DELETE FROM [Shop].[Orders]` reports `CREATE VIEW body must be a read query (FROM, WITH or a set operation), not DELETE.` | Write a query that starts with `FROM`, `WITH` or a set operation. |
+| [`UNKNOWN_OBJECT`](errors.md#unknown_object) | `ALTER VIEW` or `DROP VIEW` names no view. | Check the name in `[Mnemic].[Views]`, or use `CREATE VIEW`. |
+| [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) | A view, a materialized view or a trigger reads the view or collection being dropped. | Drop the dependents first, or use `DROP VIEW ... CASCADE`. |
+| [`INVALID_DEFINITION`](errors.md#invalid_definition) | Views read each other in a cycle. | Break the cycle. |
+| [`CASCADE_PLAN_STALE`](errors.md#cascade_plan_stale) | A view that `DROP VIEW ... CASCADE` drops changed while it ran. Nothing was dropped. | Run the statement again. |
+| [`RESERVED_NAMESPACE`](errors.md#reserved_namespace) | The name is in `[Mnemic]` or `[Mnemic.*]`. | Use a namespace of your own. |
+| [`RESERVED_NAME`](errors.md#reserved_name) | The name holds a segment materialized views reserve (`__refresh_`, `__alter_`, `__retired_`). | Pick another name. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | A view statement runs outside a migration. | Wrap it in `BEGIN MIGRATION` and `COMMIT MIGRATION`. |
+| [`MIGRATION_CONFLICT`](errors.md#migration_conflict) | At commit, a collection or view that a view reads was changed outside the migration after the migration checked the view. The migration rolls back. | Run the migration again. |
+| [`DDL_CATALOG_BODY_INVALID`](errors.md#engine-faults), [`DDL_CATALOG_DUPLICATE_NAME`](errors.md#engine-faults) | A stored view is no read query, or two stored views share a name ([the catalog](#the-catalog)). | Restore the database from a trusted backup. |
+
+## Details
+
+### How a query reads a view
+
+A query that reads a view runs as if the view's query were a [common table expression](cte.md). The query `FROM [Shop].[OrderLines] WHERE [Quantity] > 1 SELECT [Product], [Quantity]` runs as this one does:
+
+```sql
+WITH [OrderLines] AS (
+    FROM [Shop].[Lines] [l] JOIN [Shop].[Products] [p] ON [l].[Sku] = [p].[Sku]
+    SELECT [l].[OrderId] AS [OrderId], [p].[Name] AS [Product], [l].[Quantity] AS [Quantity]
+)
+FROM [OrderLines] WHERE [Quantity] > 1 SELECT [Product], [Quantity];
+```
+
+Returns:
+
+| Product | Quantity |
+|---|---|
+| 'Ergonomic mouse' | 2 |
+
+A CTE name is unqualified, so the expansion uses a local name, while the view keeps its qualified name. Views that read views expand in turn, however long the chain: execution, `DESCRIBE VIEW` and [`EXPLAIN`](explain.md) follow it link by link. The views a chain expands do not count toward the 9,362 definitions a `WITH` list accepts. A cycle of views is refused when a query reads it, with [`INVALID_DEFINITION`](errors.md#invalid_definition).
+
+`EXPLAIN` and `EXPLAIN ANALYZE` show the plan of the expanded query. Inside a migration they expand the views as the migration has changed them. Every branch of a set operation, and every scalar subquery, reads the same version of each view.
+
+### The catalog
+
+`[Mnemic].[Views]` holds one row per view:
+
+| Field | Type | Notes |
+|---|---|---|
+| `Id` | `GUID` | The view's identity, made at `CREATE VIEW`. |
+| `Name` | `STRING` | The view's name, unique regardless of letter case. |
+| `NamespaceId` | `GUID` | The identity of the view's namespace, which stays the same when the namespace is renamed. |
+| `BodyText` | `STRING` | The query, in canonical text with the current names of the objects it reads, not the text as written. |
+| `CreatedAt` | `DATETIME` | When the view was created. |
+| `LastAlteredAt` | `DATETIME` | When the view was last created, altered or renamed. |
+
+Definitions survive a restart. A stored query that is no read query fails with [`DDL_CATALOG_BODY_INVALID`](errors.md#engine-faults), and two stored views of one name with [`DDL_CATALOG_DUPLICATE_NAME`](errors.md#engine-faults), when the views are first read after the database opens. Mnemic disables no definition and picks neither of two duplicates.
+
+### Materialized views that read a view
+
+An `INCREMENTAL` [materialized view](materialized-views.md#plain-views-as-maintained-sources) can read a view, also through other views, and is kept current from the collections underneath. `ALTER VIEW` and `CREATE OR REPLACE VIEW` rebuild the materialized views that read the view in the same migration, and a `MANUAL` one keeps its rows until it is refreshed. A rename rebuilds nothing. `DROP VIEW`, also with `CASCADE`, refuses a view that a materialized view reads with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), so drop or change the materialized view first.
+
+### Views and CTEs
+
+Both name a query:
+
+| | View | CTE |
+|---|---|---|
+| Statement | `CREATE VIEW` | `WITH [name] AS (...)` |
+| Scope | Every query of the database | One query |
+| Lifetime | Until dropped, across restarts | One statement |
+
+Use a view when many queries or callers share one query. Use a [CTE](cte.md) when the named query belongs to one statement.
+
+## Common mistakes
 
 <a id="pitfall-views-are-read-only"></a>
 
-### Views are read-only
+### Writing to a view
 
-Every DML form against a view name fails with the stable `User / VIEW_READ_ONLY` diagnostic, including `SEAL`, `UNSEAL`, and `CANCEL VERSION`. If you need stored snapshot semantics, use a materialized view; otherwise write the underlying collection directly.
+Every write to a view fails with [`VIEW_READ_ONLY`](errors.md#view_read_only), including `SEAL`, `UNSEAL` and `CANCEL VERSION`. Write to the collection the view reads. When the stored result matters, use a [materialized view](materialized-views.md).
 
 <a id="pitfall-view-names-cannot-collide-with-collections"></a>
 
-### View names cannot collide with collections
+### Giving a view a collection's name
 
-`CREATE VIEW [Sales].[Orders] AS ...` is rejected if `[Sales].[Orders]` already exists as a real collection. FROM resolution would otherwise silently pick one or the other.
+A view cannot take the name of a collection, since a query could not tell which of the two it reads:
+
+```sql
+-- fails with DUPLICATE_NAME
+BEGIN MIGRATION 6;
+CREATE VIEW [Shop].[Orders] AS FROM [Shop].[Lines];
+```
 
 <a id="pitfall-referencing-views-restrict-relation-ddl-unless-cascade-is-explicit"></a>
-
-### Referencing views Restrict relation DDL unless CASCADE is explicit
-
-`DROP COLLECTION [X]` rejects references from plain views, including nested queries and transitive view chains; `ALTER COLLECTION [X] RENAME TO …` keeps those views bound to the renamed collection. Schema-only `ALTER COLLECTION` instead binds affected views against the private resulting schema. Unused-field changes and valid additions succeed; removing a field that a dependent view needs names that view and aborts the migration. The checks cover join conditions, ordering, aggregate filters, windows, and nested queries without executing the view or requiring runtime parameters. Earlier view replacements and removals count in this schema validation. Commit rechecks current dependencies and source generations. Exclusive migration admission orders definition changes between sessions. A view created or altered earlier in the active migration protects its new source immediately, so the same migration cannot commit a definition whose source was removed or made incompatible. `DROP VIEW` and `DROP COLLECTION` accept `CASCADE` to remove the complete dependent plain-view closure. A reachable dependency cycle rejects the statement before mutation; an acyclic closure is removed deepest-first and publishes with the relation DDL at commit.
-
-<a id="pitfall-temporal-incremental-views-recompute-on-durable-boundary-delivery"></a>
-
-### Temporal INCREMENTAL views recompute on durable boundary delivery
-
-A temporal source selects the full-recompute maintenance class. Source DML recomputes in its transaction. Future-version activation and scheduled expiry are delivered by the durable temporal event queue, which opens an internal transaction and recomputes the stored query at that boundary. A failed delivery stays retryable in the queue; it is not acknowledged as current derived state.
-
 <a id="pitfall-drop-view-restricts-by-default-and-cascade-removes-an-acyclic-closure"></a>
 
-### DROP VIEW Restricts by default and CASCADE removes an acyclic closure
+### Dropping what a view reads
 
-View-on-view chains are protected the same way collections are: a plain `DROP VIEW` whose target appears in another view's body (FROM, JOIN, or subquery — transitively) is rejected with the dependent view names. The guards apply owner changes to the latest committed registry, so a newly created or altered dependent protects its current sources while a pending removal or retargeting releases former dependencies. Owner queries, DML subqueries, and DESCRIBE VIEW use the same private definitions; other sessions see committed ones until COMMIT. Use `DROP VIEW [Ns].[Name] CASCADE` to preflight and remove an acyclic transitive closure in one migration; cycles reject without mutation.
+`DROP COLLECTION` and `DROP VIEW` refuse an object that a view reads with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), and name the view:
 
-<a id="pitfall-rename-namespace-is-rejected-when-any-collection-in-it-is-referenced-by-a-view"></a>
+```sql
+-- fails with DEPENDENT_OBJECTS_EXIST
+BEGIN MIGRATION 6;
+DROP COLLECTION [Shop].[Lines];
+```
 
-### Namespace renames preserve view identities and dependencies
+Drop or change the view earlier in the same migration, or drop a chain of views with `DROP VIEW ... CASCADE`. `CASCADE` checks the whole chain first: it refuses a cycle with [`INVALID_DEFINITION`](errors.md#invalid_definition) and changes nothing, and otherwise drops the views that read the target, the most distant first. `CASCADE` on a collection or namespace rename drops no view, since a rename keeps every view bound.
 
-A namespace rename changes the namespace label; its types, enums and plain views keep their namespace ID and local name. View references follow their bound identities, and source-owned triggers follow their targets. `CASCADE` is accepted without removing dependent views. Merging into an existing namespace moves membership transactionally and rejects destination collisions.
-<a id="pitfall-plain-view-sources-are-maintained-through-their-physical-inputs"></a>
+### Removing a field a view reads
 
-### Plain-view sources are maintained through their physical inputs
+`ALTER COLLECTION ... DROP FIELD` of a field that a view reads fails with [`UNKNOWN_FIELD`](errors.md#unknown_field) and ends the migration. The message names the view and the field, starting `ALTER COLLECTION invalidates view '[Shop].[OrderLines]'`:
 
-INCREMENTAL materialized views can read plain views, including pending and transitive definitions. Every underlying physical input drives full recomputation. SELECT may be omitted; the result must include the declared key and its values must be unique. ALTER VIEW / CREATE OR REPLACE VIEW atomically rebuild affected INCREMENTAL generations and descendants, with old/new input writers fenced through settlement; MANUAL snapshots retain their contents. Abort restores the previous rows, definitions, and subscriptions. DROP VIEW and CASCADE reject live materialized dependents. Retarget or remove those dependents first. Persisted logical or maintenance cycles fail closed as `IVM_DEFINITION_UNSAFE`.
+```sql
+-- fails with UNKNOWN_FIELD
+BEGIN MIGRATION 6;
+ALTER COLLECTION [Shop].[Lines] DROP FIELD [Quantity];
+```
+
+Change the view earlier in the same migration so it stops reading the field, then drop the field.
+
+## See also
+
+- [Materialized views](materialized-views.md) — store a query's result and keep it current
+- [WITH queries](cte.md) — name a query inside one statement
+- [Migrations](migrations.md) — where view statements run
+- [System collections](system-collections.md) — `[Mnemic].[Views]` and the other catalogs

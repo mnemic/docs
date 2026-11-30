@@ -1,0 +1,6 @@
+{
+  "description": "Gives every block of a fixture page one environment variable, which a block of the page removes.",
+  "environment": {
+    "WALK_FROM_PROFILE": "set by the profile"
+  }
+}

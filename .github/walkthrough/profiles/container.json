@@ -1,0 +1,55 @@
+{
+  "description": "Runs a page's server-container commands on an image, a container, a volume and host ports of the walk's own, so the walk never touches a reader's own mnemic container, its mnemic-data volume or the ports 5150 and 5152 of its server and its Studio.",
+  "parameters": ["image", "name", "port", "studioport"],
+  "substitutions": [
+    { "find": "ghcr.io/mnemic/mnemic:1", "replace": "{{image}}" },
+    { "find": "--name mnemic", "replace": "--name {{name}}-1" },
+    { "find": "docker logs mnemic", "replace": "docker logs {{name}}-1" },
+    { "find": "docker exec -it mnemic", "replace": "docker exec {{name}}-1" },
+    { "find": "docker exec -i mnemic", "replace": "docker exec -i {{name}}-1" },
+    { "find": "docker exec mnemic", "replace": "docker exec {{name}}-1" },
+    { "find": "docker stop mnemic", "replace": "docker stop {{name}}-1" },
+    { "find": "docker start mnemic", "replace": "docker start {{name}}-1" },
+    { "find": "docker restart mnemic", "replace": "docker restart {{name}}-1" },
+    { "find": "docker rm -f mnemic", "replace": "docker rm -f {{name}}-1" },
+    { "find": "docker rm -f --volumes mnemic", "replace": "docker rm -f --volumes {{name}}-1" },
+    { "find": "docker rm --volumes mnemic", "replace": "docker rm --volumes {{name}}-1" },
+    { "find": "docker rm mnemic", "replace": "docker rm {{name}}-1" },
+    { "find": "docker inspect mnemic", "replace": "docker inspect {{name}}-1" },
+    { "find": "docker cp mnemic:", "replace": "docker cp {{name}}-1:" },
+    { "find": "mnemic-data", "replace": "{{name}}-data" },
+    { "find": "127.0.0.1:5150:5150", "replace": "127.0.0.1:{{port}}:5150" },
+    { "find": "-p 5150:5150", "replace": "-p 127.0.0.1:{{port}}:5150" },
+    { "find": "--publish 5150:5150", "replace": "--publish 127.0.0.1:{{port}}:5150" },
+    { "find": "localhost:5150", "replace": "localhost:{{port}}" },
+    { "find": "127.0.0.1:5152:5152", "replace": "127.0.0.1:{{studioport}}:5152" },
+    { "find": "-p 5152:5152", "replace": "-p 127.0.0.1:{{studioport}}:5152" },
+    { "find": "--publish 5152:5152", "replace": "--publish 127.0.0.1:{{studioport}}:5152" },
+    { "find": "localhost:5152", "replace": "localhost:{{studioport}}" },
+    { "find": "127.0.0.1:5152", "replace": "127.0.0.1:{{studioport}}" }
+  ],
+  "refuse": [
+    { "pattern": "(?<!\\d)5150:\\d", "reason": "publishes the host's port 5150, where a reader's own server listens" },
+    { "pattern": "(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):5150(?![\\d:])", "reason": "connects to the host's port 5150, where a reader's own server listens" },
+    { "pattern": "(?<!\\d)5152:\\d", "reason": "publishes the host's port 5152, where a reader's own Studio listens" },
+    { "pattern": "(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):5152(?![\\d:])", "reason": "connects to the host's port 5152, where a reader's own Studio listens" },
+    { "pattern": "(?<![\\w./:@-])(?!{{image}}(?![\\w.:@/-]))ghcr\\.io/mnemic/mnemic(?![\\w/-])", "reason": "names an image the walk does not test: the walk's image stands in for ghcr.io/mnemic/mnemic:1 alone" },
+    { "pattern": "\\bdocker(?:[ \\t]+container)?[ \\t]+(?:run|create)\\b(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?:[ \\t]|[\\\\`]\\n)--name(?:[ \\t]+|=)(?!{{name}}-1(?![\\w.-]))", "reason": "names a container other than {{name}}-1, the one container the cleanup removes" },
+    { "pattern": "\\bdocker(?:[ \\t]+container)?[ \\t]+(?:create\\b(?!(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?:[ \\t]|[\\\\`]\\n)--name[ \\t=])|run\\b(?!(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?:[ \\t]|[\\\\`]\\n)--name[ \\t=])(?!(?=(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?:[ \\t]|[\\\\`]\\n)--rm(?![\\w=-]))(?!(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?:[ \\t]|[\\\\`]\\n)(?:--detach|-[A-Za-z]*d[A-Za-z]*)(?![\\w=-]))))", "reason": "starts a container without --name: the cleanup cannot find it, and only docker run --rm in the foreground removes one by itself" },
+    { "pattern": "\\bdocker(?:[ \\t]+container)?[ \\t]+(?:run|create)\\b(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?:[ \\t]|[\\\\`]\\n)(?:(?:-v|--volume)(?:[ \\t]+|=)(?!{{name}}-data:)(?![A-Za-z]:[\\\\/])[A-Za-z0-9][\\w.-]*:|--mount(?:[ \\t]+|=)[^\\s;&|]*?(?<![\\w-])(?:source|src)=(?!{{name}}-data(?![\\w.-]))(?![A-Za-z]:[\\\\/])[A-Za-z0-9])", "reason": "mounts a named volume other than {{name}}-data, the one volume the cleanup removes" },
+    { "pattern": "\\bdocker[ \\t]+volume[ \\t]+(?:(?:rm|remove)\\b(?:(?:[ \\t]|[\\\\`]\\n)+(?:-[\\w-]+(?:=[^\\s;&|]*)?|{{name}}-data(?![\\w.-])))*|create\\b(?:(?:[ \\t]|[\\\\`]\\n)+(?:(?:-d|--driver|--label|-o|--opt)(?:(?:[ \\t]|[\\\\`]\\n)+|=)(?:'[^'\\n]*'|\"[^\"\\n]*\"|(?!['\"])[^\\s;&|]+)|(?!(?:-d|--driver|--label|-o|--opt)(?![\\w-]))-[\\w-]+(?:=[^\\s;&|]*)?|{{name}}-data(?![\\w.-])))*|inspect\\b(?:(?:[ \\t]|[\\\\`]\\n)+(?:(?:-f|--format)(?:(?:[ \\t]|[\\\\`]\\n)+|=)(?:'[^'\\n]*'|\"[^\"\\n]*\"|(?!['\"])[^\\s;&|]+)|(?!(?:-f|--format)(?![\\w-]))-[\\w-]+(?:=[^\\s;&|]*)?|{{name}}-data(?![\\w.-])))*)(?:[ \\t]|[\\\\`]\\n)+(?![-#])(?!{{name}}-data(?![\\w.-]))[^\\s;&|]", "reason": "works on a volume other than {{name}}-data, the one volume the cleanup removes" },
+    { "pattern": "\\bdocker(?:[ \\t]+container)?[ \\t]+(?:(?:attach|kill|pause|restart|rm|start|stop|unpause|wait)\\b(?:(?:[ \\t]|[\\\\`]\\n)+(?:(?:-s|--signal|-t|--time|--timeout|--detach-keys|--checkpoint|--checkpoint-dir)(?:(?:[ \\t]|[\\\\`]\\n)+|=)(?:'[^'\\n]*'|\"[^\"\\n]*\"|(?!['\"])[^\\s;&|]+)|(?!(?:-s|--signal|-t|--time|--timeout|--detach-keys|--checkpoint|--checkpoint-dir)(?![\\w-]))-[\\w-]+(?:=[^\\s;&|]*)?|{{name}}-1(?![\\w.-])))*|exec\\b(?:(?:[ \\t]|[\\\\`]\\n)+(?:(?:-e|--env|--env-file|-u|--user|-w|--workdir|--detach-keys)(?:(?:[ \\t]|[\\\\`]\\n)+|=)(?:'[^'\\n]*'|\"[^\"\\n]*\"|(?!['\"])[^\\s;&|]+)|(?!(?:-e|--env|--env-file|-u|--user|-w|--workdir|--detach-keys)(?![\\w-]))-[\\w-]+(?:=[^\\s;&|]*)?))*|logs\\b(?:(?:[ \\t]|[\\\\`]\\n)+(?:(?:-n|--tail|--since|--until)(?:(?:[ \\t]|[\\\\`]\\n)+|=)(?:'[^'\\n]*'|\"[^\"\\n]*\"|(?!['\"])[^\\s;&|]+)|(?!(?:-n|--tail|--since|--until)(?![\\w-]))-[\\w-]+(?:=[^\\s;&|]*)?))*|inspect\\b(?:(?:[ \\t]|[\\\\`]\\n)+(?:(?:-f|--format|--type)(?:(?:[ \\t]|[\\\\`]\\n)+|=)(?:'[^'\\n]*'|\"[^\"\\n]*\"|(?!['\"])[^\\s;&|]+)|(?!(?:-f|--format|--type)(?![\\w-]))-[\\w-]+(?:=[^\\s;&|]*)?|{{name}}-1(?![\\w.-])))*)(?:[ \\t]|[\\\\`]\\n)+(?![-#])(?!{{name}}-1(?![\\w.-]))[^\\s;&|]", "reason": "works on a container other than {{name}}-1, the one container the cleanup removes" },
+    { "pattern": "\\bdocker(?:[ \\t]+container)?[ \\t]+cp\\b(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?:[ \\t]|[\\\\`]\\n)(?!{{name}}-1:)[A-Za-z0-9][\\w.-]+:", "reason": "copies to or from a container other than {{name}}-1, the one container the cleanup removes" },
+    { "pattern": "\\bdocker(?:[ \\t]+container)?[ \\t]+(?:commit|diff|export|port|rename|stats|top|update)\\b(?:[^\\n\\\\`;&|]|[\\\\`][\\s\\S])*?(?<![\\w./:@-])mnemic(?:-[\\w.-]+)?(?![\\w./@-])", "reason": "works on a container named as a reader's own server is, mnemic or mnemic-<word>" },
+    { "pattern": "\\bdocker[ \\t]+network[ \\t]+(?:connect|create|disconnect|rm|remove)\\b", "reason": "creates, changes or removes a network, and the cleanup removes none" },
+    { "pattern": "\\bdocker(?:[ \\t]+(?:builder|container|image|network|system|volume))?[ \\t]+prune\\b", "reason": "removes Docker objects beyond the walk's own, a reader's among them" }
+  ],
+  "retries": [
+    { "contains": "docker logs", "forSeconds": 60, "everySeconds": 1 },
+    { "contains": "mnemic-shell", "forSeconds": 60, "everySeconds": 1 }
+  ],
+  "cleanup": {
+    "containers": ["{{name}}-1"],
+    "volumes": ["{{name}}-data"]
+  }
+}
