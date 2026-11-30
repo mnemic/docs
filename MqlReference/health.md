@@ -1,288 +1,307 @@
 # Engine health
 
-> **In this section** — the engine-derived health surface (`Healthy` / `Degraded` / `Quarantined`), the `[Mnemic].[Health]` virtual collection, and the admission gate that normally refuses ordinary MQL while the engine is `Quarantined`, plus the narrow read-only exception for a lone `WAL_FLUSH_FAILED`, and where the failure that raised a fault is kept.
+See which part of a database a fault took out of service, what it refuses, and clear the fault once its cause is dealt with.
 
-The engine carries two orthogonal state machines that the MQL executor consults before dispatching a statement:
+A database is healthy until the engine detects damage or a failure it cannot recover from in place. It then records a fault against the part of the database involved, its fault domain, as a row of `[Mnemic].[Health]`:
 
-- **`EngineRoleState`** — operator intent set by plugins (`Writable` / `ReadOnly` / `Draining`). Documented under the plugin contract.
-- **`EngineHealthState`** — engine-derived state (`Healthy` / `Degraded` / `Quarantined`). Flipped by detectors inside the engine (for example, a page-checksum mismatch is attributed to its catalog, page-store, or engine-wide domain according to the page's known ownership); cleared by an operator after they have inspected the cause.
-
-Role admission has these statement-level semantics:
-
-- `Writable` admits work subject to authorization, health, and the ordinary storage gates.
-- `ReadOnly` refuses statements that open or continue mutation with `User / ENGINE_READ_ONLY`, the message naming the role's reason. Completion and rollback remain available, so work staged before the transition can settle and release its resources.
-- `Draining` additionally lets a mutation continue only when it participates in an explicit transaction or migration that is already open. It refuses new scopes and independently committed work even when some unrelated scope is present, with the retryable `Transient / ENGINE_DRAINING`.
-
-Reads remain role-admissible, including `BACKUP` and `SCRIPT MIGRATION`, because they do not publish engine state. `EXPLAIN ANALYZE` inherits the effect of the statement it executes. Database-management MQL and remote-connect auto-creation consult the master engine's role; ordinary statements consult the connected engine. The separate health gate may still refuse any of these operations when a fault prevents trustworthy execution.
-
-An index whose generation recovery could not redo from the recovery log reports `INDEX_REDO_DIVERGED` as `Degraded` on its `Index{…}` domain when the database opens: the index is rebuilt from its collection's rows (a secondary answers by scans until its online rebuild publishes), so statements stay admitted, and the row remains until `ALTER ENGINE RESUME` clears it or the database reopens without the divergence.
-
-An index posting with a slot outside the physical page format reports `INDEX_POINTER_INVALID` even when bitmap preparation encounters it before a heap read. The fault identifies the supplying collection and index and places the engine in `Quarantined` state in both buffered and streaming queries.
-
-A commit whose typed index-page operations do not reproduce, over the live leaf, the image the commit logs files `TYPED_INDEX_RECORD_DIVERGED` on the `Wal` domain as `Degraded`, never `Quarantined`: that leaf's change is logged as its full image, typed index-page records stay off until the database reopens, and the engine runs a checkpoint so restart recovery no longer depends on earlier typed records. Statements stay admitted. `ALTER ENGINE RESUME 'Wal'` clears the row; it does not turn typed records back on.
-
-Detectors reached by background or teardown work are equivalent to statement-time detectors. Auto-analyze, fuzzy checkpoint, incremental defrag, cold-page scrub, expiry-index sweeps, read-epoch tasks, deferred-WAL durability timers, temporal cascade/retry dispatch, change-tracker dependency scans, authorization-audit writer/pruner work, notification-dispatch and server shutdown, plugin service/shutdown callbacks, parallel-query owner joins, and statement/migration cancellation callbacks traverse aggregate/inner exception wrappers and publish every structural fault immediately. A loop may retry an ordinary operational failure, but corruption appears in `[Mnemic].[Health]` before that retry or task termination; it is not postponed until shutdown.
-
-A background maintenance worker that ends on a failure while its engine serves files `BACKGROUND_WORKER_STOPPED` on the `EngineWide` domain as `Degraded`, never `Quarantined`, at the moment the worker ends, and the engine's log gets one error row under the same code that names the worker and carries the failure. A worker's loop retries an ordinary failure of one pass, so a worker ends this way on a failure it cannot absorb, such as memory exhaustion. Statements stay admitted, but the engine runs without that worker's maintenance until the database reopens. The standalone server stops on a worker's process-terminal failure and exits with code `3` ([server log](../configuration.md#standalone-server-log)), so there the row of such a failure is seen in the log, not in a later health query. `ALTER ENGINE RESUME 'EngineWide'` clears the row as an acknowledgement; it starts nothing. A structural fault in the worker's failure is reported under its own code and domain.
-
-Expiry candidate processing and cleanup follow the shared failure arbitration: independent critical causes are retained, and a process-terminal cleanup failure displaces an ordinary selection or deletion error. Candidate reservations and spill readers are released after cancellation, memory exhaustion, and modeled process death alike; a terminal release failure is not retried.
-
-Migration-owned catalog bootstrap likewise reclaims an unpublished initial page after a creation failure, including memory exhaustion and modeled process death. If reclamation also fails, both causes remain in the propagated failure graph. Successful reclamation retries preserve corruption and cancellation evidence. A later terminal cleanup failure retains earlier causes, including proofs from pages whose release already succeeded.
-
-Within one buffer-pool write-behind pass, independently failed write runs retain their causes in attempt order for the durability barrier's failure graph. Corruption observed before memory exhaustion remains attributable to its original domain; that terminal signal stops subsequent writes without erasing the proof. An `ObjectDisposedException` wrapper in timer work does not make nested corruption or cancellation a benign shutdown race. Live evidence remains available at the durability barrier; memory exhaustion and modeled process death propagate. The first retained background write failure stops subsequent automatic cleaner work, including callbacks racing its publication. Clean close still retries dirty pages and reports the original barrier failure even if that retry succeeds. A terminal clean-close diagnostic failure retains that earlier durability graph, including every original structural proof, alongside the diagnostic cause.
-
-Parallel query teardown joins every producer, worker, and merge pump before it releases spill/admission state. Early row-stream abandonment therefore cannot suppress corruption detected during teardown. Multiple independent detector failures produce their exact health rows, while cancellation caused only by an already-reported owner failure is not misclassified as a new fault. Throwing active-query registration/retirement, statement, migration-drain, or distributed-joiner cancellation callbacks likewise cannot skip terminal cleanup or hide a nested detector. The same rule applies to maintenance, notification, audit, and server shutdown: callback failure is retained, mandatory owners are joined, and clean shutdown is not certified over a nested corruption report.
-
-Retryable resource cleanup retains every critical owner graph when another release exhausts memory or models process death. That failed owner is not retried, while independent owners and eligible retries still finish and proofs already observed, including from owners awaiting retry, are preserved.
-
-Allocator-map publication likewise preserves corruption and cancellation even when a bounded write retry succeeds. Publication memory exhaustion or modeled process death leaves allocation unavailable and still returns its scratch; a terminal retry retains both publication failures.
-
-A failed page-allocation compensation reports both the initiating allocation failure and the compensation failure. Earlier corruption and cancellation remain observable even when compensation exhausts memory or models process death, and every scratch rental is still returned.
-
-Ordinary read failure or cancellation during free-page verification leaves the candidate available for revalidation by a later allocation. Corruption and process-terminal failures keep it excluded.
-
-Read-scope cleanup preserves independent latch and provider-pin failures. A latch-release failure, including memory exhaustion or modeled process death, still attempts pin release. Earlier corruption and cancellation evidence remain in the reported failure graph. Rejecting a page also retains its verification proof when cleanup of the rejected read scope fails.
-
-Bulk-index build cleanup preserves corruption, cancellation, and memory failures from unpublished-page reclamation even when a bounded free retry succeeds. Successful reclamation releases the page without erasing the earlier evidence. Modeled death during a free, retry, or cleanup diagnostic likewise retains the initiating build failure and earlier reclamation causes; every unpublished page still receives its free attempt and retry, and scratch is returned.
-
-An async plugin hook may continue after its configured timeout because the hook contract cannot cancel it. The timeout is reported immediately; if the detached task later faults, `[Mnemic].[Health]` receives a separate `HOOK_<NAME>_LATE_FAILED` row. Structural proofs in that late failure remain quarantining and are never reduced to an observed-only task exception.
-
-A statement is ordinarily admissible only while the role allows it and no fault domain is `Quarantined`. While any domain is `Quarantined`, every ordinary read and mutation is normally refused with `StructuralCorruption / ENGINE_QUARANTINED`, whose message names the stable code of each fault that refuses the statement ([refusal message shape](#refusal-message-shape)): a structural proof means the process cannot certify which user result paths remain independent of the fault. Only a direct `FROM [Mnemic].[Health]` query and the bounded recovery controls `ROLLBACK`, `ABORT MIGRATION`, `CANCEL QUERY`, and `ALTER ENGINE RESUME`, plus `RESTORE FROM '<backup>' VERIFY`, remain admissible. The server also accepts `UNSUBSCRIBE` under every quarantine, since it only removes one of the connection's own subscriptions.
-
-A lone `WAL_FLUSH_FAILED` is narrower. The WAL writer is sealed and every mutation remains refused until reopen, but the live process retains one internally coherent read image. Queries (including set operations and `WITH`), `EXPLAIN`, `DESCRIBE`, [`COMPLETE` and `VALIDATE`](editor-assistance.md), `LIST DATABASE`, `LIST PLUGINS`, `SCRIPT MIGRATION`, `VERIFY DATABASE`, `SHOW PARAMETER`, and `LIST QUERIES` remain available. `BACKUP`, subscription registration (`SUBSCRIBE`, plugin channels included), and every state-publishing statement remain refused. If any other quarantining fault is present, the ordinary global refusal applies. Each row's `ReadsAdmitted` column reports this rule for its fault, and these reads run exactly while every row's is `TRUE`. In particular, an in-flight append/fsync failure pairs `WAL_FLUSH_FAILED` with `WAL_WRITE_FAILED`, and an incomplete post-marker page apply pairs it with `COMMIT_APPLY_FAILED_AFTER_MARKER`; both combinations close ordinary reads until restart recovery resolves the transaction outcome. Verified restore reads a separate backup, stages a validated replacement, and applies it only on reopen; it never serves or copies quarantined live user state. Recovery-required codes refuse in-place resume: `COMMIT_APPLY_FAILED_AFTER_MARKER`, `IMPLICIT_ROLLBACK_CLEANUP_FAILED`, `ROLLBACK_CLEANUP_FAILED`, `CATALOG_PUBLICATION_FAILED_AFTER_COMMIT`, `REBUILD_INCOMPLETE`, `REBUILD_REPEATED_FAILURE`, `WAL_WRITE_FAILED`, `WAL_FLUSH_FAILED`, and `PLUGIN_RECOVERY_REQUIRED`.
-
-## A fault belongs to the engine that owns it
-
-Every database has its own health state, and so does the master engine that holds the server's catalog and user directory. A fault is recorded against the engine whose files or statements raised it:
-
-- A structural fault in one database quarantines that database alone. Every other database, `CREATE DATABASE`, `DROP DATABASE` and `REOPEN DATABASE` (including the faulted database), `CREATE USER` and `/health/ready` keep working.
-- A database whose files cannot be opened has no engine to quarantine. Its `Connect` and `REOPEN DATABASE` return the classified `StructuralCorruption` pair on every attempt (see [connecting](connecting.md#a-database-that-cannot-be-opened)); nothing is recorded in the master engine.
-- A failed statement always answers its client with the classified pair, including a failure that surfaces while the session cleans up after text that did not parse.
-- The master engine's faults are visible on a server-level connection: `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME` run against the master engine, for `sa` only. While the master engine is quarantined `/health/ready` is `503` and the master-owned server statements (`CREATE DATABASE`, `CREATE USER`) are refused.
-
-## `[Mnemic].[Health]`
-
-Virtual system collection — one row per faulted domain. A healthy engine returns zero rows.
-
-```mql
-FROM [Mnemic].[Health] SELECT [Domain], [State], [Code], [Message];
-FROM [Mnemic].[Health] WHERE [State] = 'Quarantined'
-                       SELECT [Domain], [Code], [Message];
-FROM [Mnemic].[Health] ORDER BY [LastObservedAtUtc] DESC
-                       SELECT [Domain], [Code], [LastObservedAtUtc];
-FROM [Mnemic].[Health] WHERE [Resumable] = FALSE
-                       SELECT [Domain], [Code];
-FROM [Mnemic].[Health] WHERE [ReadsAdmitted] = FALSE
-                       SELECT [Domain], [Code];
+```sql
+FROM [Mnemic].[Health] SELECT [Domain], [State], [Code], [Resumable], [ReadsAdmitted];
 ```
 
-Columns:
+Returns:
 
-| Column | Type | Notes |
+| Domain | State | Code | Resumable | ReadsAdmitted |
+|---|---|---|---|---|
+
+A healthy database returns no rows. A fault is `Degraded`, and statements keep running, or `Quarantined`, and the database refuses ordinary statements until the fault is cleared or the database is reopened.
+
+## [Mnemic].[Health]
+
+`[Mnemic].[Health]` has one row for each faulted domain of the database the connection is bound to.
+
+```
+FROM [Mnemic].[Health] [WHERE <condition>] [SELECT <columns>]
+```
+
+These read the quarantined domains, the faults only a reopen clears, and the newest fault first. On the healthy sample database each returns no rows, as the last one shows:
+
+```sql
+FROM [Mnemic].[Health] WHERE [State] = 'Quarantined' SELECT [Domain], [Code], [Message];
+FROM [Mnemic].[Health] WHERE [Resumable] = FALSE SELECT [Domain], [Code];
+FROM [Mnemic].[Health] ORDER BY [LastObservedAtUtc] DESC SELECT [Domain], [Code], [LastObservedAtUtc];
+```
+
+Returns:
+
+| Domain | Code | LastObservedAtUtc |
 |---|---|---|
-| `Domain` | `STRING` | Canonical fault-domain string. Shapes: `EngineWide`, `Catalog`, `Wal`, `PageStore{<CollectionName>}` with the bracketed collection name (`PageStore{[Shop].[Orders]}`), `Index{<CollectionName>/<IndexName>}` with the index's `[Mnemic].[Indexes]` name (`Index{[Shop].[Orders]/secondary_Status}`; a compound index has a `compound1_…` name), `Plugin{<plugin UUID>}`, `Transaction{<Guid>}`. |
-| `State` | `STRING` | One of `Healthy` (never observed in this view), `Degraded`, `Quarantined`. |
-| `Code` | `STRING` | Stable token from the detector — e.g. `PAGE_CHECKSUM`. Same string that appears in logs and in `IClassifiedException.Code`. |
-| `Resumable` | `BOOL` | Whether `ALTER ENGINE RESUME` can clear the fault. `FALSE` for a [recovery-required code](#clearing-quarantine--alter-engine-resume), which only the recovery of reopening the engine clears: `REOPEN DATABASE` for a user database on a server, a server restart for the server's own engine. The engine reports it by the same rule it refuses `ALTER ENGINE RESUME` with, so a client reads it here instead of keeping its own list of codes. |
-| `ReadsAdmitted` | `BOOL` | Whether ordinary reads stay admitted while the fault stands. `TRUE` for a `Degraded` fault and for a quarantined `WAL_FLUSH_FAILED`, which keeps the bounded read shapes listed above on its one coherent image; `FALSE` for any other quarantined fault. The engine admits an ordinary read exactly while every row's is `TRUE`, and reports it by the same rule its admission follows, so a client reads it here instead of keying on a code. |
-| `Message` | `STRING` | Human-readable diagnostic from the detector (page id, byte offset, etc.). Not a parsing target. |
-| `FirstObservedAtUtc` | `DATETIME` | UTC of the first fault filed against this domain since open. |
-| `LastObservedAtUtc` | `DATETIME` | UTC of the most recent fault. |
 
-Health state lives in memory. Reopen creates a fresh health overlay after the engine's durable recovery and reconstruction steps have run. For an ordinary resumable fault, reopening alone does not repair a persistent cause: detectors report it again on open validation or the next touch. Recovery-required faults are different because that reopen path is what establishes a new trustworthy process image.
+| Column | Type | Meaning |
+|---|---|---|
+| `Domain` | `STRING` | The fault domain, in the form `ALTER ENGINE RESUME` takes ([fault domains](#fault-domains)). |
+| `State` | `STRING` | `Degraded` or `Quarantined`. |
+| `Code` | `STRING` | The detector's code, such as [`PAGE_CHECKSUM`](errors.md#page_checksum), as the server's log and the refused statement name it ([engine faults](errors.md#engine-faults)). |
+| `Resumable` | `BOOL` | Whether `ALTER ENGINE RESUME` can clear the fault. `FALSE` for a [fault that requires recovery](#faults-that-require-recovery), which only reopening the database clears. |
+| `ReadsAdmitted` | `BOOL` | Whether ordinary reads keep running while the fault stands: `TRUE` for a `Degraded` fault and for a lone [`WAL_FLUSH_FAILED`](#reads-after-a-failed-wal-flush), and `FALSE` for every other quarantined one. The database runs an ordinary read exactly while every row's is `TRUE`. |
+| `Message` | `STRING` | The detector's message, such as the page and byte offset. It is for people: read `Code` in a program. |
+| `FirstObservedAtUtc` | `DATETIME` | When the first fault of the domain was recorded since the database opened. |
+| `LastObservedAtUtc` | `DATETIME` | When the latest was recorded. |
 
-## Where a fault began
+Read `Resumable` and `ReadsAdmitted` rather than keeping a list of codes: the engine sets them by the rules it admits statements and `ALTER ENGINE RESUME` by.
 
-A fault keeps the failure its detector reported, with its type, message, stack trace and inner exceptions, beside its code and message. That failure stays inside the engine's process: `[Mnemic].[Health]` and every wire answer carry the code and message only, so no engine stack reaches a remote client. Inside the process it is never dropped:
+The database keeps its faults in memory. Reopening it starts with no rows after recovery has run: a cause that is still there, such as a damaged page, is reported again when the open or a later statement meets it.
 
-- The standalone server writes it on the log row of the health transition ([server log](../configuration.md#standalone-server-log)).
-- An embedded host reads it from the fault, as the `Cause` of each entry of `IEngineHealthState.Faults`, and from the statement that met it: an in-process error result carries it as its `Cause`, and the typed client's `MqlException` raises it as its inner exception. A document the validator could not read reports `DOCUMENT_PAYLOAD_CORRUPT`, and the inner exception of its cause is the failure the validator met.
-- Every fault report, a refresh of a standing fault included, is an event of the engine's `Mnemic-Engine` event source carrying the fault's `domain`, `code` and `message` and the failure's `failureType` and full text as `failure`: `StructuralCorruptionReported` at the `Critical` level, `DegradationReported` at `Warning`. The source needs no configuration, so a host that attached no logger still captures it, with `dotnet-trace collect --providers Mnemic-Engine -p <pid>`, PerfView, or an in-process `EventListener` enabled for the source.
+### Fault domains
+
+| Domain | The part of the database |
+|---|---|
+| `EngineWide` | The whole database. |
+| `Catalog` | Its catalog of collections, indexes and types. |
+| `Wal` | Its write-ahead log. |
+| `PageStore{<collection>}` | One collection's pages, such as `PageStore{[Shop].[Orders]}`. |
+| `Index{<collection>/<index>}` | One index, named as [`[Mnemic].[Indexes]`](system-collections.md#mnemicindexes) names it, such as `Index{[Shop].[Orders]/secondary_PlacedAt}`. A compound index has a name such as `compound1_…`. |
+| `Plugin{<plugin>}` | One plugin, by the id `LIST PLUGINS` lists. |
+| `Transaction{<transaction>}` | One transaction, by the id `BEGIN TRANSACTION` returned. |
+
+## What a quarantine refuses
+
+While any domain is quarantined, the database refuses every ordinary read and write with [`ENGINE_QUARANTINED`](errors.md#engine_quarantined), since a proven fault leaves no way to tell which results it reaches. These statements still run:
+
+- `FROM [Mnemic].[Health]`, read directly;
+- `ROLLBACK`, `ABORT MIGRATION` and `CANCEL QUERY`;
+- `ALTER ENGINE RESUME`;
+- `RESTORE FROM '<file>' VERIFY`, which reads only the backup and stages it for the next open ([RESTORE … VERIFY](maintenance.md#restore--verify));
+- `UNSUBSCRIBE`, which only removes one of the connection's own subscriptions.
+
+`BACKUP` is refused under every quarantine: a copy of a quarantined database could hold a state no commit made.
+
+### Reads after a failed WAL flush
+
+A lone [`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed) refuses less. Every write stays refused until the database is reopened, but the database keeps one consistent image to read, so these run:
+
+- queries, including set operations and `WITH`;
+- `EXPLAIN`, `DESCRIBE`, [`COMPLETE` and `VALIDATE`](editor-assistance.md), `LIST DATABASE`, `LIST PLUGINS`, `LIST QUERIES`, `SCRIPT MIGRATION`, `SHOW` and `VERIFY DATABASE`.
+
+`BACKUP` and `SUBSCRIBE` stay refused, and so does every statement that changes the database. Any other quarantining fault beside it closes the reads too. A flush that failed in the middle of a write files [`WAL_WRITE_FAILED`](errors.md#wal_write_failed) beside it, and a commit not applied to its pages files [`COMMIT_APPLY_FAILED_AFTER_MARKER`](errors.md#commit_apply_failed_after_marker), so both close reads until recovery decides what was committed.
 
 ## Refusal message shape
 
-When the engine is `Quarantined`, refused MQL returns an error shaped like:
+A statement a quarantine refuses fails with a message such as:
 
 ```text
-[Insert] Engine is quarantined; mutating statements refused — PAGE_CHECKSUM: Page 42 failed checksum verification: stored=0x..., computed=0x.... The page is corrupted on disk; the database file is not safe to open.
-[Query] Engine is quarantined; only direct [Mnemic].[Health] queries and recovery controls are allowed — PAGE_CHECKSUM: Page 7 failed checksum verification.
-[Backup] Engine is quarantined and requires recovery on reopen; only ordinary reads, direct [Mnemic].[Health] queries and recovery controls are allowed — WAL_FLUSH_FAILED: The data-file flush after a commit was incomplete; writes are quarantined until reopen recovery succeeds.
+INSERT: Engine is quarantined; mutating statements refused — PAGE_CHECKSUM: Page 42 failed checksum verification: stored=0x..., computed=0x.... The page is corrupted on disk; the database file is not safe to open.
+FROM: Engine is quarantined; only direct [Mnemic].[Health] queries and recovery controls are allowed — PAGE_CHECKSUM: Page 7 failed checksum verification.
+BACKUP: Engine is quarantined and requires recovery on reopen; only ordinary reads, direct [Mnemic].[Health] queries and recovery controls are allowed — WAL_FLUSH_FAILED: The data-file flush after a commit was incomplete; writes are quarantined until reopen recovery succeeds.
 ```
 
-The leading `[<StatementType>]` matches the parser's AST node name without the `Node` suffix. The message then says what the engine still admits: mutations are refused; while a fault closes reads only direct `[Mnemic].[Health]` queries and the recovery controls run; under the lone `WAL_FLUSH_FAILED` exception above the bounded ordinary reads run too. It names, after the dash, every fault that refuses this statement and no other, each as its code and its own message, oldest first: a read names the rows whose `ReadsAdmitted` is `FALSE`, so a read refused beside a `WAL_FLUSH_FAILED` names the fault that closes reads rather than the flush, and any other statement names every quarantined row; a `Degraded` row is never named. `requires recovery on reopen` appears when a named fault is a [recovery-required code](#clearing-quarantine--alter-engine-resume), so only reopening clears the refusal; otherwise resuming the named domains does. `BACKUP` is not admitted from any quarantined process image because copying live state would create an artifact whose durable cut cannot be certified.
+- The message begins with the kind of statement refused, by the MQL words that begin it, such as `INSERT`, `FROM` or `BACKUP`.
+- The message then says what the database still runs.
+- After the dash it names each fault that refuses this statement, oldest first, by its code and its own message. A read names the rows whose `ReadsAdmitted` is `FALSE`, and any other statement every quarantined row. A `Degraded` row is never named.
+- `requires recovery on reopen` appears when a fault it names requires recovery, so only reopening the database clears the refusal. Otherwise, resuming the named domains clears it.
 
-## Clearing quarantine — `ALTER ENGINE RESUME`
+## ALTER ENGINE RESUME
 
-```mql
-ALTER ENGINE RESUME '<domain-spec>';
+<a id="clearing-quarantine--alter-engine-resume"></a>
+
+`ALTER ENGINE RESUME` clears the fault of one domain, once you have dealt with its cause.
+
+```
+ALTER ENGINE RESUME { 'EngineWide' | 'Catalog' | 'Wal' | 'PageStore{<collection>}' | 'Index{<collection>/<index>}' | 'Plugin{<plugin>}' | 'Transaction{<transaction>}' }
 ```
 
-Clears the admission gate for one fault domain. The argument is the canonical `Domain` string from `[Mnemic].[Health]` — same shape that appears in logs and in `IClassifiedException.Code`-correlated messages. Examples:
+Write the domain as `[Mnemic].[Health]` gives it, such as `'PageStore{[Shop].[Orders]}'` or `'Index{[Shop].[Orders]/secondary_PlacedAt}'`. It answers `Resumed fault domain 'PageStore{[Shop].[Orders]}'.`
 
-```mql
-ALTER ENGINE RESUME 'EngineWide';
-ALTER ENGINE RESUME 'Catalog';
-ALTER ENGINE RESUME 'Wal';
-ALTER ENGINE RESUME 'PageStore{[Shop].[Orders]}';
-ALTER ENGINE RESUME 'Index{[Shop].[Orders]/secondary_Status}';
-ALTER ENGINE RESUME 'Plugin{3f2504e0-4f89-11d3-9a0c-0305e82c3301}';
-ALTER ENGINE RESUME 'Transaction{1f9c8c18-7e44-4b5d-9f2c-9c8a3a3e2a01}';
-```
-
-Errors:
-
-- `User / INVALID_VALUE` `invalid fault domain '...'` — the spec doesn't parse against the canonical grammar; copy the string verbatim from `[Mnemic].[Health]`.
-- `User / OBJECT_NOT_IN_PREREQUISITE_STATE` `domain '...' is not faulted; nothing to clear` — no fault is currently filed for that domain.
-- `User / OBJECT_NOT_IN_PREREQUISITE_STATE` `domain '...' requires recovery on reopen` — the domain carries one of the recovery-required codes below.
-- `Transient / FAULT_STATE_CHANGED` `fault state for domain '...' changed concurrently` — a concurrent detector replaced the fault, or another resume cleared it, after the statement inspected it; nothing was cleared. Inspect `[Mnemic].[Health]` and retry.
-
-Authorization: `ServerAdmin` (same tier as `CREATE DATABASE` / `DROP DATABASE`). The statement is admissible while the engine is `Quarantined` and is the in-process way out for a resumable fault.
-
-Recovery-required codes are exceptions:
-
-- `COMMIT_APPLY_FAILED_AFTER_MARKER` — an explicit or implicit commit reached its WAL marker but did not finish page apply in the current process.
-- `IMPLICIT_ROLLBACK_CLEANUP_FAILED` — an auto-commit write failed and one or more eager index/count/catalog cleanup steps could not be completed, so the live process image may disagree with durable storage.
-- `ROLLBACK_CLEANUP_FAILED` — an explicit rollback or dispose-time implicit rollback could not complete every eager-state undo callback. The session is cleared and the failure is returned, but the live process image is not trusted until reopen.
-- `CATALOG_PUBLICATION_FAILED_AFTER_COMMIT` — durable catalog state committed, but the process could not publish a mutually consistent set of live metadata snapshots.
-- `REBUILD_INCOMPLETE` — destructive index replacement began but did not produce a complete usable generation.
-- `REBUILD_REPEATED_FAILURE` — repeated rebuild attempts failed to certify a usable index generation in this process.
-- `WAL_WRITE_FAILED` — a write or durability operation left the WAL tail indeterminate, so the writer is sealed against further use.
-- `WAL_FLUSH_FAILED` — a committed WAL group or its data-file apply could not prove completion, so retained WAL must be replayed on reopen.
-- `PLUGIN_RECOVERY_REQUIRED` — a plugin's derived state, such as a vector index, can no longer prove that it covers every committed source mutation; the clean-shutdown marker is withheld so the next open reconstructs that state from its authoritative source.
-
-`ALTER ENGINE RESUME` is refused for a domain carrying any of these codes, and the health row remains, its `Resumable` column `FALSE`. The direct health diagnostic plus rollback, migration abort, and query cancellation controls remain available. A lone `WAL_FLUSH_FAILED` also retains the bounded read-only statements listed above; it does not make the code resumable. Reopen the database so recovery and reconstruction can re-enable mutations: on a server, `REOPEN DATABASE [name]` from a server-level connection reopens a user database, terminating the sessions connected to it ([databases](databases.md#reopening-a-database)). The master engine is no database `REOPEN DATABASE` can name (`_master` is refused with `RESERVED_NAME`), so a recovery-required fault of the master engine, which a server-level connection shows, needs a server restart.
-
-For resumable faults, `ALTER ENGINE RESUME` clears only the admission gate. The underlying corruption is unaffected: restore from a known-good backup before expecting writes to succeed against the affected domain. Detectors re-fire on the next touch if the corruption persists.
-
-Plugins read the same faults through `IPluginContext.HealthState` (`Current` and `Faults`) for diagnostics; clearing a fault is engine-owned, through `ALTER ENGINE RESUME` and the engine's own code-scoped recoveries.
-
-## Tuning admission watermarks — `ALTER ENGINE SET ADMISSION`
-
-```mql
-ALTER ENGINE SET ADMISSION (Key = Value [, Key = Value ...])
-```
-
-Re-tunes the engine-wide admission policy at runtime without restart. Only available when the engine was opened with a `BoundedAdmissionController` — the default no-op controller refuses with a typed error so silent no-ops can't hide.
-
-The statement persists and publishes its policy outside any transaction, so a ROLLBACK or ABORT could not undo it: inside an explicit transaction or a migration it is refused with `INVALID_TRANSACTION_STATE` (`Cannot ALTER ENGINE SET ADMISSION while a transaction is active. COMMIT or ROLLBACK first.`) before it changes anything, as `ALTER ENGINE SET SLOWQUERY` is, and like any failed statement the refusal ends the migration or makes the transaction abort-only. Run it on its own.
-
-Accepted keys (case-insensitive, at least one required, each at most once):
-
-| Key | Default | Effect |
-|---|---|---|
-| `WarnHighWaterPct` | 0.70 | Crossing this threshold publishes a `Warn` pressure event. |
-| `SpillHighWaterPct` | 0.85 | Crossing this threshold publishes a `Spill` pressure event. Operators still decide when to spill from their own local memory cap. |
-| `RejectHighWaterPct` | 0.95 | A fresh reservation above this threshold fails with `RESOURCE_PRESSURE`. |
-| `MaxBytes` | controller-construction value | The policy budget used to derive the three byte thresholds. It is not a hard process-RSS cap: only explicit admission tickets are counted, and in-flight spillable growth remains admitted and accounted. |
-
-Percentage values accept both fractional (`0.70`) and percentage (`70`) form; values above 1 are scaled by 100 so an operator-typed `WarnHighWaterPct = 65` resolves to 0.65. `MaxBytes` is a positive int64 (no auto-scaling); zero or a negative value is `INVALID_VALUE`.
-
-Spilled GROUP BY processing also accounts its per-partition rebuild state and terminal sort buffers. Recursive warm groups remain charged while child partitions run; a completed sort spill releases its resident key and row reservation. These tickets retain the statement and collection fault domain.
-
-The post-update percentages must satisfy `warn < spill < reject` and every value must lie strictly inside `(0, 1)`. `MaxBytes` must be positive, and conversion to byte thresholds must preserve `0 < warn < spill < reject < max`; a budget that collapses two thresholds onto the same byte is invalid. Invalid combinations return a typed error and leave the controller unchanged; updates are published atomically so concurrent acquire / adjust callers never see a torn (mid-publish) tuple. Concurrent partial ALTER statements rebase omitted fields on the newest generation, so neither accepted transition can silently erase the other. `ReadOnly` and new mutations under `Draining` reject this statement because it changes the persisted engine configuration.
-
-**Persistence across restart.** The engine validates the complete candidate, persists it to the `[Mnemic.Configuration].[Admission]` system collection (PK=1, singleton row), and only then publishes it to the live controller. A failed or cancelled persistence attempt therefore leaves the live policy unchanged. Waiting behind another admission-policy update observes cancellation and the host's lock-acquisition deadline; expiry returns `Transient / LOCK_TIMEOUT` before the waiting statement changes configuration. Subsequent openings with a `BoundedAdmissionController` automatically reapply the persisted snapshot as one validated generation before request dispatch resumes — the operator's choice survives without an external bootstrap script. A fresh database with no prior ALTER keeps the controller's construction-time defaults. If the singleton row is present but its fixed key/layout, required fields, or complete policy tuple is invalid, engine open fails with `DOCUMENT_PAYLOAD_CORRUPT`; corrupt persisted policy never falls back to those defaults or partially updates the controller.
-
-Examples:
-
-```mql
-ALTER ENGINE SET ADMISSION (SpillHighWaterPct = 80);
-ALTER ENGINE SET ADMISSION (WarnHighWaterPct = 0.6, SpillHighWaterPct = 0.8, RejectHighWaterPct = 0.92);
-ALTER ENGINE SET ADMISSION (MaxBytes = 134217728);                                  -- 128 MiB
-ALTER ENGINE SET ADMISSION (MaxBytes = 268435456, WarnHighWaterPct = 60);           -- shrink + re-tune
-```
-
-Errors:
-
-- `not running with a BoundedAdmissionController` — an embedded host supplied the no-op or a custom non-bounded controller; no watermarks to tune.
-- `Watermarks must be strictly ordered: warn < spill < reject` — the post-update triple violates the invariant.
-- `Watermarks must lie strictly inside (0, 1)` — a value pins to 0 or 1.
-- `MaxBytes must be positive` — `MaxBytes` is zero or negative.
-- `MaxBytes and watermarks must produce distinct positive byte thresholds` — percentage-to-byte conversion would collapse or eliminate a threshold.
-- `persisting to [Mnemic.Configuration].[Admission] failed before the live configuration was published: …` — the catalog upsert failed and the prior live policy remains active.
-
-EXPLAIN ANALYZE's `AdmissionDecisions` column surfaces both the consumption shape and one coherent policy snapshot: `reserved=X/max=Y warn=W%/spill=S%/reject=R% crossings=Z`. `crossings` is the engine-wide change during the statement's wall-clock window; concurrent sibling statements can contribute to it.
-
-Authorization: `ServerAdmin` (same tier as `CREATE DATABASE` / `DROP DATABASE`) — engine-wide configuration is server-scoped.
-
-## Metrics
-
-`[Mnemic].[Health]` is a point-in-time view; for continuous alerting, the engine also publishes health transitions on the `Mnemic.Engine` OpenTelemetry meter:
-
-| Instrument | Type | Tags | Notes |
-|---|---|---|---|
-| `mnemic.health.transitions` | `Counter<long>` | `domain`, `state` | One increment per real transition: a domain going `Healthy → Degraded`/`Quarantined` (detector report) or back to `Healthy` (`ALTER ENGINE RESUME`). |
-
-`domain` is the bounded fault-domain *kind* — `engine_wide`, `page_store`, `catalog`, `wal`, `index`, `plugin`, `transaction` (never the full domain string, so chart cardinality stays bounded). `state` is `degraded`, `quarantined`, or `healthy`. A second fault at the same severity does not re-emit. Alert on `state="quarantined"` from Prometheus/Grafana to page on corruption without polling the view on a timer — the same meter-vs-collection pairing `mnemic.lock.timeouts` gives `[Mnemic].[LockTimeoutsBySite]`.
-
-## Detailed syntax and execution
-
-
-<a id="syntax-alter-engine-resume"></a>
-
-### ALTER ENGINE RESUME
-
-The executor also applies an engine-local role before dispatch. `Writable` admits work subject to the ordinary gates. `ReadOnly` refuses statements that open or continue mutation but leaves completion and rollback available. `Draining` additionally lets scoped mutation continue only inside an already open transaction or migration; it refuses new scopes and independently committed work. Reads—including `BACKUP` and `SCRIPT MIGRATION`—remain role-admissible, while `EXPLAIN ANALYZE` inherits the effect of its inner statement. Database-management MQL and remote-connect auto-creation consult the master engine's role; ordinary statements consult the connected engine. Health quarantine is a separate gate and may still refuse role-admissible work. A lone `WAL_FLUSH_FAILED` retains bounded queries, metadata/integrity reads, and `VERIFY DATABASE`, but refuses every mutation, backup, and subscription registration until reopen; any other quarantining fault closes those reads. Indeterminate in-flight append/fsync and incomplete post-marker page apply also publish `WAL_WRITE_FAILED` or `COMMIT_APPLY_FAILED_AFTER_MARKER`, respectively, so those transaction states do not receive the read exception.
+A healthy database has no fault to clear, so the sample database refuses it:
 
 ```sql
-ALTER ENGINE RESUME '<domain-spec>';
+-- fails with OBJECT_NOT_IN_PREREQUISITE_STATE
+ALTER ENGINE RESUME 'EngineWide';
 ```
 
-Clears a single fault domain's quarantine in `[Mnemic].[Health]`. The argument is the canonical `Domain` string copied verbatim from the health view — `'EngineWide'`, `'Catalog'`, `'Wal'`, `'PageStore{[Shop].[Orders]}'`, `'Index{[Shop].[Orders]/secondary_Status}'`, `'Plugin{<plugin UUID>}'`, `'Transaction{<guid>}'`; a `Plugin{}` domain names the plugin by the UUID `LIST PLUGINS` lists, and any other spelling is `INVALID_VALUE`. Admissible while the engine is `Quarantined` — it is the only way out short of restart.
+### Rules
 
-`COMMIT_APPLY_FAILED_AFTER_MARKER`, `IMPLICIT_ROLLBACK_CLEANUP_FAILED`, `ROLLBACK_CLEANUP_FAILED`, `CATALOG_PUBLICATION_FAILED_AFTER_COMMIT`, `REBUILD_INCOMPLETE`, `REBUILD_REPEATED_FAILURE`, `WAL_WRITE_FAILED`, `WAL_FLUSH_FAILED`, and `PLUGIN_RECOVERY_REQUIRED` are non-resumable. They prove that page apply, eager-state rollback, live metadata publication, index-generation reconstruction, WAL durability, or a plugin's derived-state coverage did not leave a resumable mutation path. The direct health diagnostic plus rollback, migration-abort, and query-cancel controls remain available. A lone `WAL_FLUSH_FAILED` additionally retains query/set/`WITH`, `EXPLAIN`, `DESCRIBE`, `COMPLETE`, `VALIDATE`, `LIST DATABASE`, `LIST PLUGINS`, `SCRIPT MIGRATION`, `VERIFY DATABASE`, `SHOW PARAMETER`, and `LIST QUERIES` reads; it still requires reopen before mutation. `RESTORE FROM '<backup>' VERIFY` is also admitted: it validates and stages a separate replacement without reading quarantined live user data, then requires close and reopen before the replacement is applied.
+- It clears only the refusal. The cause stays: restore a known-good backup before you expect writes to the domain to work, since a detector reports the fault again at its next touch of a damaged page.
+- It runs while the database is quarantined, and needs `ServerAdmin`, which only `sa` holds.
+- On a server-level connection it acts on the server's own database, as `FROM [Mnemic].[Health]` reads it there ([a fault belongs to the engine that owns it](#a-fault-belongs-to-the-engine-that-owns-it)).
 
-For resumable faults, `ALTER ENGINE RESUME` clears only the admission gate; the underlying corruption is unaffected. Restore from a known-good backup before expecting writes to succeed against the affected domain. See [health.md](health.md).
+### Errors
 
-<a id="syntax-alter-engine-set-slowquery"></a>
+| Code | When it happens | What to do |
+|---|---|---|
+| [`INVALID_VALUE`](errors.md#invalid_value) | The domain is not in a form the table above names: `invalid fault domain '<domain>'`. | Copy the domain from `[Mnemic].[Health]`. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | No fault is recorded for the domain: `domain 'EngineWide' is not faulted; nothing to clear`. Or its fault requires recovery: `domain '<domain>' requires recovery on reopen`. | Reopen the database for a fault that requires recovery. |
+| [`FAULT_STATE_CHANGED`](errors.md#fault_state_changed) | A detector replaced the fault, or another `ALTER ENGINE RESUME` cleared it, after the statement read it. Nothing was cleared. The class is `Transient`. | Read `[Mnemic].[Health]` again and resume the fault it shows. |
+| [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller is not `sa`. | Run it as `sa`. |
 
-### ALTER ENGINE SET SLOWQUERY
+### Faults that require recovery
 
-Configure the current database engine's default slow-query threshold and shared history capacity without restarting. Requires `ServerAdmin` on the server and no active transaction or migration in the calling session.
+`ALTER ENGINE RESUME` refuses these codes, and their rows read `Resumable = FALSE`. Each says that the database running now may disagree with what is on disk, so only the recovery that reopening the database runs can clear it:
+
+| Code | What happened |
+|---|---|
+| [`COMMIT_APPLY_FAILED_AFTER_MARKER`](errors.md#commit_apply_failed_after_marker) | A commit was recorded in the WAL but not applied to all its pages in this process. |
+| [`IMPLICIT_ROLLBACK_CLEANUP_FAILED`](errors.md#implicit_rollback_cleanup_failed) | A write outside a transaction failed, and undoing its index, count or catalog changes failed too. |
+| [`ROLLBACK_CLEANUP_FAILED`](errors.md#rollback_cleanup_failed) | A rollback could not undo every change the transaction made in memory. |
+| [`CATALOG_PUBLICATION_FAILED_AFTER_COMMIT`](errors.md#catalog_publication_failed_after_commit) | A schema change committed, but the database could not publish a consistent set of the changed definitions. |
+| [`REBUILD_INCOMPLETE`](errors.md#rebuild_incomplete) | Replacing an index began and did not produce a complete one. |
+| [`REBUILD_REPEATED_FAILURE`](errors.md#rebuild_repeated_failure) | Repeated rebuilds of an index failed. |
+| [`WAL_WRITE_FAILED`](errors.md#wal_write_failed) | A write to the WAL left its end uncertain, so the WAL takes no more writes. |
+| [`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed) | A WAL flush, or the apply of committed pages, could not prove it finished, so the WAL must be replayed at the next open. |
+| [`PLUGIN_RECOVERY_REQUIRED`](errors.md#plugin_recovery_required) | A plugin's derived state, such as a vector index, cannot prove that it covers every commit. The next open rebuilds it from its source. |
+
+Reopen the database: on a server, [`REOPEN DATABASE`](databases.md#reopening-a-database) from a server-level connection reopens a database, which ends the sessions connected to it. The server's own database is no database `REOPEN DATABASE` can name, so a fault of it that requires recovery needs a server restart.
+
+## A fault belongs to the engine that owns it
+
+Every database has its own health, and so does the server's own database, which holds the server's catalog and users. A fault is recorded against the database whose files or statements raised it:
+
+- A structural fault in one database quarantines that database alone. Every other database keeps working, and so do `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE` (of the faulted database too), `CREATE USER` and the server's `/health/ready`.
+- A database whose files cannot be opened has no engine to quarantine. Each connection to it, and each `REOPEN DATABASE` of it, fails with the fault's code ([a database that cannot be opened](connecting.md#a-database-that-cannot-be-opened)), and the server's own database records nothing.
+- A statement that fails always answers its client with the fault's class and code, including a failure that surfaces while the session cleans up after text that did not parse.
+- The faults of the server's own database show on a server-level connection, where `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME` act on it, for `sa` only. While it is quarantined, `/health/ready` answers `503` and the statements it serves, `CREATE DATABASE` and `CREATE USER`, are refused ([health and metrics](../operations.md#health-and-metrics)).
+
+## Faults the engine reports
+
+A detector in background work, such as checkpointing, statistics refresh, expiry or a plugin's service, reports a fault at once, as a statement's detector does. A fault in it appears in `[Mnemic].[Health]` before the work retries or stops, never only at shutdown. Each code is in [engine faults](errors.md#engine-faults):
+
+| Code | State | What it means |
+|---|---|---|
+| [`PAGE_CHECKSUM`](errors.md#page_checksum) | Quarantined | A page failed its checksum, in the domain its owner names. |
+| [`DOCUMENT_PAYLOAD_CORRUPT`](errors.md#document_payload_corrupt) | Quarantined | A stored row breaks its schema's layout. Reading stops. |
+| [`ARRAY_PAYLOAD_CORRUPT`](errors.md#array_payload_corrupt) | Quarantined | A stored array has a wrong element count, a cut element, or bytes after its elements. |
+| [`CHECK_EXPRESSION_INVALID`](errors.md#check_expression_invalid), [`COMPUTED_EXPRESSION_INVALID`](errors.md#computed_expression_invalid) | Quarantined, on `Catalog` | A stored `CHECK` or computed-field expression cannot be read. It fails a database's first statement, even a read, and one an embedded engine loads later fails the first statement that reads it ([CHECK constraints](ddl.md#check-constraints)). |
+| [`INDEX_POINTER_INVALID`](errors.md#index_pointer_invalid) | Quarantined | An index entry points at a page or slot that cannot hold its row. A query that meets it fails rather than return part of its result. |
+| [`INDEX_REDO_DIVERGED`](errors.md#index_redo_diverged) | Degraded, on the index's domain | Recovery could not replay an index from the WAL, so the open rebuilds it from its collection's rows. A secondary index answers by scans until its rebuild is done. |
+| [`TYPED_INDEX_RECORD_DIVERGED`](errors.md#typed_index_record_diverged) | Degraded, on `Wal` | A commit's compact record of an index change did not reproduce the page it logs. The page is logged whole instead, compact records stay off until the database reopens, and a checkpoint runs, so recovery does not depend on them. `ALTER ENGINE RESUME 'Wal'` clears the row and does not turn the records back on. |
+| [`BACKGROUND_WORKER_STOPPED`](errors.md#background_worker_stopped) | Degraded, on `EngineWide` | A maintenance worker ended on a failure it could not absorb, such as memory running out, and does not run again until the database reopens. The log's row of the same code names the worker. `ALTER ENGINE RESUME 'EngineWide'` clears the row and starts nothing. |
+| `HOOK_<NAME>_LATE_FAILED` | Degraded | A plugin's hook that went on after its timeout failed later. |
+
+The standalone server stops on a worker's failure that ends the process, and exits with code `3` ([server log](../configuration.md#standalone-server-log)), so there the fault is seen in the log, not in a later read of `[Mnemic].[Health]`.
+
+## Where a fault began
+
+A fault keeps the failure its detector met, with its type, message and stack trace, beside its code and message. That failure stays inside the server's process: `[Mnemic].[Health]` and every answer on the wire carry the code and message only, so no stack reaches a remote client.
+
+- The standalone server writes the failure on the log row of the fault ([server log](../configuration.md#standalone-server-log)).
+- An embedded .NET host reads it as the `Cause` of each entry of `IEngineHealthState.Faults` and of a statement's error, and from the engine's `Mnemic-Engine` event source, which `dotnet-trace` captures without a logger ([embedded databases](../Clients/DotNet/embedded.md)).
+
+## Read-only and draining databases
+
+A plugin can set a database's role to take it out of service in steps, beside its health:
+
+| Role | What runs |
+|---|---|
+| `Writable` | Every statement the caller may run. |
+| `ReadOnly` | Reads, and the end of work already begun: `COMMIT` and `ROLLBACK` run, so changes staged earlier can settle. A statement that writes fails with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), whose message names the role's reason. |
+| `Draining` | As `ReadOnly`, and a write inside a transaction or migration already open goes on. A new transaction or migration, and a write outside one, fails with [`ENGINE_DRAINING`](errors.md#engine_draining), which you retry once the role changes. |
+
+Reads run in every role, including `BACKUP` and `SCRIPT MIGRATION`. `EXPLAIN ANALYZE` counts as the statement it runs. Database management statements and the connection that creates its database follow the role of the server's own database, and every other statement that of the bound database. A quarantine can refuse a statement that the role runs.
+
+## ALTER ENGINE SET ADMISSION
+
+<a id="tuning-admission-watermarks--alter-engine-set-admission"></a>
+
+`ALTER ENGINE SET ADMISSION` changes the memory budget queries are admitted against, and the points at which the database warns, spills and refuses, without a restart.
+
+```
+ALTER ENGINE SET ADMISSION (<key> = <value> [, ...])
+```
+
+```sql
+ALTER ENGINE SET ADMISSION (SpillHighWaterPct = 80);
+ALTER ENGINE SET ADMISSION (WarnHighWaterPct = 0.6, SpillHighWaterPct = 0.8, RejectHighWaterPct = 0.92);
+ALTER ENGINE SET ADMISSION (MaxBytes = 268435456, WarnHighWaterPct = 60);
+```
+
+It answers with the policy in force, such as `Admission updated: maxBytes=268435456, warn=60%, spill=80%, reject=92%.`
+
+| Key | Default | What it sets |
+|---|---|---|
+| `WarnHighWaterPct` | `0.70` | Crossing it reports a warning of memory pressure. |
+| `SpillHighWaterPct` | `0.85` | Crossing it reports that queries should spill to disk. A query still decides when to spill from its own limit. |
+| `RejectHighWaterPct` | `0.95` | A new reservation above it fails with [`RESOURCE_PRESSURE`](errors.md#resource_pressure). |
+| `MaxBytes` | The server's `MNEMIC_ADMISSION_MAX_BYTES` ([memory settings](../configuration.md#memory-settings)) | The budget, in bytes, that the three points are fractions of. It counts what queries reserve, not the whole process's memory, and work in progress that may spill stays admitted. |
+
+### Rules
+
+- Name each key at least once and at most once, in any case.
+- A percentage may be a fraction, `0.70`, or a percent, `70`: a value above 1 is divided by 100. After the change the three must hold `warn < spill < reject`, each strictly between 0 and 1. `MaxBytes` is a positive whole number, and the three points must fall on different whole bytes of it.
+- On a server, every database shares one budget, so the statement changes it for all of them. The server keeps the policy in its own database and applies it again at its next start.
+- The engine checks the whole new policy and writes it down before it applies it, so a failed or cancelled statement leaves the policy as it was. Two statements that change different keys at once both take effect.
+- It runs outside a transaction or migration, since `ROLLBACK` could not undo it, and needs `ServerAdmin`. A `ReadOnly` database refuses it, and so does a `Draining` one.
+- `EXPLAIN ANALYZE` shows the reservations a statement made and the policy in force in its `AdmissionDecisions` column, as `reserved=X/max=Y warn=W%/spill=S%/reject=R% crossings=Z`. `crossings` counts every crossing during the statement, including those of statements running beside it.
+
+### Errors
+
+| Code | When it happens |
+|---|---|
+| [`INVALID_VALUE`](errors.md#invalid_value) | The points are out of order (`Watermarks must be strictly ordered: warn < spill < reject`), not strictly between 0 and 1, fall on one byte, or `MaxBytes` is not positive. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | The statement runs in a transaction or migration: `Cannot ALTER ENGINE SET ADMISSION while a transaction is active. COMMIT or ROLLBACK first.` It ends the migration, or makes the transaction abort-only, as any failed statement does. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | An embedded engine runs without an admission budget, which its host did not configure. A server always has one. |
+| [`LOCK_TIMEOUT`](errors.md#lock_timeout) | Another change of the policy held the setting longer than the lock wait allows. Nothing changed. |
+
+A policy stored in the database that is not one the statement writes fails the database's open with [`DOCUMENT_PAYLOAD_CORRUPT`](errors.md#document_payload_corrupt), rather than fall back to the defaults.
+
+## ALTER ENGINE SET SLOWQUERY
+
+`ALTER ENGINE SET SLOWQUERY` sets which statements the database records as slow, and how many it keeps in `[Mnemic].[SlowQueries]`.
+
+```
+ALTER ENGINE SET SLOWQUERY (<key> = <value> [, ...])
+```
 
 ```sql
 ALTER ENGINE SET SLOWQUERY (Threshold = '100ms', RingCapacity = 2048);
-ALTER ENGINE SET SLOWQUERY (Threshold = 2);        -- integer seconds
-ALTER ENGINE SET SLOWQUERY (Threshold = NONE);     -- disable default selection
-ALTER ENGINE SET SLOWQUERY (RingCapacity = 512);   -- retain newest events
+ALTER ENGINE SET SLOWQUERY (Threshold = 2);
+ALTER ENGINE SET SLOWQUERY (Threshold = NONE);
+ALTER ENGINE SET SLOWQUERY (RingCapacity = 512);
 ```
 
-Keys are case-insensitive; supply at least one, without duplicates. `Threshold` accepts a non-negative duration (`'0ms'`, `'500ms'`, `'30s'`, `'2m'`), integer seconds, or `NONE`. Zero selects every statement. `RingCapacity` is a positive `INT32`. Omitted keys retain their current engine value, including when another administrator updates them concurrently.
+It answers with the policy in force, such as `Slow-query policy updated: threshold=100ms, ringCapacity=2048.`
 
-The complete policy is persisted before publication and overrides host `EngineOptions` on subsequent opens. A failed or cancelled update before durable persistence leaves the live policy unchanged. Success returns `Ok` with the applied threshold and capacity. Ordinary DML cannot edit the internal settings. Waiting behind another slow-query-policy update observes cancellation and the host's lock-acquisition deadline; expiry returns `Transient / LOCK_TIMEOUT` before the waiting statement changes configuration.
+| Key | Value | What it sets |
+|---|---|---|
+| `Threshold` | A duration such as `'0ms'`, `'500ms'`, `'30s'` or `'2m'`, a whole number of seconds, or `NONE` | The database's default: a statement that runs longer is slow. `0` records every statement and `NONE` none. |
+| `RingCapacity` | A positive `INT32` | How many recent slow statements `[Mnemic].[SlowQueries]` keeps. |
 
-Existing and new sessions without an override use the live engine default at statement start. Explicit `SET slow_query_threshold` overrides, including `NONE`, continue to win. `SET slow_query_threshold = DEFAULT` resumes inheritance. An in-flight statement keeps the selection threshold captured when it started.
+### Rules
 
-Every successful global configuration enables shared history, including `Threshold = NONE` or a capacity-only change. Disabling default selection keeps retained events and allows session overrides to contribute new events. Resizing keeps the newest events, including observations arriving during the update. History events themselves remain process-lifetime data and are empty on reopen.
+- Name each key at least once and at most once, in any case. A key you leave out keeps its value, even when another administrator changes it at the same time.
+- A session that set no `slow_query_threshold` of its own uses the default in force when each of its statements starts. A session's own setting, including `NONE`, wins over it, and `SET slow_query_threshold = DEFAULT` goes back to it ([SET and SHOW](maintenance.md#set-and-show)). A statement keeps the threshold it started with.
+- Every successful statement turns the history on, even with `Threshold = NONE` or a change of `RingCapacity` alone. With `NONE`, the history keeps what it holds, and sessions with their own threshold add to it.
+- A smaller `RingCapacity` keeps the newest statements. The history lives in memory, so it is empty after the database reopens.
+- The database writes the policy down before it applies it, so a failed or cancelled statement leaves it as it was, and the next open applies it again over the host's settings.
+- It acts on the database the connection is bound to. It runs outside a transaction or migration and needs `ServerAdmin`.
+- Waiting behind another change of the policy longer than the lock wait allows fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout) and changes nothing.
 
-`SHOW slow_query_threshold` reports the current session's effective value and source. `[Mnemic].[Capabilities]` reports the engine default selection toggle as `SlowQueryLog` and allocated history capacity as `SlowQueryRingCapacity` (zero before history is enabled). See [system collections](system-collections.md).
+`[Mnemic].[Capabilities]` shows whether the default records statements as `SlowQueryLog`, and the history's size as `SlowQueryRingCapacity`, zero until the history is on ([system collections](system-collections.md#mnemiccapabilities)). The server's log records each slow statement too, as a warning of the `Mnemic.Mql.SlowQuery` category.
 
-<a id="syntax-alter-engine-set-admission"></a>
+## Metrics
 
-### ALTER ENGINE SET ADMISSION
+`[Mnemic].[Health]` shows the faults of one moment. For alerts, the engine counts each change of a domain's state on its meter:
 
-```sql
-ALTER ENGINE SET ADMISSION (Key = Value [, Key = Value ...])
-```
+| Instrument | Tags | Counts |
+|---|---|---|
+| `mnemic.health.transitions` | `domain`, `state` | Each change: a domain becoming `Degraded` or `Quarantined` when a detector reports, or `Healthy` again after `ALTER ENGINE RESUME`. |
 
-Re-tunes the engine-wide admission gate's MaxBytes + high-water percentages at runtime without restart. Accepted keys (case-insensitive, at least one required): `WarnHighWaterPct`, `SpillHighWaterPct`, `RejectHighWaterPct` (percent / fractional, values above 1 are scaled by 100), and `MaxBytes` (positive int64, the engine-wide byte budget). The post-update percentages must satisfy `warn < spill < reject` strictly inside `(0, 1)`. `MaxBytes` must be positive, and their conversion to byte thresholds must preserve `0 < warn < spill < reject < max`; configurations that collapse thresholds onto the same byte are rejected. Invalid updates leave the prior policy untouched. Lowering `MaxBytes` does not revoke in-flight tickets; fresh reservations observe the lower reject threshold, while spillable in-flight growth remains admitted and exactly accounted. The complete tuple publishes atomically; concurrent partial updates rebase omitted fields on the newest generation instead of losing an accepted transition. Because this statement persists engine configuration, `ReadOnly` and new mutations while `Draining` reject it, and it runs only outside an explicit transaction or migration: inside one it is refused with `INVALID_TRANSACTION_STATE` before it changes anything, since ROLLBACK and ABORT could not undo it.
+`domain` is the domain's kind, so the count has few series: `engine_wide`, `page_store`, `catalog`, `wal`, `index`, `plugin` or `transaction`. `state` is `degraded`, `quarantined` or `healthy`. A second fault of the same state counts nothing. Alert on `state="quarantined"` to hear of damage without polling `[Mnemic].[Health]` ([health and metrics](../operations.md#health-and-metrics)).
 
-```sql
-ALTER ENGINE SET ADMISSION (SpillHighWaterPct = 80);
-ALTER ENGINE SET ADMISSION (WarnHighWaterPct = 0.6, SpillHighWaterPct = 0.8, RejectHighWaterPct = 0.92);
-ALTER ENGINE SET ADMISSION (MaxBytes = 134217728);                            -- 128 MiB
-ALTER ENGINE SET ADMISSION (MaxBytes = 268435456, WarnHighWaterPct = 60);     -- shrink + re-tune
-```
-
-The engine validates the complete candidate, upserts it into the `[Mnemic.Configuration].[Admission]` system collection, and only then publishes it live. Failure or cancellation before persistence completes leaves the live policy unchanged. Subsequent engine opens re-apply the persisted snapshot, so the operator's choice survives restart without an external bootstrap script. A present but structurally or semantically invalid singleton fails engine open with `DOCUMENT_PAYLOAD_CORRUPT`; it never falls back to construction defaults or partially publishes a policy tuple. EXPLAIN ANALYZE's `AdmissionDecisions` column carries both consumption and one coherent policy snapshot: `reserved=X/max=Y warn=W%/spill=S%/reject=R% crossings=Z`. The crossing delta is engine-wide for the statement's wall-clock window, so concurrent sibling statements can contribute.
-
-Only available when the engine runs with a `BoundedAdmissionController`; the default no-op controller refuses with a typed error. Authorization: `ServerAdmin` (same tier as `CREATE / DROP DATABASE`). See [health.md](health.md).
-
-## Usage pitfalls
-
+## Common mistakes
 
 <a id="pitfall-executable-metadata-initialization"></a>
 
-### Executable metadata initialization
+**Expecting damaged definitions to wait for the statement that reads them.** Before a database runs its first statement, it checks every stored `CHECK` and computed expression, view, materialized view and trigger. A definition it cannot read fails the statement, rather than let a later one run on it. Cancelling the first statement during this check leaves nothing changed, and the next statement checks again.
 
-Before the first statement, MQL asynchronously validates persisted CHECK and computed expressions, views, materialized views, and triggers as one metadata generation. Cancellation and statement deadlines cover this work; a cancelled attempt has no statement effects and leaves initialization retryable. Corrupt metadata fails closed before execution. Embedded hosts can explicitly await `MqlExecutor.InitializeAsync` before accepting requests; constructing an executor alone does not validate its catalogs.
+<a id="pitfall-engine-slow-query-defaults-and-session-overrides-have-separate-scope"></a>
+
+**Changing the slow-query default and expecting a session's own threshold to follow.** `ALTER ENGINE SET SLOWQUERY` changes the database's default, and a session that set `slow_query_threshold` keeps its own. Run `SET slow_query_threshold = DEFAULT` in that session to follow the default again.
+
+**Resuming a domain before its cause is fixed.** `ALTER ENGINE RESUME` clears the refusal, not the damage, and the next touch of the damaged page reports the fault again. Restore a backup, or reopen the database for a fault that requires recovery.
+
+## See also
+
+- [System collections](system-collections.md) — `[Mnemic].[Health]` beside the other views of a database
+- [Databases](databases.md) — `REOPEN DATABASE`, which runs recovery
+- [Backup and maintenance](maintenance.md) — `VERIFY DATABASE` and restoring a backup
+- [Operations](../operations.md#health-and-metrics) — the server's health endpoints and metrics
+- [Errors](errors.md#engine-faults) — every fault code

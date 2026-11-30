@@ -1,0 +1,6 @@
+{
+  "description": "Runs the block that counts its attempts again until it passes.",
+  "retries": [
+    { "contains": "attempts.txt", "forSeconds": 30, "everySeconds": 1 }
+  ]
+}

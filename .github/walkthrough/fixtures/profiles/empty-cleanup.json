@@ -1,0 +1,4 @@
+{
+  "description": "Walks a fixture page as written with an empty cleanup object, which names nothing to clean up.",
+  "cleanup": {}
+}

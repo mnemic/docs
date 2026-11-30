@@ -1,344 +1,688 @@
 # Composite types
 
-> **In this section** — `CREATE TYPE`, using a type as a field (composition), `EXTENDS` type and collection inheritance, renaming/moving types, `DROP TYPE`.
+Declare a set of fields once as a named type, then use it as a field's type or extend it in collections and types.
 
-A **composite type** is a reusable, named set of fields — like an [enum](enums.md), but a structured field set instead of a value set. Define it once with `CREATE TYPE` and use it as the type of a field (composition) or as a base of another type or collection (`EXTENDS`).
+> [!IMPORTANT]
+> Run `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE` inside a migration, between `BEGIN MIGRATION` and `COMMIT MIGRATION` ([migrations](migrations.md)). Outside one, the server refuses them with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state). The migration is what makes a change reach every user of the type at once, and lets `SCRIPT MIGRATION` replay the type into another database.
 
-> **Migration-only DDL.** `CREATE TYPE`, `ALTER TYPE`, and `DROP TYPE` are structural changes — they must appear between `BEGIN MIGRATION` and `COMMIT MIGRATION` (see [Migrations](migrations.md)); run outside one they are rejected with a "requires a migration context" error. Wrapping them in the migration is what makes `ALTER TYPE`'s multi-collection propagation atomic and lets `SCRIPT MIGRATION` replay the type into a fresh database. The examples below elide the wrapper for brevity.
+The examples run in order on the [sample database](sample-database.md), whose schema level is 1, and each `COMMIT MIGRATION` raises the level by one. A refused statement ends its migration and leaves the level as it was, so the example after a `-- fails with` block opens the same level again ([a failed statement ends the migration](migrations.md#a-failed-statement-ends-the-migration)).
 
-## CREATE TYPE
+Each client's generator writes a named type as a type of its own language: [TypeScript](../Clients/TypeScript/codegen.md), [Python](../Clients/Python/codegen.md), [Go](../Clients/Go/codegen.md), [Java](../Clients/Java/codegen.md), [Rust](../Clients/Rust/codegen.md) and [PHP](../Clients/PHP/codegen.md). A .NET class reads a field of a named type through a nested class ([.NET types](../Clients/DotNet/types.md)).
+
+## What it is
+
+A composite type, or named type, is a reusable set of fields: an [enum](enums.md) names a set of values, and a type a set of fields. A field whose type is a named type holds an object of the type's fields, and every collection that uses the type changes with it:
 
 ```sql
-CREATE TYPE [App].[Schedule] AS (
-  [StartsAt] DATETIME NOT NULL,
-  [EndsAt]   DATETIME,
-  [Cron]     STRING
+BEGIN MIGRATION 1;
+
+CREATE TYPE [Shop].[Address] AS (
+  [Street] STRING NOT NULL,
+  [City] STRING NOT NULL,
+  [Country] STRING NOT NULL
 );
 
-CREATE TYPE [App].[Money] AS (
-  [Amount]   DECIMAL NOT NULL,
-  [Currency] STRING NOT NULL
-) WITH CHECK ([Amount] >= 0);
+ALTER COLLECTION [Shop].[Customers] ADD FIELD [Billing] [Shop].[Address];
+
+COMMIT MIGRATION;
+
+UPDATE [Shop].[Customers]
+SET ([Billing]: ([Street]: 'Storgatan 1', [City]: 'Uppsala', [Country]: 'SE'))
+WHERE [Id] = 1;
+
+FROM [Shop].[Customers] WHERE [Billing].[City] = 'Uppsala' SELECT [Name], [Billing].[Street] AS [Street];
 ```
 
-Type names require brackets in declarations, field types, and EXTENDS bases: `[Money]` at the top level or `[App].[Money]` in a namespace. Bare names and partially bracketed qualified names are rejected.
+Returns:
 
-The field list uses the same grammar as `CREATE COLLECTION ... WITH SCHEMA (...)` — every per-field modifier applies (`NOT NULL`, `DEFAULT`, computed `AS (...)`, nested `OBJECT` / `ARRAY`, `REFERENCES` foreign keys) — and a type may carry table-level `WITH CHECK` constraints. A type is **PK-less**: it cannot declare `PRIMARY KEY`, `AUTOINCREMENT`, or `SEQUENTIAL` — the collection that uses the type owns its primary key.
+| Name | Street |
+|---|---|
+| 'Ada Lindqvist' | 'Storgatan 1' |
 
-One type accepts at most 256 table-level CHECK constraints, matching the persisted schema codec. Parsing and direct AST validation enforce the limit before reading or traversing another expression. An `EXTENDS` collection's inherited and locally declared CHECKs share one 256-entry total.
-
-Type fields can declare `DEFAULT <literal>` or `DEFAULT NOW`, with the same [semantics and restrictions as collection fields](ddl.md#defaults-at-creation). Defaults survive EXTENDS and field-of-type composition, including nested and subtype fields. For example, `CREATE TYPE [App].[Audit] AS ([At] DATETIME NOT NULL DEFAULT NOW)` assigns At when a consuming insert, or an object a write assigns, omits that field, not when the type is created.
-
-A computed field declared by a named type works through both `EXTENDS` and field-of-type composition. Inherited fields are synthesized at the collection root; composed fields are synthesized inside their containing Object (including each `ARRAY [Type]` element and active polymorphic extension). Expressions bind relative to that containing object.
-
-Type-level `WITH CHECK` constraints likewise work through both forms. `EXTENDS` folds them into the collection-level CHECK set. Composition copies the exact named predicates onto the Object field and evaluates them relative to that object on every INSERT, UPDATE, REPLACE, and UPSERT. NULL/UNKNOWN retains the ordinary CHECK-passes semantics.
-
-Type names are namespace-scoped (`[Namespace].[Name]`) or bracketed top-level (`[Name]`), the same as enums.
-
-## Composition — a field whose type is a composite type
-
-```sql
-CREATE COLLECTION [App].[Jobs] WITH SCHEMA (
-  [Id]    INT32 PRIMARY KEY,
-  [Sched] [App].[Schedule]            -- field-of-type
-);
-
-INSERT INTO [App].[Jobs]
-  ([Id]: 1, [Sched]: ([StartsAt]: '2026-01-01T00:00:00Z', [Cron]: '0 0 * * *'));
-```
-
-`[Sched]` is an `OBJECT` whose nested fields are the type's. It reads, writes, and filters exactly like any nested object field — `WHERE [Sched].[Cron] = '0 0 * * *'`. Use `ARRAY [App].[Schedule]` for a list of the type.
-
-The fields inside `[Sched]`, the elements of an `ARRAY` of the type and their CHECKs stay the type's: `ALTER TYPE` changes them in every use at once, and every `ALTER COLLECTION` action that reaches inside the field from one use — `ADD FIELD [Sched].[Note] STRING`, `DROP` or `RENAME FIELD [History][].[Cron]`, `ALTER FIELD [Sched].[Cron] SET DEFAULT`, `SET NOT NULL`, `SET TYPE`, `SET COMPUTED`, `SET REFERENCES`, `ALTER FIELD [Sched] ADD CHECK`, `MOVE FIELD`, in the base schema or a subtype — is `FEATURE_NOT_SUPPORTED`. The use's own field stays the collection's: it can be renamed, dropped, made `NOT NULL` or given a default, and `ALTER FIELD [Sched] SET TYPE OBJECT` (`ARRAY OBJECT` for a list) detaches it, after which its fields change with `ALTER COLLECTION`.
-
-An existing collection composes a type the same way inside a migration: `ALTER COLLECTION [App].[Jobs] ADD FIELD [Next] [App].[Schedule]`, `ADD FIELD [History] ARRAY [App].[Schedule]`, or `ADD SUBTYPE [S] ([Sched] [App].[Schedule])`. Without a DEFAULT existing rows read NULL; a composite `DEFAULT (...)` backfills them.
-
-`REFERENCES` declared by a type are enforced on every consumer from the statement that publishes the consumer's schema — `CREATE COLLECTION`, `ADD FIELD`, `ADD SUBTYPE`, or `ALTER TYPE` propagation — exactly as after a reopen. This covers nested types, `ARRAY [Type]` elements, subtype fields and `EXTENDS`. Dangling writes are rejected, `ON REMOVE` actions apply to target removal, and a composite DEFAULT backfill whose references do not resolve rejects the `ALTER`.
-
-## EXTENDS — type and collection inheritance
-
-```sql
-CREATE TYPE [App].[Priced] EXTENDS [App].[Money] AS ([Sku] STRING);
-CREATE TYPE [App].[TimedPrice] EXTENDS [App].[Priced], [App].[Schedule] AS ();
-```
-
-Types and collections accept an ordered comma-separated list of up to 32 direct bases. Types retain the same PK-less rules; `AS ()` is valid when the type adds no local fields. Inherited fields and CHECK constraints precede local declarations. A shared ancestor reached through several bases contributes each declaration once, in first-encounter order. Unrelated bases declaring the same field name or named CHECK conflict, even when their definitions are identical. Names are compared case-insensitively, and local declarations cannot shadow inherited ones: a type that declares a field its bases give it is refused with `DUPLICATE_NAME`, as a collection is. Inheritance is acyclic and limited to 64 type levels (a 65th is `LIMIT_EXCEEDED`), 1,024 resolved fields and 256 resolved CHECK constraints. `SET EXTENDS` that would give a type, or a collection or type inheriting it, a CHECK named like one it declares is refused with `DUPLICATE_NAME`, as `ADD CHECK` is.
-
-
-```sql
-CREATE COLLECTION [App].[Pricing] EXTENDS [App].[Money] WITH SCHEMA (
-  [Id]    INT32 PRIMARY KEY AUTOINCREMENT,
-  [Sku]   STRING NOT NULL
-);
-```
-
-`EXTENDS [Type]` flattens the type's fields into the collection as **top-level** fields. `[App].[Pricing]` has `[Amount]`, `[Currency]` (from the type) plus `[Id]`, `[Sku]` — and the type's `WITH CHECK ([Amount] >= 0)` applies to the collection. Inherited fields are addressed as ordinary top-level fields:
-
-```sql
-INSERT INTO [App].[Pricing] ([Sku]: 'A1', [Amount]: 9.99, [Currency]: 'USD');
-FROM [App].[Pricing] WHERE [Currency] = 'USD';
-```
-
-`EXTENDS` composes with `WITH SUBTYPE`: the resolved type fields become the collection's shared base fields.
-
-An existing collection changes the types it extends inside a migration:
-
-```sql
-ALTER COLLECTION [App].[Pricing] SET EXTENDS [App].[Money], [App].[Schedule];
-ALTER COLLECTION [App].[Pricing] DROP EXTENDS;
-```
-
-The collection changes as one extending a type does when [`ALTER TYPE … SET EXTENDS`](#change-the-types-a-type-extends) changes that type's bases: its fields become its discriminator, the new bases' fields and then its own, matched by name, so an inherited field the new bases still give keeps its values, one they no longer give leaves with its values, and one they newly give is filled with its declared default; the new bases' CHECKs must hold for every retained version, their references are enforced, and every rule of [`SET EXTENDS`](ddl.md#alter-collection) applies. From then on `ALTER TYPE` on a new base reaches the collection and `DROP TYPE` refuses while the collection extends it.
-
-Inherited fields stay their declaring type's, with their nested fields, elements and CHECKs: `ALTER TYPE` changes them in every collection that extends the type, and every `ALTER COLLECTION` action on an inherited field or on a path inside one — `ADD FIELD` into an inherited object, `DROP`, `RENAME` or `MOVE FIELD [Currency]`, `ALTER FIELD [Currency]` with any `SET` or `DROP`, `ADD` or `DROP CHECK` on an inherited object, `SET PRIMARY KEY [Currency]` — is `FEATURE_NOT_SUPPORTED`, naming the type that declares the field ([ALTER COLLECTION](ddl.md#alter-collection)).
-
-A collection's option list comes before `EXTENDS`, and both come before the `WITH` clauses ([CREATE COLLECTION](ddl.md#create-collection)); `EXTENDS [App].[Money] (Temporal: TRUE)` is a parse error:
-
-```sql
-CREATE COLLECTION [App].[PriceHistory] (Temporal: TRUE) EXTENDS [App].[Money], [App].[Schedule] WITH SCHEMA (
-  [Id]    INT32 PRIMARY KEY,
-  [Sku]   STRING NOT NULL
-);
-```
-
-## ALTER TYPE — evolve a type, propagating to every user
-
-```sql
-ALTER TYPE [App].[Money] ADD FIELD [Note] STRING;
-ALTER TYPE [App].[Money] DROP FIELD [Note];
-ALTER TYPE [App].[Money] RENAME FIELD [Currency] TO [Ccy];
-```
-
-`ALTER TYPE` applies the change to the type **and** to every use in the same migration, including derived type definitions and types that compose the changed type. An `EXTENDS` user gets the change on its top-level fields; a field-of-type user gets it inside the nested object; an `ARRAY [Type]` user gets it inside every array element. `ADD FIELD` adds a nullable field without `DEFAULT`. Supplying `DEFAULT` makes the added field NOT NULL and backfills existing rows in current users; it is not retained as a default. The type definition, existing users, and future users retain the same nullability. Scalar backfills must fit the declared type or enum even when the type has no consumers; invalid literals reject before registry publication. CREATE TYPE and ADD validate foreign-key declarations before publication, including SetNull nullability, key-type compatibility with an existing target, and pinned-target temporality. Validation includes object and array subtype fields. Forward targets for types created or altered in the migration must exist and match at COMMIT MIGRATION, even without consumers. A failed check rolls back the migration; types dropped before commit no longer require their former targets. If propagation fails on any collection (e.g. a `NOT NULL` conflict), the whole migration aborts. Supported actions: `ADD FIELD`, `DROP FIELD`, `RENAME FIELD`, `MOVE FIELD`, `ADD CHECK`, `DROP CHECK`, `SET EXTENDS`, `DROP EXTENDS`, and `ALTER FIELD` with `SET TYPE`, `SET COMPUTED`, `SET STORED`, `DROP STORED`, `DROP COMPUTED`, `SET NOT NULL`, `DROP NOT NULL`, `SET DEFAULT`, `DROP DEFAULT`, `SET [PINNED] REFERENCES`, `DROP REFERENCES`, `ADD CHECK`, or `DROP CHECK`; `SET` or `DROP AUTOINCREMENT` and `SEQUENTIAL` are a `SYNTAX_ERROR`, since a type has no primary key to generate. Nested field paths address owned OBJECT fields and ARRAY OBJECT elements, for example `[Details].[Count]` or `[Items][].[Count]`. All field actions above use the containing object scope; RENAME takes a sibling leaf name (`TO [Saved]`). Paths cannot cross a composed named type: alter that declaring type instead. Inherited parent fields likewise belong to their declaring base type. Nested changes preserve parent defaults and propagate to existing and future consumers; abort restores the previous field graph and stored values.
-
-Alter an inherited field on the type that declares it. A derived type cannot rename or drop it locally. Descendant name conflicts are checked before any consumer rewrite, and registry publication covers the complete changed closure. The same collision checks cover unused type definitions, including nested object and array subtype scopes; adding or renaming a base field cannot shadow an extension. The proposed type shape is validated before propagation, even when the type currently has no users. A DROP or RENAME of a field a CHECK or computed field reads is `DEPENDENT_OBJECTS_EXIST`, as in a collection, wherever the declaration sits: on the type or an object field in it at any depth, its array elements and a polymorphic field's subtypes included, on a type that extends it, on a type with a field composed of one of them, or on a collection that uses them. An ADD or any other change that leaves a computed expression or CHECK bound to an unknown field is `INVALID_DEFINITION`. Rejecting an incompatible edit rolls back the migration, including earlier writes, and leaves the engine available. It does not mark an otherwise valid stored CHECK as catalog corruption.
-
-Propagation includes collection-level and field-level subtype extensions, including Object array elements. All uses in one collection share one physical rewrite for ADD, DROP or MOVE FIELD; RENAME records a layout translation without rewriting rows. Subtype envelopes retain their own field layouts, and sibling subtypes that do not use the changed type retain their values. Current and historical versions, indexes, and type definitions change atomically. `DROP TYPE` detects Object, Array, and subtype-extension uses recursively.
-
-## Rename or move a type
-
-```mql
-ALTER TYPE [Core.Billing].[Tariff]
-    RENAME TO [Core.Billing].[TariffDefinition];
-ALTER TYPE [Core.Billing].[TariffDefinition]
-    RENAME TO [Core.Pricing].[Tariff];
-ALTER TYPE [Core.Pricing].[Tariff] RENAME TO [Tariff];
-```
-
-`RENAME TO` takes the complete destination identity. `[Tariff]` moves the type to the top level; it does not inherit the source namespace. A destination namespace needs no separate creation. Both names require brackets. The source must exist and the destination must be free of both types and enums. Reserved `[Mnemic]` and `[Mnemic.*]` namespaces are rejected. Identical names are a no-op; a casing-only change updates the stored spelling.
-
-The stable type ID, fields, defaults, CHECKs, inheritance and nested consumers remain intact. The migration owner can use the new name immediately; other sessions see it after commit. Abort restores the original identity. The new name appears in `[Mnemic].[Types]`, spelled as MQL writes it (`[Billing].[Tariff]`, `[Tariff]` at the top level), and in generated schema declarations. External queries must use the new name; historical migration text is unchanged.
-
-Commit validates the merged catalog by identity, definition generation and destination claims. Migration admission is exclusive; removed or incompatible dependencies and colliding destinations are rejected. See [migration concurrency](migrations.md) and [enum renames](enums.md#rename-or-move-an-enum) for persisted static expression bindings.
-
-## DROP TYPE
-
-```sql
-DROP TYPE [App].[Schedule];
-```
-
-`DROP TYPE` is refused while a collection or another named type references it, through composition or an `EXTENDS` base. Drop or alter the referencing users first; a derived type protects its base even when no collection uses that derived type. Any other stored definition that names the type (a view, materialized view, trigger, CHECK constraint or computed column) also refuses it, with `DEPENDENT_OBJECTS_EXIST` naming that definition.
-
-## Notes & limits
-
-- A type's fields are **flattened into the using schema at definition time**; the using collection's on-disk schema is self-contained (no lookup needed to read it).
-- A type may be nested inside another type or inherited through multiple bases.
-- Introspect via `FROM [Mnemic].[Types]`: `Name` (spelled as MQL writes it, `[App].[Money]` or `[Money]`, as every type name a catalog lists is), `FieldCount`, `BaseTypes` (ordered direct base names as ARRAY STRING), `Fields` (the resolved shape, in the field entries `[Mnemic].[Collections]` uses, with each field's default, computed expression and reference), and `Checks` (the type's CHECK constraints, those it inherits first, each with `DeclaredBy`, the base type that declares it, which is null for the type's own).
-- A collection's bases are listed in order in the `BaseTypes` of its `[Mnemic].[Collections]` row; its inherited fields come first among its `Fields` entries.
-
-See also: [DDL](ddl.md) · [Enums](enums.md) · [Polymorphism](polymorphism.md).
-
-`ALTER TYPE ... ALTER FIELD [Field] SET COMPUTED (<expr>)` replaces a computed expression throughout inherited and composed uses in one migration. Its type and virtual/STORED mode are preserved unless `STORED` follows the expression ([Change a field's computed mode](#change-a-fields-computed-mode)). Each affected collection uses one bounded rewrite for stored values, including historical rows; virtual changes update metadata. Expression and CHECK failures preserve the prior type and all users. Affected INCREMENTAL materialized views and their maintained descendants are rebuilt after all type consumers have changed, even when only computed values change. The migration owner sees the new values immediately; commit persists them together and abort restores the prior source and backing values. MANUAL snapshots retain their rows until REFRESH.
-
-### Change field nullability
-
-`ALTER TYPE [Ns].[Type] ALTER FIELD [Field] SET NOT NULL` and `DROP NOT NULL` propagate to every inherited and composed consumer in the migration, including array-element uses and composition inside subtype extensions. They change metadata without rewriting rows. SET NOT NULL first validates every retained non-deleted version and rejects missing required values; absent nullable parents remain allowed. DROP NOT NULL relaxes subsequent write validation. SET NOT NULL rejects ON REMOVE SetNull foreign keys, even when the type has no consumers. Alter an inherited field on its declaring base type.
-
-### Change defaults on named-type fields
-
-`ALTER TYPE [Ns].[Type] ALTER FIELD [Field] SET DEFAULT <literal-or-NOW>` and `DROP DEFAULT` propagate through derived types and all collection consumers in the same migration. Defaults use the same validation as collection defaults, including for a type with no consumers. SET DEFAULT changes only schema metadata: existing rows remain unchanged, the fields an inserted document and every object, or list of objects, a later write assigns ([defaults](dml.md#defaults)) leaves out receive the default, and explicit NULL remains NULL. Nested defaults require an existing parent object or array element. DROP DEFAULT removes the default without changing stored values. Both operations roll back with the migration and persist on reopen.
-
-### Add and drop type CHECKs
-
-```sql
-ALTER TYPE [App].[Money] ADD CHECK [NonNegative] ([Amount] >= 0);
-ALTER TYPE [App].[Money] DROP CHECK [NonNegative];
-ALTER TYPE [App].[Money] DROP CHECK ([Amount] >= 0);              -- an unnamed CHECK, by its predicate
-ALTER TYPE [App].[Rate] ALTER FIELD [Value] ADD CHECK ([Amount] > 0);  -- an OBJECT field's CHECK
-```
-
-`ADD CHECK` and `DROP CHECK` change the type's own CHECKs with the rules of the collection forms in [Add and drop CHECK constraints](ddl.md#add-and-drop-check-constraints): the predicate binds against the type's fields, a CHECK is dropped by its name or, unnamed, by a predicate that prints the same, and a CHECK the type inherits belongs to its declaring base type (`FEATURE_NOT_SUPPORTED`). With `ALTER FIELD [Object]` the CHECK belongs to an owned OBJECT or ARRAY OBJECT field of the type.
-
-The change reaches every user in the same migration: each type that extends the type, each collection that extends it (after the collection's own CHECKs, so its own CHECKs keep their names and positions), and each field composed of it, directly or through a derived type. An added CHECK must hold for every retained version in every such collection before the migration publishes it, or the statement is refused with `CHECK_VIOLATION` and the migration rolls back. A name that a derived type or extending collection already uses is `DUPLICATE_NAME`, and an addition that would give one of them a 257th CHECK is `LIMIT_EXCEEDED`. A collection cannot drop or change the CHECKs it receives this way; see [Add and drop CHECK constraints](ddl.md#add-and-drop-check-constraints).
-
-### Change a field's type
-
-```sql
-ALTER TYPE [App].[Money] ALTER FIELD [Amount] SET TYPE DECIMAL;
-ALTER TYPE [App].[Order] ALTER FIELD [Ship] SET TYPE [App].[Address];   -- an object becomes a named type, field by field
-ALTER TYPE [App].[Order] ALTER FIELD [Tags] SET TYPE ARRAY INT32;       -- every element converts
-ALTER TYPE [App].[Order] ALTER FIELD [Ship] SET TYPE OBJECT;            -- detach the field from its named type
-ALTER TYPE [App].[Route] ALTER FIELD [Stops] SET TYPE ARRAY OBJECT;     -- detach an array's elements from their named type
-```
-
-`ALTER FIELD ... SET TYPE` changes a field the type declares and converts its values in every use in the same migration, by the rules of the collection form in [Change a field's type](ddl.md#change-a-field-type): types that extend it, collections that extend it or a type derived from it, fields composed of it, and every element of an array of it. The field may become a scalar, an enum, a `VECTOR(n)`, an `ARRAY` or a named type, with every use's values converted element by element and field by field and the new type's `NOT NULL` fields, CHECKs and references proven against every use's retained versions; `SET TYPE OBJECT` detaches a field composed of a named type, and `SET TYPE ARRAY OBJECT` the elements of an array of one, in the type and in every use, keeping their fields and values without a rewrite. A field the type inherits belongs to its declaring base type (`FEATURE_NOT_SUPPORTED`). A field may not hold the type itself, a type extending it, or a type with such a field at any depth, since the type would contain itself; `SET TYPE` and `ADD FIELD` refuse it (`INVALID_DEFINITION`). A CHECK or computed field that reads the field refuses the change (`DEPENDENT_OBJECTS_EXIST`), whether it belongs to the type, a type derived from it, a type with a field composed of one of them, or a collection that uses them, and so does a partial, expiry or vector index of a using collection, or an index on a path the new type no longer declares. A stored value of any use without a conversion refuses it (`INVALID_VALUE`) and leaves the type and every use as they were.
-
-### Change a field's reference
-
-```sql
-ALTER TYPE [App].[Line] ALTER FIELD [ProductId] SET REFERENCES [App].[Products] ON REMOVE SetNull;
-ALTER TYPE [App].[Line] ALTER FIELD [ProductId] DROP REFERENCES;
-```
-
-`ALTER FIELD ... SET [PINNED] REFERENCES [Ns].[Target] [ON REMOVE ...] [MATCH FULL|SIMPLE]` and `DROP REFERENCES` change the reference of a field the type declares, or of a field of an object or array element in it, on the type and on every use in the same migration: types that extend or compose it, collections that extend it, and fields composed of it, in base schemas, arrays and subtype extensions alike. The rules and codes are those of the collection form in [Change a field's reference](ddl.md#change-a-reference): the target must exist now, even when the type has no users; the field's type must be the target's key type; `PINNED` names the layout the field stores; and a computed field or a discriminator takes no reference. No row is rewritten. Each using collection then proves the new reference against every version it retains, so one dangling value in any use refuses the statement with `FK_VIOLATION` and rolls the migration back, the type included. Setting the reference the field has, or dropping one it lacks, changes nothing. A field the type inherits belongs to its declaring base type (`FEATURE_NOT_SUPPORTED`).
-
-### Change a field's computed mode
-
-```sql
-ALTER TYPE [App].[Line] ALTER FIELD [Total] SET COMPUTED ([Qty] * [Each]) STORED;
-ALTER TYPE [App].[Line] ALTER FIELD [Total] DROP STORED;
-ALTER TYPE [App].[Line] ALTER FIELD [Total] DROP COMPUTED;
-```
-
-`ALTER FIELD ... SET COMPUTED (<expr>) [STORED]`, `SET STORED`, `DROP STORED` and `DROP COMPUTED` move a field the type declares, or a field of an object or array element in it, between plain, virtual computed and stored computed, on the type and on every use in the same migration: types that extend or compose it, collections that extend it, and fields composed of it, in base schemas, arrays and subtype extensions alike. The rules, codes and stored values are those of the collection form in [Change a computed expression or mode](ddl.md#change-a-computed-mode), checked on the type even when it has no users and then on each use: a CHECK of the type, of an object in it, of a type extending or composing it or of a using collection that reads the field, and a stored computed field that depends on it, refuse making it virtual (`INVALID_DEFINITION`), as an index of a using collection that reads it does (`DEPENDENT_OBJECTS_EXIST`). Each use rewrites its retained versions when their stored values change, and a use that refuses rolls the migration back, the type included. A field that already has the mode asked for changes nothing; a field the type inherits belongs to its declaring base type (`FEATURE_NOT_SUPPORTED`).
-
-### Move a field
-
-```sql
-ALTER TYPE [App].[Money] MOVE FIELD [Currency] FIRST;
-ALTER TYPE [App].[Rate] MOVE FIELD [Value].[Amount] LAST;
-```
-
-`MOVE FIELD` moves a field the type declares among the fields of its own level, by the rules of the collection form in [Move a field](ddl.md#move-a-field), and every use follows in the same migration: types that extend it list its fields in the new order before their own, collections that extend it list them first in that order, and fields composed of it, and every element of an array of it, hold them in that order. Every collection the type reaches is rewritten, history included. The fields the type inherits keep their place before its own: moving one, or one of its own before them, is `FEATURE_NOT_SUPPORTED`; move it on its declaring type. A field inside a field composed of another named type moves on that type.
-
-### Change the types a type extends
-
-```sql
-ALTER TYPE [App].[Price] SET EXTENDS [App].[Money], [App].[Audit];
-ALTER TYPE [App].[Price] DROP EXTENDS;
-```
-
-`SET EXTENDS` replaces the type's direct bases, in order, and `DROP EXTENDS` leaves it extending none. The type keeps its own fields and CHECKs after the new inherited ones, and every user follows in the same migration: types that extend it, collections that extend it, and fields composed of it, directly or through a derived type. Inherited fields are matched by name. An inherited field the new bases still give keeps its values; when they declare it with another type, the values convert as [`SET TYPE`](ddl.md#change-a-field-type) converts them, and a field the old or the new declaration computes, or that only its fields declare, is `FEATURE_NOT_SUPPORTED`. A field they no longer give is dropped from every user with its values and the old bases' CHECKs, under the rules of `DROP FIELD`: a collection's own CHECK, computed field or partial index filter that reads it refuses the change (`DEPENDENT_OBJECTS_EXIST`), and a view or trigger that reads it refuses it with the error naming it (`UNKNOWN_FIELD`). A field they newly give is added with its declared default filled into existing documents, as `ADD FIELD ... DEFAULT` fills them; a required field without a default is refused like `SET NOT NULL` while documents lack it (`DOCUMENT_PAYLOAD_INVALID`). The new inherited CHECKs must hold for every retained version (`CHECK_VIOLATION`).
-
-A base that is the type or extends it is `INVALID_DEFINITION`, an unknown base `UNKNOWN_OBJECT`, and a base that would give the type a field or CHECK name it declares itself `DUPLICATE_NAME`; the type's own CHECKs and computed fields must still bind against the new fields.
-
-### Change a polymorphic field's subtypes
-
-```sql
-ALTER TYPE [App].[Part] ADD FIELD [Detail].SUBTYPE [gear].[Teeth] INT32 DEFAULT 12;
-ALTER TYPE [App].[Part] RENAME FIELD [Detail].SUBTYPE [gear].[Teeth] TO [Cogs];
-ALTER TYPE [App].[Part] ALTER FIELD [Detail].SUBTYPE [gear].[Cogs] SET TYPE INT64;
-ALTER TYPE [App].[Part] ALTER FIELD [Detail] ADD SUBTYPE [spring] ([Rate] DECIMAL);
-ALTER TYPE [App].[Part] ALTER FIELD [Detail] DROP SUBTYPE [spring];
-```
-
-A polymorphic field the type declares is reached as in a collection ([a path into a polymorphic field's subtype](ddl.md#field-subtypes)): a `SUBTYPE [value]` segment in a field path changes one subtype's fields, and `ALTER FIELD ... ADD SUBTYPE` and `DROP SUBTYPE` the field's subtypes, on the type and on every use in the same migration, with the rules and codes of the collection form. Each use's stored values of the subtype take an added field's default, a rename leaves them as they are, and `DROP SUBTYPE` is refused while any use's retained version holds a value of the subtype (`DEPENDENT_OBJECTS_EXIST`) or while a CHECK or computed field of the type, of a type composing it or of a use reads a field only the subtype declares (`INVALID_DEFINITION`).
-
-## Detailed syntax and execution
-
+A collection or a type may also extend a type, which gives it the type's fields as its own top-level fields ([EXTENDS](#extends--type-and-collection-inheritance)).
 
 <a id="syntax-create--drop-type--named-composite-types"></a>
 
-### CREATE / ALTER / DROP TYPE — named composite types
+## CREATE TYPE
 
-A **composite type** is a reusable, named set of fields (an enum is a value set; a type is a field set). The `AS (...)` field list uses the same grammar as `WITH SCHEMA (...)` — all per-field modifiers + table-level `WITH CHECK` apply — but a type is **PK-less** (no `PRIMARY KEY` / `AUTOINCREMENT` / `SEQUENTIAL`). Migration-only DDL.
+`CREATE TYPE` declares a named type with its fields and the CHECKs every use of it keeps:
 
-```sql
-CREATE TYPE [App].[Money] AS (
-  [Amount] DECIMAL NOT NULL,
-  [Currency] STRING NOT NULL
-) WITH CHECK ([Amount] >= 0);
-
--- Composition: a field whose type is the composite type (stored as an OBJECT).
-CREATE COLLECTION [App].[Sales] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [Price] [App].[Money]);
-INSERT INTO [App].[Sales] ([Id]: 1, [Price]: ([Amount]: 9.99, [Currency]: 'USD'));
--- ... WHERE [Price].[Currency] = 'USD'   (addressed like any nested object)
-
--- Inheritance: EXTENDS flattens the type's fields to TOP-LEVEL collection fields.
-CREATE COLLECTION [App].[Invoices] EXTENDS [App].[Money]
-  WITH SCHEMA ([Id] INT32 PRIMARY KEY);
-INSERT INTO [App].[Invoices] ([Id]: 1, [Amount]: 50, [Currency]: 'EUR');  -- inherited fields top-level
-
--- ALTER TYPE propagates the change to the type AND every collection using it (same migration).
-ALTER TYPE [App].[Money] ADD FIELD [Note] STRING;        -- adds a nullable field everywhere
-ALTER TYPE [App].[Money] DROP FIELD [Note];
-ALTER TYPE [App].[Money] RENAME FIELD [Currency] TO [Ccy];
-ALTER TYPE [App].[Money] MOVE FIELD [Currency] FIRST;             -- reorders the type and every user, rewriting their rows
-ALTER TYPE [App].[Money] ALTER FIELD [Amount] SET TYPE DECIMAL;   -- converts every user's stored values as CAST
-ALTER TYPE [App].[Order] ALTER FIELD [Ship] SET TYPE OBJECT;       -- detaches the field from its named type in the type and every user
-ALTER TYPE [App].[Line] ALTER FIELD [ProductId] SET REFERENCES [App].[Products];  -- every user's retained versions must resolve
-ALTER TYPE [App].[Line] ALTER FIELD [ProductId] DROP REFERENCES;
-ALTER TYPE [App].[Line] ALTER FIELD [Total] SET COMPUTED ([Qty] * [Each]) STORED;  -- a plain field becomes computed in every user, its values recomputed
-ALTER TYPE [App].[Line] ALTER FIELD [Total] DROP COMPUTED;      -- every user keeps the field's values as a plain field
-ALTER TYPE [App].[Money] ADD CHECK [NonNegative] ([Amount] >= 0);  -- validated against every user's stored versions
-ALTER TYPE [App].[Money] DROP CHECK [NonNegative];
-ALTER TYPE [App].[Price] SET EXTENDS [App].[Money], [App].[Audit];   -- replaces the bases; users gain and lose inherited fields
-ALTER TYPE [App].[Price] DROP EXTENDS;
-ALTER TYPE [App].[Part] ALTER FIELD [Detail].SUBTYPE [gear].[Cogs] SET NOT NULL;     -- a field of one subtype of a polymorphic field, in every use
-ALTER TYPE [App].[Part] ALTER FIELD [Detail] ADD SUBTYPE [spring] ([Rate] DECIMAL); -- DROP SUBTYPE is refused while a use holds a value of it
-ALTER COLLECTION [App].[Invoices] SET EXTENDS [App].[Price];          -- a collection replaces its own bases the same way
-ALTER COLLECTION [App].[Invoices] DROP EXTENDS;
-
-DROP TYPE [App].[Money];   -- errors while any field-of-type or EXTENDS base still references it
+```
+CREATE TYPE <type> [EXTENDS <type> [, ...]] AS ( [<field definition> [, ...]] )
+    [WITH CHECK [<name>] ( <condition> ) ...]
 ```
 
-Type names require the bracketed top-level (`[Money]`) or namespace-qualified (`[App].[Money]`) form. The same rule applies to declarations and references.
+```sql
+BEGIN MIGRATION 2;
 
-Introspect via `FROM [Mnemic].[Types]`. Types and collections support ordered multiple bases: `CREATE TYPE [App].[B] EXTENDS [App].[A], [App].[C] AS ()`. Shared ancestors contribute fields and CHECKs once; unrelated same-name fields or named CHECKs conflict, and local fields cannot shadow inherited fields. Limits: 32 direct bases, 64 type levels, 1,024 resolved fields, 256 resolved CHECKs. `ALTER TYPE` updates derived and composing definitions atomically with their collection users; alter inherited fields at their declaring type. `ALTER TYPE … SET EXTENDS` / `DROP EXTENDS` replaces a type's bases and `ALTER COLLECTION … SET EXTENDS` / `DROP EXTENDS` a collection's, matching inherited fields by name. `DROP TYPE` also refuses references from other named types without collection users. A type may be *nested* in another type as a field-of-type. ALTER TYPE field actions accept owned nested OBJECT paths and ARRAY OBJECT paths such as `[Details].[Count]` and `[Items][].[Count]`. RENAME uses a sibling leaf (`TO [Saved]`), preserving the parent path. A path cannot cross another named type or modify an inherited parent: change its declaring type. Nested changes preserve parent defaults, computed bindings, and rollback across current and future consumers. Nested base fields cannot shadow subtype extension names, even when the type has no consumers. `ALTER TYPE ADD FIELD` adds a nullable field without DEFAULT. With DEFAULT, it adds a NOT NULL field and backfills existing users, without persisting a default. The registry and existing/future users retain the same nullability. Scalar ADD backfills are validated against the declared type or enum even when no collection uses the type. Foreign-key CREATE TYPE and ADD validation also checks SetNull nullability, existing target key types, and pinned-target temporality before publication, including object and array subtype fields. COMMIT MIGRATION checks forward targets for created/altered types, including unused types. Missing or incompatible targets abort; dropped types are skipped.
+CREATE TYPE [Shop].[Money] AS (
+  [Amount] DECIMAL NOT NULL,
+  [Currency] STRING NOT NULL DEFAULT 'SEK'
+) WITH CHECK [NonNegative] ([Amount] >= 0);
 
-Type computed expressions and CHECK predicates are schema-bound at CREATE, ALTER, and executor startup: unknown fields, parameters, computed dependency cycles, and edits that invalidate existing bindings fail closed. Computed fields and type-level CHECKs work through both `EXTENDS` and field-of-type composition, including `ARRAY [Type]` and active subtype envelopes. A composed CHECK is evaluated relative to its containing object on INSERT, UPDATE, REPLACE, and UPSERT.
+CREATE TYPE [Shop].[Window] AS (
+  [StartsAt] DATETIME NOT NULL,
+  [EndsAt] DATETIME,
+  [Cron] STRING
+);
 
-`ALTER TYPE` propagates through `EXTENDS`, Object, nested Object, Array, and collection-level or field-level subtype extensions. All uses in one collection share one ADD, DROP or MOVE FIELD rewrite. RENAME records a layout translation and preserves stored rows. The type registry, consumer schemas, historical rows, and indexes share the migration's atomic outcome. Unaffected subtype branches keep their values. `DROP TYPE` finds Object, Array, and subtype uses recursively.
+COMMIT MIGRATION;
+```
 
-`REMOVE VALUE` fails closed: if the in-use probe errors or the `REPLACE` document rewrite fails anywhere (e.g. a CHECK constraint on a referencing field rejects the replacement value), the ALTER errors and the enum definition is untouched. The rewrite handles top-level, nested-object at any depth (ancestors are reassembled bottom-up), plain-array, array-object, and polymorphic fields. Wherever a `[base_len][base][ext]` envelope is involved — a collection-level row, a polymorphic sub-document, or a polymorphic ARRAY OBJECT element — it patches only the half that declares the field (base-resident and extension-resident enums both work) and preserves the other half byte-identical. A post-rewrite probe must prove the old value is absent before the enum definition changes. Before the first probe, structural-write barriers close and drain every referencing collection; they remain closed through rewrite, re-probe, and the migration's enum-registry overlay publication or completed rollback. Returning from `ALTER ENUM` does not open them. The migration transaction alone bypasses them for replacement writes, so concurrent external DML cannot land after the proof and before publish; retry refused DML after the migration commits or aborts. Explicit transactions retain their gate admission until commit or rollback. If the same migration already wrote a referencing collection, `REMOVE VALUE` fails; commit that DML in an earlier migration and retry.
+### Rules
 
-[`ALTER ENUM ... SET VALUE` and `SET TYPE`](enums.md#alter-enum) reach named types as well: each field of the enum in a type and in every use takes the new type, every use's stored values are converted with the collection's, and a default naming the revalued member, in the type and in its uses, names its new value.
+- The field list takes the grammar of `CREATE COLLECTION ... WITH SCHEMA (...)` and every field modifier: `NOT NULL`, `DEFAULT`, computed `AS (...)`, nested `OBJECT` and `ARRAY` fields, subtypes and `REFERENCES` ([field modifiers](ddl.md#field-modifiers)). `AS ()` is valid for a type that adds no fields to its bases.
+- A type has no primary key, since the collection that uses it owns its key, so a field of a type that declares `PRIMARY KEY`, `AUTOINCREMENT` or `SEQUENTIAL` is [`INVALID_DEFINITION`](errors.md#invalid_definition).
+- A type's name is bracketed in its declaration, a field's type and an `EXTENDS` list: `[Money]` at the top level or `[Shop].[Money]` in a namespace. A type may take a type keyword's letters, `[String]` or `[INT32]`, while a bare keyword names the built-in type ([identifiers](syntax.md#identifiers)).
+- A field's default works as a collection field's ([defaults](ddl.md#defaults-at-creation)), and reaches the type's uses through `EXTENDS` and composition, in nested and subtype fields too. `[At] DATETIME NOT NULL DEFAULT NOW` takes the time of each write that leaves the field out, not of the `CREATE TYPE`.
+- A computed field of a type works through `EXTENDS` and composition. An inherited one is computed at the collection's top level, and a composed one inside its object, in each element of an `ARRAY` of the type and in an active subtype, and its expression binds to that object.
+- A type's CHECKs work through both too. `EXTENDS` adds them to the collection's own, and composition checks them against the field's object on every INSERT, UPDATE, REPLACE and UPSERT. NULL and UNKNOWN pass, as for any CHECK.
+- A type holds at most 256 CHECKs, and a collection that extends it at most 256 with its own ([`LIMIT_EXCEEDED`](errors.md#limit_exceeded)).
+- `CREATE TYPE` checks its references before it publishes, even when no collection uses it, and in subtype fields too. `SetNull` on a `NOT NULL` field and a pin's standard target are [`INVALID_DEFINITION`](errors.md#invalid_definition), and an existing target whose key type is not the field's type is [`TYPE_MISMATCH`](errors.md#type_mismatch). A target the migration creates later is checked at `COMMIT MIGRATION` ([forward references](ddl.md#pitfall-fk-targets-are-validated-at-commit-migration-not-at-create)).
+- A type's computed expressions and CHECKs are bound to its fields when it is created, after every `ALTER` and when the database opens. An unknown field, a parameter or a cycle of computed fields is [`INVALID_DEFINITION`](errors.md#invalid_definition).
 
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | The statement runs outside a migration. | Run it between `BEGIN MIGRATION` and `COMMIT MIGRATION`. |
+| [`DUPLICATE_NAME`](errors.md#duplicate_name) | A type or an enum already has the name, a field repeats one its bases give, or two unrelated bases give one field or CHECK name. | Choose another name. |
+| [`INVALID_DEFINITION`](errors.md#invalid_definition) | A field declares `PRIMARY KEY`, `AUTOINCREMENT` or `SEQUENTIAL`, or a reference breaks a rule above. | Leave the key to the collection, and fix the reference. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | A reference's field type is not its existing target's key type. | Give the field the target's key type. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | The type has more than 32 direct bases, 64 levels of inheritance, 1,024 resolved fields or 256 resolved CHECKs. | Flatten the inheritance or split the type. |
+
+## Composition — a field whose type is a composite type
+
+A field whose type is a named type is an `OBJECT` whose fields are the type's, and an `ARRAY` of the type a list of such objects. It reads, writes and filters like any nested object:
+
+```sql
+BEGIN MIGRATION 3;
+
+CREATE COLLECTION [Shop].[Jobs] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY,
+  [Window] [Shop].[Window],
+  [History] ARRAY [Shop].[Window]
+);
+
+COMMIT MIGRATION;
+
+INSERT INTO [Shop].[Jobs] (
+  [Id]: 1,
+  [Window]: ([StartsAt]: '2026-01-01T00:00:00Z', [Cron]: '0 0 * * *'),
+  [History]: []
+);
+
+FROM [Shop].[Jobs] WHERE [Window].[Cron] = '0 0 * * *' SELECT [Id], [Window].[StartsAt] AS [StartsAt];
+```
+
+Returns:
+
+| Id | StartsAt |
+|---|---|
+| 1 | '2026-01-01T00:00:00Z' |
+
+The fields inside `[Window]`, the elements of `[History]` and their CHECKs stay the type's. `ALTER TYPE` changes them in every use at once, and an `ALTER COLLECTION` action that reaches inside the field from one use fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported):
+
+```sql
+-- fails with FEATURE_NOT_SUPPORTED
+BEGIN MIGRATION 4;
+ALTER COLLECTION [Shop].[Jobs] ADD FIELD [Window].[Note] STRING;
+```
+
+- The refused actions are every one whose path reaches inside the field: `ADD FIELD [Window].[Note]`, `DROP` or `RENAME FIELD [History][].[Cron]`, `ALTER FIELD [Window].[Cron]` with `SET DEFAULT`, `SET NOT NULL`, `SET TYPE`, `SET COMPUTED` or `SET REFERENCES`, `ALTER FIELD [Window] ADD CHECK` and `MOVE FIELD`, in the base schema or a subtype.
+- The use's own field stays the collection's: it can be renamed, dropped, made `NOT NULL` or given a default. `ALTER FIELD [Window] SET TYPE OBJECT`, or `ARRAY OBJECT` for a list, detaches it from the type, and its fields then change with `ALTER COLLECTION` ([SET TYPE](ddl.md#change-a-field-type)).
+- An existing collection composes a type in a migration with `ADD FIELD [Next] [Shop].[Window]`, `ADD FIELD [Runs] ARRAY [Shop].[Window]` or `ADD SUBTYPE [S] ([Window] [Shop].[Window])`. Without a `DEFAULT` the documents that exist read NULL, and a composite `DEFAULT (...)` fills them.
+- The references a type declares are enforced on every use from the statement that publishes the use's schema, `CREATE COLLECTION`, `ADD FIELD`, `ADD SUBTYPE` or an `ALTER TYPE` that reaches it, as after reopening the database. This covers nested types, `ARRAY` elements, subtype fields and `EXTENDS`. A write whose reference names no document fails with [`FK_VIOLATION`](errors.md#fk_violation), `ON REMOVE` actions apply when a target is removed, and a composite `DEFAULT` whose references do not resolve refuses the `ALTER` with the same code.
+- A type may be a field of another type, and a type may hold neither itself nor a type that extends it, at any depth ([`INVALID_DEFINITION`](errors.md#invalid_definition)).
+
+## EXTENDS — type and collection inheritance
+
+`EXTENDS` gives a type or a collection the fields and CHECKs of its bases, before its own. A collection holds them as top-level fields:
+
+```sql
+BEGIN MIGRATION 4;
+
+CREATE TYPE [Shop].[Priced] EXTENDS [Shop].[Money] AS ([Sku] STRING NOT NULL);
+
+CREATE COLLECTION [Shop].[Offers] EXTENDS [Shop].[Priced] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY AUTOINCREMENT,
+  [Title] STRING NOT NULL
+);
+
+COMMIT MIGRATION;
+
+INSERT INTO [Shop].[Offers] ([Amount]: 1290, [Sku]: 'CMP-1101', [Title]: 'Keyboard deal')
+RETURNING [Id], [Amount], [Currency], [Sku], [Title];
+```
+
+Returns:
+
+| Id | Amount | Currency | Sku | Title |
+|---|---|---|---|---|
+| 1 | 1290 | 'SEK' | 'CMP-1101' | 'Keyboard deal' |
+
+`[Shop].[Offers]` has `[Amount]` and `[Currency]` from `[Shop].[Money]`, `[Sku]` from `[Shop].[Priced]`, and its own `[Id]` and `[Title]`, and the type's CHECK holds for it:
+
+```sql
+-- fails with CHECK_VIOLATION
+INSERT INTO [Shop].[Offers] ([Amount]: -1, [Sku]: 'CMP-1102', [Title]: 'Refund');
+```
+
+A collection's option list comes before `EXTENDS`, and both come before the `WITH` clauses, so `EXTENDS [Shop].[Money] (Temporal: TRUE)` is a [`SYNTAX_ERROR`](errors.md#syntax_error) ([CREATE COLLECTION](ddl.md#create-collection)). A temporal collection that extends two types writes its options first:
+
+```sql
+BEGIN MIGRATION 5;
+
+CREATE COLLECTION [Shop].[PriceWindows] (Temporal: TRUE) EXTENDS [Shop].[Money], [Shop].[Window] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY,
+  [Sku] STRING NOT NULL
+);
+
+COMMIT MIGRATION;
+```
+
+### Rules
+
+- A type or a collection lists up to 32 direct bases, in order. A shared ancestor reached through several bases gives each of its fields and CHECKs once, in the order they are first met.
+- Inherited fields and CHECKs come before the type's own. Two unrelated bases that give one field name or CHECK name conflict, even with identical definitions, and a type or collection that declares a field its bases give is refused with [`DUPLICATE_NAME`](errors.md#duplicate_name). Names compare without regard to case.
+- Inheritance has no cycles and at most 64 levels of types, and a 65th is [`LIMIT_EXCEEDED`](errors.md#limit_exceeded). A type resolves at most 1,024 fields and 256 CHECKs.
+- `EXTENDS` and `WITH SUBTYPE` work together: the inherited fields are the collection's shared base fields.
+- An inherited field stays its declaring type's, with its nested fields, elements and CHECKs. `ALTER TYPE` changes it in every collection that extends the type, and every `ALTER COLLECTION` action on it or inside it is [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), naming the type ([ALTER COLLECTION](ddl.md#alter-collection)).
+- An existing collection changes the types it extends with [`ALTER COLLECTION ... SET EXTENDS` and `DROP EXTENDS`](ddl.md#set-extends-and-drop-extends), as a type does with [`ALTER TYPE ... SET EXTENDS`](#change-the-types-a-type-extends). From then on `ALTER TYPE` on a new base reaches the collection, and `DROP TYPE` of it fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) while the collection extends it.
+
+<a id="alter-type--evolve-a-type-propagating-to-every-user"></a>
+
+## ALTER TYPE
+
+`ALTER TYPE` changes a type and every use of it in the same migration: types that extend or compose it, collections that extend it, fields composed of it and each element of an `ARRAY` of it. Each statement takes one action:
+
+```
+ALTER TYPE <type> ADD FIELD <path> <type> [<modifiers>]
+ALTER TYPE <type> DROP FIELD <path>
+ALTER TYPE <type> RENAME FIELD <path> TO <name>
+ALTER TYPE <type> MOVE FIELD <path> { FIRST | LAST | BEFORE <name> | AFTER <name> }
+ALTER TYPE <type> ALTER FIELD <path> { SET NOT NULL | DROP NOT NULL }
+ALTER TYPE <type> ALTER FIELD <path> { SET DEFAULT { <literal> | NOW } | DROP DEFAULT }
+ALTER TYPE <type> ADD CHECK [<name>] ( <condition> )
+ALTER TYPE <type> DROP CHECK { <name> | ( <condition> ) }
+ALTER TYPE <type> ALTER FIELD <path> ADD CHECK [<name>] ( <condition> )
+ALTER TYPE <type> ALTER FIELD <path> DROP CHECK { <name> | ( <condition> ) }
+ALTER TYPE <type> ALTER FIELD <path> SET TYPE <type>
+ALTER TYPE <type> ALTER FIELD <path> SET [PINNED] REFERENCES <collection> [ON REMOVE <action>] [MATCH { FULL | SIMPLE }]
+ALTER TYPE <type> ALTER FIELD <path> DROP REFERENCES
+ALTER TYPE <type> ALTER FIELD <path> SET COMPUTED ( <expression> ) [STORED]
+ALTER TYPE <type> ALTER FIELD <path> { SET STORED | DROP STORED | DROP COMPUTED }
+ALTER TYPE <type> SET EXTENDS <type> [, ...]
+ALTER TYPE <type> DROP EXTENDS
+ALTER TYPE <type> ALTER FIELD <path> ADD SUBTYPE <subtype> ( [<field definition> [, ...]] )
+ALTER TYPE <type> ALTER FIELD <path> DROP SUBTYPE <subtype>
+ALTER TYPE <type> RENAME TO <type>
+```
+
+A `<path>` names a field the type declares, a field of an object in it (`[Details].[Count]`) or of each element of an array of objects in it (`[Items][].[Count]`), or a field one subtype of a polymorphic field adds ([a polymorphic field's subtypes](#change-a-polymorphic-fields-subtypes)).
+
+### Rules
+
+- An extending collection takes the change on its top-level fields, a composed field inside its object, and an `ARRAY` of the type in every element. Current and historical versions, indexes and type definitions change together, and a use that refuses the change rolls the whole migration back, including the type's own change.
+- A path cannot cross a field composed of another named type ([`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported)): alter that type instead. A field or CHECK the type inherits belongs to its declaring base type, so every action of a derived type on it is [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) (`Type '[Shop].[Priced]' inherits field 'Amount'; alter its declaring base type.`).
+- The type's new shape is checked before any use changes, even when the type has no users, and name conflicts in every type and collection it reaches are checked before any rewrite. An added or renamed base field cannot take the name of a subtype's field, in nested objects and arrays too ([`DUPLICATE_NAME`](errors.md#duplicate_name)).
+- A `DROP` or `RENAME` of a field a CHECK or computed field reads is [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), as in a collection, wherever the declaration sits. It may sit on the type or an object in it, its array elements or a polymorphic field's subtypes, on a type that extends it, on a type with a field composed of one of them, or on a collection that uses them. An `ADD` or another change that leaves a computed expression or CHECK bound to an unknown field is [`INVALID_DEFINITION`](errors.md#invalid_definition).
+- A refused change rolls the migration back, including earlier writes, and leaves the database available. It does not mark a valid stored CHECK as corrupt.
+- The uses in one collection share one rewrite for `ADD`, `DROP` and `MOVE FIELD`, and `RENAME FIELD` rewrites no document. Subtypes keep their own layouts, and a subtype that does not use the type keeps its values.
+- `SET` and `DROP AUTOINCREMENT` and `SEQUENTIAL` are a [`SYNTAX_ERROR`](errors.md#syntax_error), since a type has no primary key.
+- [`ALTER ENUM ... SET VALUE` and `SET TYPE`](enums.md#alter-enum) reach named types too: each field of the enum in a type and every use takes the new type, every use's values are converted with the collections', and a default naming a changed member names its new value.
+
+### ADD FIELD
+
+`ADD FIELD` adds a field to the type and every use, and a `DEFAULT` fills the documents that exist:
+
+```
+ALTER TYPE <type> ADD FIELD <path> <type> [<modifiers>] [DEFAULT { <literal> | NOW }]
+```
+
+```sql
+BEGIN MIGRATION 6;
+
+ALTER TYPE [Shop].[Address] ADD FIELD [Zip] STRING;
+ALTER TYPE [Shop].[Address] ADD FIELD [Floor] INT16;
+ALTER TYPE [Shop].[Money] ADD FIELD [Vat] DECIMAL DEFAULT 0;
+
+COMMIT MIGRATION;
+
+FROM [Shop].[Offers] SELECT [Title], [Amount], [Vat];
+```
+
+Returns:
+
+| Title | Amount | Vat |
+|---|---|---|
+| 'Keyboard deal' | 1290 | 0 |
+
+- Without `DEFAULT` the field is nullable. A `DEFAULT` fills the documents once and later writes do not take it, while the type, its uses and later uses keep the field `NOT NULL`. Use `SET DEFAULT` for a lasting default, or `DROP NOT NULL` to allow NULL.
+- A scalar default must fit the field's type or enum even when no collection uses the type, and is checked before the type changes. Non-numeric text, a fraction or an overflow for an integer field is [`INVALID_VALUE`](errors.md#invalid_value) (`Default value 'abc' is not valid for field type INT32.`), and `NOW` for a field that is no `DATETIME` is [`TYPE_MISMATCH`](errors.md#type_mismatch).
+- `ADD FIELD` checks a reference as `CREATE TYPE` does, before it publishes, and a target the migration creates later at `COMMIT MIGRATION`. A `DEFAULT` makes the field `NOT NULL`, so `ON REMOVE SetNull` is [`INVALID_DEFINITION`](errors.md#invalid_definition) even when no collection uses the type.
+
+### DROP FIELD
+
+`DROP FIELD` removes a field the type declares from the type and every use, with its values:
+
+```
+ALTER TYPE <type> DROP FIELD <path>
+```
+
+```sql
+BEGIN MIGRATION 7;
+
+ALTER TYPE [Shop].[Money] DROP FIELD [Vat];
+
+COMMIT MIGRATION;
+```
+
+The rules of [`DROP FIELD`](ddl.md#drop-field) hold in every use, and a field that a CHECK or computed field reads stays ([rules](#alter-type--evolve-a-type-propagating-to-every-user)).
+
+### RENAME FIELD
+
+`RENAME FIELD` gives a field another name in the type and every use, and rewrites no document:
+
+```
+ALTER TYPE <type> RENAME FIELD <path> TO <name>
+```
+
+```sql
+BEGIN MIGRATION 8;
+
+ALTER TYPE [Shop].[Address] RENAME FIELD [Zip] TO [PostCode];
+
+COMMIT MIGRATION;
+```
+
+`TO` takes the new name alone (`TO [Saved]`), and a nested path keeps its parents. The rules of [`RENAME FIELD`](ddl.md#rename-field) hold in every use.
+
+<a id="move-a-field"></a>
+
+### MOVE FIELD
+
+`MOVE FIELD` moves a field the type declares among the fields of its own level, by the rules of [`MOVE FIELD`](ddl.md#move-a-field) on a collection:
+
+```
+ALTER TYPE <type> MOVE FIELD <path> { FIRST | LAST | BEFORE <name> | AFTER <name> }
+```
+
+```sql
+BEGIN MIGRATION 9;
+
+ALTER TYPE [Shop].[Address] MOVE FIELD [Country] FIRST;
+
+COMMIT MIGRATION;
+```
+
+- Every use follows in the same migration: a type that extends the type lists its fields in the new order before its own, a collection that extends it lists them first in that order, and a composed field and each element of an `ARRAY` of the type hold them in that order. Every collection the type reaches is rewritten, including history.
+- The fields the type inherits keep their place before its own, so `FIRST`, and `AFTER` the last of them, put a field right after them. Moving an inherited field is [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), and so is a place among them: `BEFORE` any of them, or `AFTER` any but the last.
+
+<a id="change-field-nullability"></a>
 <a id="syntax-named-type-field-nullability"></a>
 
-### Named-type field nullability
+### SET NOT NULL and DROP NOT NULL
 
-ALTER TYPE accepts `ALTER FIELD [Field] SET NOT NULL` and `DROP NOT NULL` inside a migration. Both propagate atomically to inherited/composed consumers. Existing NULL rows remain readable; new writes obey the new metadata. SET NOT NULL rejects ON REMOVE SetNull foreign keys. Change inherited fields at their declaring base type.
+`SET NOT NULL` makes a field required in the type and every use, once every retained version of every use holds a value for it, and `DROP NOT NULL` makes it nullable again:
 
+```
+ALTER TYPE <type> ALTER FIELD <path> { SET NOT NULL | DROP NOT NULL }
+```
+
+```sql
+BEGIN MIGRATION 10;
+
+ALTER TYPE [Shop].[Window] ALTER FIELD [Cron] SET NOT NULL;
+ALTER TYPE [Shop].[Window] ALTER FIELD [Cron] DROP NOT NULL;
+
+COMMIT MIGRATION;
+```
+
+- Neither rewrites a document. `SET NOT NULL` checks every retained non-deleted version of every use, including temporal history, as in a collection, and a missing value fails with [`DOCUMENT_PAYLOAD_INVALID`](errors.md#document_payload_invalid). An absent nullable parent stays allowed, and the change fills no value.
+- `SET NOT NULL` on a field whose reference uses `ON REMOVE SetNull` is [`INVALID_DEFINITION`](errors.md#invalid_definition), even when the type has no users.
+- The change reaches inherited and composed uses, array elements and composition inside subtypes, and a refused change or an abort keeps every use and the type as they were.
+
+<a id="change-defaults-on-named-type-fields"></a>
 <a id="syntax-change-defaults-on-named-type-fields"></a>
 
-### Change defaults on named-type fields
+### SET DEFAULT and DROP DEFAULT
 
-`ALTER TYPE [Ns].[Type] ALTER FIELD [Field] SET DEFAULT <literal-or-NOW>` and `DROP DEFAULT` propagate through derived types and all collection consumers in the same migration. Defaults use the same validation as collection defaults, including for a type with no consumers. SET DEFAULT changes only schema metadata: existing rows remain unchanged, the fields an inserted document and every object, or list of objects, a later write assigns ([defaults](dml.md#defaults)) leaves out receive the default, and explicit NULL remains NULL. Nested defaults require an existing parent object or array element. DROP DEFAULT removes the default without changing stored values. Both operations roll back with the migration and persist on reopen.
+`SET DEFAULT` gives a field the value later writes take when they leave it out, in the type and every use, and `DROP DEFAULT` takes it away:
 
-## Usage pitfalls
+```
+ALTER TYPE <type> ALTER FIELD <path> { SET DEFAULT { <literal> | NOW } | DROP DEFAULT }
+```
 
+```sql
+BEGIN MIGRATION 11;
 
+ALTER TYPE [Shop].[Window] ALTER FIELD [Cron] SET DEFAULT '0 0 * * *';
+
+COMMIT MIGRATION;
+```
+
+- A default is checked as a collection field's default is, even for a type with no users ([SET DEFAULT](ddl.md#set-default-and-drop-default)).
+- Neither rewrites a document: the default fills the field where an inserted document, or an object or list of objects a later write assigns, leaves it out, and where a write assigns it `DEFAULT` ([defaults](dml.md#defaults)). An explicit NULL stays NULL.
+- A nested default applies inside an existing parent object or array element.
+- Both reach derived types and every collection that uses the type, roll back with the migration and survive reopening the database.
+
+<a id="add-and-drop-type-checks"></a>
+
+### ADD CHECK and DROP CHECK
+
+`ADD CHECK` and `DROP CHECK` change the type's own CHECKs, and with `ALTER FIELD` the CHECKs of an `OBJECT` or `ARRAY OBJECT` field the type declares:
+
+```
+ALTER TYPE <type> ADD CHECK [<name>] ( <condition> )
+ALTER TYPE <type> DROP CHECK { <name> | ( <condition> ) }
+ALTER TYPE <type> ALTER FIELD <path> ADD CHECK [<name>] ( <condition> )
+ALTER TYPE <type> ALTER FIELD <path> DROP CHECK { <name> | ( <condition> ) }
+```
+
+```sql
+BEGIN MIGRATION 12;
+
+ALTER TYPE [Shop].[Window] ADD CHECK [Ordered] ([EndsAt] IS NULL OR [EndsAt] > [StartsAt]);
+ALTER TYPE [Shop].[Money] DROP CHECK [NonNegative];
+ALTER TYPE [Shop].[Money] ADD CHECK ([Amount] >= 0);
+
+COMMIT MIGRATION;
+```
+
+- The rules of the collection forms hold ([ADD CHECK and DROP CHECK](ddl.md#add-and-drop-check-constraints)): the condition binds to the type's fields, and a CHECK is dropped by its name or, unnamed, by a condition that prints the same.
+- The change reaches every user in the same migration: each type that extends the type, each collection that extends it, after the collection's own CHECKs, which keep their names and positions, and each field composed of it, directly or through a derived type.
+- An added CHECK must hold for every retained version in every such collection before the migration publishes it, or the statement is refused with [`CHECK_VIOLATION`](errors.md#check_violation) and the migration rolls back.
+- A name a derived type or extending collection uses already is [`DUPLICATE_NAME`](errors.md#duplicate_name), and an addition that would give one of them a 257th CHECK is [`LIMIT_EXCEEDED`](errors.md#limit_exceeded). A collection cannot drop or change the CHECKs it receives this way ([`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported)).
+
+<a id="change-a-fields-type"></a>
+
+### SET TYPE
+
+`SET TYPE` changes the type of a field the type declares and converts its values in every use, by the rules of [`SET TYPE`](ddl.md#change-a-field-type) on a collection:
+
+```
+ALTER TYPE <type> ALTER FIELD <path> SET TYPE <type>
+ALTER TYPE <type> ALTER FIELD <path> SET TYPE { OBJECT | ARRAY OBJECT }
+```
+
+```sql
+BEGIN MIGRATION 13;
+
+ALTER TYPE [Shop].[Address] ALTER FIELD [Floor] SET TYPE INT32;
+
+CREATE TYPE [Shop].[Contact] AS ([Name] STRING, [Address] [Shop].[Address]);
+ALTER TYPE [Shop].[Contact] ALTER FIELD [Address] SET TYPE OBJECT;
+
+COMMIT MIGRATION;
+```
+
+A CHECK that reads the field refuses the change with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist):
+
+```sql
+-- fails with DEPENDENT_OBJECTS_EXIST
+BEGIN MIGRATION 14;
+ALTER TYPE [Shop].[Money] ALTER FIELD [Amount] SET TYPE FLOAT64;
+```
+
+- The field may become a scalar, an enum, a `VECTOR(n)`, an `ARRAY` or a named type, every use's values converted element by element and field by field, and the new type's `NOT NULL` fields, CHECKs and references proven against every use's retained versions.
+- `SET TYPE OBJECT` detaches a field composed of a named type, and `SET TYPE ARRAY OBJECT` the elements of an array of one, in the type and every use, keeping their fields and values without a rewrite.
+- A field may not hold the type itself, a type extending it, or a type with such a field at any depth, since the type would contain itself: `SET TYPE` and `ADD FIELD` refuse it ([`INVALID_DEFINITION`](errors.md#invalid_definition)).
+- A CHECK or computed field that reads the field refuses the change wherever it is declared, as it refuses a `DROP FIELD` ([`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist)). So does a partial, expiry or vector index of a using collection, or an index on a path the new type does not declare.
+- A stored value of any use without a conversion refuses it ([`INVALID_VALUE`](errors.md#invalid_value)) and leaves the type and every use as they were.
+
+<a id="change-a-fields-reference"></a>
+
+### SET REFERENCES and DROP REFERENCES
+
+`SET REFERENCES` and `DROP REFERENCES` change a field's reference on the type and every use, by the rules of [`SET REFERENCES`](ddl.md#change-a-reference) on a collection:
+
+```
+ALTER TYPE <type> ALTER FIELD <path> SET [PINNED] REFERENCES <collection> [ON REMOVE { Restrict | Cascade | SetNull }] [MATCH { FULL | SIMPLE }]
+ALTER TYPE <type> ALTER FIELD <path> DROP REFERENCES
+```
+
+```sql
+BEGIN MIGRATION 14;
+
+ALTER TYPE [Shop].[Priced] ALTER FIELD [Sku] SET REFERENCES [Shop].[Products] ON REMOVE Cascade;
+
+COMMIT MIGRATION;
+```
+
+- The target must exist now, even when the type has no users ([`COLLECTION_NOT_FOUND`](errors.md#collection_not_found)), and the field's type must be the target's key type ([`TYPE_MISMATCH`](errors.md#type_mismatch)). A computed field or a discriminator takes no reference ([`INVALID_DEFINITION`](errors.md#invalid_definition)), and `PINNED` names the layout the field stores, as on a collection.
+- No document is rewritten. Each using collection then proves the new reference against every version it retains, so one dangling value in any use refuses the statement with [`FK_VIOLATION`](errors.md#fk_violation).
+- The reference reaches types that extend or compose the type, collections that extend it and fields composed of it, in base schemas, arrays and subtypes.
+- Setting the reference the field has, or dropping one it lacks, changes nothing.
+
+<a id="change-a-fields-computed-mode"></a>
+
+### SET COMPUTED, SET STORED, DROP STORED and DROP COMPUTED
+
+`SET COMPUTED`, `SET STORED`, `DROP STORED` and `DROP COMPUTED` move a field between plain, virtual computed and stored computed, on the type and every use, by the rules of [`SET COMPUTED`](ddl.md#change-a-computed-mode) on a collection:
+
+```
+ALTER TYPE <type> ALTER FIELD <path> SET COMPUTED ( <expression> ) [STORED]
+ALTER TYPE <type> ALTER FIELD <path> { SET STORED | DROP STORED | DROP COMPUTED }
+```
+
+```sql
+BEGIN MIGRATION 15;
+
+ALTER TYPE [Shop].[Money] ADD FIELD [Gross] DECIMAL AS ([Amount] * 1.25);
+ALTER TYPE [Shop].[Money] ALTER FIELD [Gross] SET COMPUTED ([Amount] * 1.25) STORED;
+ALTER TYPE [Shop].[Money] ALTER FIELD [Gross] DROP STORED;
+
+COMMIT MIGRATION;
+
+FROM [Shop].[Offers] SELECT [Title], [Gross];
+```
+
+Returns:
+
+| Title | Gross |
+|---|---|
+| 'Keyboard deal' | 1612.50 |
+
+- On a computed field `SET COMPUTED` keeps the field's type and mode unless `STORED` follows the expression. Each collection the change reaches rewrites its stored values in one bounded rewrite, including historical rows, and a virtual change updates only the schema.
+- The rules are checked on the type, even when it has no users, and then on each use. A CHECK of the type, of an object in it, of a type extending or composing it or of a using collection that reads the field, and a stored computed field that depends on it, refuse making it virtual ([`INVALID_DEFINITION`](errors.md#invalid_definition)), as an index of a using collection that reads it does ([`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist)).
+- The incremental materialized views over the affected collections, and the views maintained from them, are rebuilt once every use has changed, even when only computed values change. A manual one keeps its rows until `REFRESH`.
+- A field that has the mode asked for already changes nothing.
+
+<a id="change-the-types-a-type-extends"></a>
+
+### SET EXTENDS and DROP EXTENDS
+
+`SET EXTENDS` replaces the type's direct bases, in order, and `DROP EXTENDS` leaves it extending none. The type keeps its own fields and CHECKs after the new inherited ones, and every user follows in the same migration:
+
+```
+ALTER TYPE <type> SET EXTENDS <type> [, ...]
+ALTER TYPE <type> DROP EXTENDS
+```
+
+```sql
+BEGIN MIGRATION 16;
+
+CREATE TYPE [Shop].[Tagged] AS ([Tags] ARRAY STRING);
+ALTER TYPE [Shop].[Priced] SET EXTENDS [Shop].[Money], [Shop].[Tagged];
+
+COMMIT MIGRATION;
+
+FROM [Shop].[Offers] SELECT [Title], [Tags];
+```
+
+Returns:
+
+| Title | Tags |
+|---|---|
+| 'Keyboard deal' | NULL |
+
+```sql
+BEGIN MIGRATION 17;
+
+ALTER TYPE [Shop].[Priced] SET EXTENDS [Shop].[Money];
+
+COMMIT MIGRATION;
+```
+
+- The users are types that extend the type, collections that extend it and fields composed of it, directly or through a derived type. Inherited fields are matched by name.
+- An inherited field the new bases still give keeps its values. When they declare it with another type, the values convert as [`SET TYPE`](ddl.md#change-a-field-type) converts them, and a field the old or the new declaration computes, or that only its fields declare, is [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+- A field the new bases do not give is dropped from every user with its values and the old bases' CHECKs, under the rules of `DROP FIELD`. A collection's own CHECK, computed field or partial index filter that reads it refuses the change ([`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist)), and a view or trigger that reads it refuses it with the error naming it ([`UNKNOWN_FIELD`](errors.md#unknown_field)).
+- A field the new bases newly give is added with its default filled into existing documents, as `ADD FIELD ... DEFAULT` fills them. A required field without a default is refused like `SET NOT NULL` while documents lack it ([`DOCUMENT_PAYLOAD_INVALID`](errors.md#document_payload_invalid)).
+- The new inherited CHECKs must hold for every retained version ([`CHECK_VIOLATION`](errors.md#check_violation)), and the type's own CHECKs and computed fields must still bind against the new fields.
+- A base that is the type or extends it is [`INVALID_DEFINITION`](errors.md#invalid_definition), an unknown base [`UNKNOWN_OBJECT`](errors.md#unknown_object), and a base that would give the type a field or CHECK name it declares itself [`DUPLICATE_NAME`](errors.md#duplicate_name). A `SET EXTENDS` that would give a type, or a collection or type inheriting it, a CHECK named like one it declares is [`DUPLICATE_NAME`](errors.md#duplicate_name) too, as for `ADD CHECK`.
+
+<a id="change-a-polymorphic-fields-subtypes"></a>
+
+### A polymorphic field's subtypes
+
+A polymorphic field the type declares is reached as in a collection ([a polymorphic field's subtypes](ddl.md#field-subtypes)): a `SUBTYPE <subtype>` segment in a field path changes one subtype's fields, and `ALTER FIELD ... ADD SUBTYPE` and `DROP SUBTYPE` change the field's subtypes, on the type and every use:
+
+```
+ALTER TYPE <type> ALTER FIELD <path> ADD SUBTYPE <subtype> ( [<field definition> [, ...]] )
+ALTER TYPE <type> ALTER FIELD <path> DROP SUBTYPE <subtype>
+```
+
+```sql
+BEGIN MIGRATION 18;
+
+CREATE TYPE [Shop].[Part] AS (
+  [Detail] OBJECT ([Sku] STRING)
+    WITH SUBTYPE [gear] ([Teeth] INT32)
+    WITH SUBTYPE [cable] ([LengthCm] INT32)
+);
+
+ALTER TYPE [Shop].[Part] ADD FIELD [Detail].SUBTYPE [gear].[Module] DECIMAL DEFAULT 1;
+ALTER TYPE [Shop].[Part] RENAME FIELD [Detail].SUBTYPE [gear].[Teeth] TO [Cogs];
+ALTER TYPE [Shop].[Part] ALTER FIELD [Detail].SUBTYPE [gear].[Cogs] SET TYPE INT64;
+ALTER TYPE [Shop].[Part] ALTER FIELD [Detail] ADD SUBTYPE [spring] ([Rate] DECIMAL);
+ALTER TYPE [Shop].[Part] ALTER FIELD [Detail] DROP SUBTYPE [spring];
+
+COMMIT MIGRATION;
+```
+
+- The rules and codes of the collection form hold. Each use's stored values of the subtype take an added field's default, which every CHECK of the use that reads the field must accept ([`CHECK_VIOLATION`](errors.md#check_violation)), and a rename leaves them as they are.
+- `DROP SUBTYPE` is refused while any use's retained version holds a value of the subtype ([`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist)), and while a CHECK or computed field of the type, of a type composing it or of a use reads a field only the subtype declares ([`INVALID_DEFINITION`](errors.md#invalid_definition)).
+
+<a id="rename-or-move-a-type"></a>
+
+### RENAME TO
+
+`RENAME TO` gives the type a complete new name, and a name in another namespace moves it there:
+
+```
+ALTER TYPE <type> RENAME TO <type>
+```
+
+```sql
+BEGIN MIGRATION 19;
+
+ALTER TYPE [Shop].[Window] RENAME TO [Shop].[Schedule];
+ALTER TYPE [Shop].[Schedule] RENAME TO [Planning].[Schedule];
+ALTER TYPE [Planning].[Schedule] RENAME TO [Schedule];
+
+COMMIT MIGRATION;
+
+FROM [Mnemic].[Types] WHERE [Name] = '[Schedule]' SELECT [Name], [FieldCount];
+```
+
+Returns:
+
+| Name | FieldCount |
+|---|---|
+| '[Schedule]' | 3 |
+
+- The destination is the complete name: `[Schedule]` moves the type to the top level and does not keep the source's namespace. A namespace needs no creation, and both names are bracketed.
+- A type that does not exist is [`UNKNOWN_OBJECT`](errors.md#unknown_object), a destination another type or enum holds [`DUPLICATE_NAME`](errors.md#duplicate_name), and a destination in `[Mnemic]` or a `[Mnemic.*]` namespace [`RESERVED_NAMESPACE`](errors.md#reserved_namespace). The same name changes nothing, and a change of letter case alone respells the type.
+- The type keeps its identity, fields, defaults, CHECKs, inheritance and users. The migration can use the new name at once, other sessions see it after commit, and an abort restores the old one.
+- The new name shows in `[Mnemic].[Types]`, written as MQL writes it (`[Billing].[Tariff]`, `[Tariff]` at the top level), and in generated schemas. An application's queries use the new name, and migration history keeps its text.
+- Stored expressions that name the type keep their bindings through the rename, as they do for an enum ([stored calls](enums.md#stored-enum_value-calls)).
+- When structural work that committed meanwhile, such as an online index build, changed the type, one of its dependencies or the destination name, `COMMIT MIGRATION` rolls the migration back with the transient [`MIGRATION_CONFLICT`](errors.md#migration_conflict). Run it again ([concurrent migrations](migrations.md#concurrent-migrations)).
+
+## DROP TYPE
+
+`DROP TYPE` removes a type that no collection, type or stored definition uses:
+
+```
+DROP TYPE <type>
+```
+
+```sql
+BEGIN MIGRATION 20;
+
+DROP TYPE [Shop].[Tagged];
+
+COMMIT MIGRATION;
+```
+
+A type a collection or another type uses cannot be dropped:
+
+```sql
+-- fails with DEPENDENT_OBJECTS_EXIST
+BEGIN MIGRATION 21;
+DROP TYPE [Shop].[Money];
+```
+
+- While a collection or another named type uses the type, through composition or as an `EXTENDS` base, in an `OBJECT`, an `ARRAY` or a subtype at any depth, `DROP TYPE` fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist). A derived type protects its base even when no collection uses that derived type. Drop or change the users first.
+- A view, materialized view, trigger, CHECK or computed field that names the type refuses the drop the same way, naming that definition.
+
+## Details
+
+- A type's fields are copied into the schema that uses it when the use is declared, so a collection's stored schema needs no lookup of the type to be read.
+- `FROM [Mnemic].[Types]` lists each type ([system collections](system-collections.md)):
+  - `Name`, written as MQL writes it (`[Shop].[Money]`, or `[Money]` at the top level), as every type name a catalog lists is
+  - `FieldCount`, and `BaseTypes`, the direct bases in order, as `ARRAY STRING`
+  - `Fields`, the resolved shape, in the field entries `[Mnemic].[Collections]` uses, with each field's default, computed expression and reference
+  - `Checks`, the type's CHECKs, the inherited ones first, each with `DeclaredBy`, the base type that declares it, which is NULL for the type's own.
+- A collection lists its bases in order in the `BaseTypes` of its `[Mnemic].[Collections]` row, and its inherited fields come first among its `Fields`.
+
+```sql
+FROM [Mnemic].[Types] WHERE [Name] = '[Shop].[Priced]' SELECT [Name], [FieldCount], [BaseTypes];
+```
+
+Returns:
+
+| Name | FieldCount | BaseTypes |
+|---|---|---|
+| '[Shop].[Priced]' | 4 | ['[Shop].[Money]'] |
+
+## Common mistakes
+
+<a id="composite-types-create-type-are-pk-less-flattened-and-migration-scoped"></a>
 <a id="pitfall-composite-types-create-type-are-pk-less-flattened-and-migration-scoped"></a>
 
-### Composite types (`CREATE TYPE`) are PK-less, flattened, and migration-scoped
+### A composed type's fields are nested, and an inherited type's fields are top-level
 
-A `CREATE TYPE` body cannot declare `PRIMARY KEY` / `AUTOINCREMENT` / `SEQUENTIAL` — the using collection owns its PK. A type's fields are **flattened into the using schema at definition time**, two ways: as a field-of-type (`[F] [Ns].[Type]`, stored as an `OBJECT` — address it like a nested object, `[F].[Sub]`) or via `EXTENDS` (fields become **top-level** collection fields — address them bare). An `EXTENDS` collection field that collides with an inherited field name is rejected. `DROP TYPE` errors while any collection references the type. `ALTER TYPE ADD/DROP/RENAME FIELD` propagates to every using collection in one migration (`ADD FIELD` adds a nullable field without DEFAULT, or a NOT NULL field with DEFAULT). Introspect with `FROM [Mnemic].[Types]`. Types and collections support multiple `EXTENDS` bases. Shared ancestors are flattened once; unrelated same-name fields or named CHECKs conflict. Alter an inherited field at its declaring type; change a collection's bases with `ALTER COLLECTION … SET EXTENDS` / `DROP EXTENDS`. DROP also checks references from other named types, even when they have no collection users.
-
-Computed expressions and CHECK predicates on a type are validated at CREATE, after every ALTER, and again at executor startup. An ALTER that drops or renames a referenced field is rejected even when the type has no users. Computed-bearing or checked types work through both `EXTENDS` and field-of-type composition. A composed CHECK is evaluated relative to that Object on every INSERT, UPDATE, REPLACE, and UPSERT; nested and Array-composed computed values are synthesized recursively.
-
-`ALTER TYPE` propagates through EXTENDS, nested Objects, Arrays, and collection- or field-level subtype extensions. Multiple uses in one collection share one ADD/DROP rewrite; RENAME records a layout translation. Historical versions and unaffected subtype branches retain their values. All consumer schemas, indexes, and type definitions commit or roll back together. `DROP TYPE` detects Object, Array, and subtype uses recursively.
+A field composed of a type (`[Billing] [Shop].[Address]`) is an object, so its fields read as `[Billing].[City]`, while `EXTENDS` makes the type's fields the collection's own, read as `[Amount]` ([composition](#composition--a-field-whose-type-is-a-composite-type), [EXTENDS](#extends--type-and-collection-inheritance)). A collection field named like an inherited one is therefore [`DUPLICATE_NAME`](errors.md#duplicate_name). Neither form gives the type a key: the collection that uses it declares its own.
 
 <a id="pitfall-type-nullability-changes-validate-retained-rows"></a>
 
 ### Type nullability changes validate retained rows
 
-ALTER TYPE SET NOT NULL rejects missing required values in any retained version, including temporal history, like ALTER COLLECTION. It does not backfill values. All dependent consumers change together; a rejected change or abort preserves their previous schemas and type definition.
+`ALTER TYPE ... SET NOT NULL` fails with [`DOCUMENT_PAYLOAD_INVALID`](errors.md#document_payload_invalid) while any retained version of any use lacks a value, and fills no value ([SET NOT NULL](#change-field-nullability)).
 
 <a id="pitfall-nested-type-evolution-respects-declaring-ownership"></a>
 
 ### Nested type evolution respects declaring ownership
 
-ALTER TYPE can address owned OBJECT and ARRAY OBJECT fields with dotted paths and `[]` traversal. RENAME takes only the new sibling name. A composed named type is a separate owner; change that type instead of descending through it. An inherited parent is changed through its declaring base type. Computed expressions bind to the containing object, including stored replacements. ADD and RENAME cannot create a name collision with a subtype extension, even in unused types. DROP and RENAME must preserve CHECK dependencies.
+`ALTER TYPE` reaches the type's own `OBJECT` and `ARRAY OBJECT` fields with dotted paths and `[]`, but not the fields of another named type the type composes, nor a field it inherits: change those on the type that declares them ([ALTER TYPE](#alter-type--evolve-a-type-propagating-to-every-user)).
 
 <a id="pitfall-named-type-add-defaults-preserve-nullability"></a>
 
 ### Named-type ADD defaults preserve nullability
 
-ALTER TYPE ADD FIELD with DEFAULT makes the field NOT NULL in the type registry and in existing and future consumers. The literal backfills existing rows only; use SET DEFAULT separately for a default, or DROP NOT NULL to permit NULL. Unused types still validate scalar backfills: non-numeric text, fractions, overflow, and NOW on an integer field reject before the new field is published. A DEFAULT makes the field NOT NULL, so ON REMOVE SetNull is invalid even when no collection uses the type. Existing target key types must match the FK type. Pinned references require temporal targets; these checks also traverse subtype fields. CREATE TYPE validates the resolved field graph by the same rules, including inherited and composed fields, before publishing an unused declaration. A forward FK target must resolve at COMMIT MIGRATION for every created/altered type still present, including unused types. Missing or incompatible targets roll back the migration; dropping the type removes its target requirement.
+`ALTER TYPE ... ADD FIELD` with a `DEFAULT` leaves the field `NOT NULL` in every use, with no default for later writes ([ADD FIELD](#add-field)).
 
 <a id="pitfall-named-type-default-changes-do-not-backfill"></a>
 
 ### Named-type default changes do not backfill
 
-ALTER TYPE ... ALTER FIELD ... SET DEFAULT applies to omitted fields on later INSERTs, including nested objects and array elements whose parent exists, to the fields an object or list of objects a later write assigns leaves out, and to a field a write assigns `DEFAULT` ([defaults](dml.md#defaults)). Explicit NULL remains NULL. DROP DEFAULT removes that behavior. Validation also applies to types with no consumers; migration abort restores every consumer and the type definition.
+`ALTER TYPE ... ALTER FIELD ... SET DEFAULT` changes no stored document: only later writes that leave the field out take it ([SET DEFAULT](#change-defaults-on-named-type-fields)).
+
+## See also
+
+- [Collections and fields](ddl.md) — `CREATE COLLECTION ... EXTENDS`, `ADD FIELD` of a named type and `SET TYPE OBJECT`
+- [Enums](enums.md) — named sets of values, which a type's fields may use
+- [Subtypes](polymorphism.md) — subtypes of a collection and of an object field
+- [System collections](system-collections.md) — `[Mnemic].[Types]`
+- [Migrations](migrations.md) — the wrapper every type change runs in

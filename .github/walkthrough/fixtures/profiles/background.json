@@ -1,0 +1,7 @@
+{
+  "description": "Gives every block the path of a marker file, which only a process the walk failed to stop writes.",
+  "parameters": ["marker"],
+  "environment": {
+    "WALK_MARKER": "{{marker}}"
+  }
+}

@@ -1,224 +1,369 @@
-# Schema migrations
+# Migrations
 
-> **In this section** — `BEGIN MIGRATION` / `COMMIT MIGRATION`, schema-level tracking, multi-step migrations, `MERGE MIGRATION` / `SCRIPT MIGRATION`.
+Change a database's schema with a migration, statements between `BEGIN MIGRATION` and `COMMIT MIGRATION` that take effect together and raise the schema level.
 
-Migrations wrap DDL changes atomically and track schema level:
+A database's schema level counts the migrations it has committed: a new database is at level 0, and each `COMMIT MIGRATION` adds one. `BEGIN MIGRATION` names the level the migration starts from, so each migration of an application runs once, in order, on every database. The examples run in order on a new, empty database `shop`.
 
-```sql
--- Start migration from expected schema level (0 = fresh database)
-BEGIN MIGRATION 0;
+> [!IMPORTANT]
+> Run every statement that changes the schema inside a migration. Outside one, the server refuses it with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) (`CREATE COLLECTION requires a migration context. Use BEGIN MIGRATION / COMMIT MIGRATION.`).
 
-CREATE COLLECTION [Store].[Products]
-WITH SCHEMA ([Id] GUID PRIMARY KEY, [Name] STRING, [Price] DECIMAL);
+<a id="syntax-8-migrations"></a>
 
-COMMIT MIGRATION;
--- Schema level incremented to 1
+## BEGIN MIGRATION
 
--- Subsequent migration
-BEGIN MIGRATION 1;
+`BEGIN MIGRATION` opens a migration at the database's current schema level, `COMMIT MIGRATION` applies all of it and raises the level by one, and `ABORT MIGRATION` discards it:
 
-ALTER COLLECTION [Store].[Products] ADD FIELD [Currency] STRING DEFAULT 'USD';
-CREATE INDEX ON [Store].[Products] ([Name]);
-
-COMMIT MIGRATION;
--- Schema level incremented to 2
+```
+BEGIN MIGRATION <level>
+<statement> ...
+{ COMMIT MIGRATION | ABORT MIGRATION }
 ```
 
-`BEGIN MIGRATION <fromLevel>` first acquires exclusive migration admission, then validates that the database is exactly at the expected level: a database below or above it is rejected with `User / SCHEMA_LEVEL_MISMATCH` ("Schema level mismatch: expected 5 but database is at 4."), and no migration starts. A successful `COMMIT MIGRATION` applies the migration atomically and advances that level by one. Admission is exclusive, so nothing else can move the level between the check and that commit; the history persists to `[Mnemic].[Migrations]`.
+The first migration of a database starts from level 0:
 
-> **Exception — online index builds run OUTSIDE a migration.** `CREATE INDEX … WITH (ONLINE = ON)` and `ALTER INDEX … INCLUDE … WITH (ONLINE = ON)` commit independently (write lock released during the backfill) and are **rejected inside** `BEGIN MIGRATION` / `COMMIT MIGRATION` — the same standalone rule as PostgreSQL `CREATE INDEX CONCURRENTLY` — and the refusal ends the open migration like any failed statement. Run them as bare statements. See [Indexes → Online index build](indexes.md#online-index-build--with-online--on).
+```sql
+BEGIN MIGRATION 0;
+
+CREATE COLLECTION [Shop].[Customers] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY,
+  [Name] STRING NOT NULL,
+  [Country] STRING NOT NULL
+);
+
+COMMIT MIGRATION;
+```
+
+`[Mnemic].[Migrations]` records each committed migration under the level it produced:
+
+```sql
+FROM [Mnemic].[Migrations] ORDER BY [Level] SELECT [Level];
+```
+
+Returns:
+
+| Level |
+|---|
+| 1 |
+
+The next migration starts from level 1, and every statement in it sees the ones before it:
+
+```sql
+INSERT INTO [Shop].[Customers] (
+  ([Id]: 1, [Name]: 'Ada Lindqvist', [Country]: 'SE'),
+  ([Id]: 2, [Name]: 'Bruno Costa', [Country]: 'PT')
+);
+
+BEGIN MIGRATION 1;
+
+ALTER COLLECTION [Shop].[Customers] ADD FIELD [Email] STRING;
+CREATE INDEX ON [Shop].[Customers] ([Country]);
+
+COMMIT MIGRATION;
+```
+
+`BEGIN MIGRATION` names the exact level, not a minimum. A migration from any other level fails with [`SCHEMA_LEVEL_MISMATCH`](errors.md#schema_level_mismatch), naming the level the database is at, and nothing starts:
+
+```sql
+-- fails with SCHEMA_LEVEL_MISMATCH
+BEGIN MIGRATION 1;
+```
+
+The message is `Schema level mismatch: expected 1 but database is at 2.` And a schema statement outside a migration fails, as the notice above says:
+
+```sql
+-- fails with INVALID_TRANSACTION_STATE
+CREATE COLLECTION [Shop].[Notes] WITH SCHEMA ([Id] INT32 PRIMARY KEY);
+```
+
+Each client's way to check the schema level its types were built for: [.NET](../Clients/DotNet/types.md#new-and-existing-collections), [TypeScript](../Clients/TypeScript/codegen.md#schema-levels), [Python](../Clients/Python/codegen.md#schema-levels), [Go](../Clients/Go/codegen.md#schema-levels), [Java](../Clients/Java/codegen.md#schema-levels), [Rust](../Clients/Rust/codegen.md#schema-levels), [PHP](../Clients/PHP/codegen.md#schema-levels).
+
+### Rules
+
+- **These statements run only inside a migration:** `CREATE`, `ALTER` and `DROP COLLECTION`, `ALTER NAMESPACE … RENAME TO`, `CREATE`, `ALTER` and `DROP INDEX`, `CREATE` and `DROP STATISTICS`, `CREATE`, `ALTER` and `DROP ENUM` and `TYPE`, `SET CREATEDBY`, `CREATE` and `DROP TRIGGER`, `CREATE`, `ALTER` and `DROP VIEW`, and `CREATE`, `ALTER`, `REFRESH` and `DROP MATERIALIZED VIEW`. A collection, enum, type or view is renamed by its `ALTER … RENAME TO`.
+- **An online index build runs only outside one.** `CREATE INDEX … WITH (ONLINE = ON)` and `ALTER INDEX … INCLUDE … WITH (ONLINE = ON)` commit on their own while writers continue, as PostgreSQL's `CREATE INDEX CONCURRENTLY` does. Inside a migration they fail with `INVALID_TRANSACTION_STATE` (`Online index build (WITH (ONLINE = ON)) cannot run inside a migration — …`), which ends the migration ([online builds](indexes.md#online-builds)).
+- **A read of the schema runs anywhere:** `DESCRIBE COLLECTION` and `EXPLAIN` need no migration.
+- **The current level** is the highest `Level` in `[Mnemic].[Migrations]`, or 0 when the history is empty. A committed migration raises it by one, and an aborted or failed one leaves it as it was.
+- **The history** keeps each migration's `Level`, its schema statements as `Statements`, and its `Timestamp` ([system collections](system-collections.md)). It keeps none of the migration's writes, such as a backfilling `UPDATE`.
+- **A migration and a transaction exclude each other.** `BEGIN MIGRATION` inside a transaction fails with `INVALID_TRANSACTION_STATE` (`Cannot begin migration while a transaction is active.`) and leaves the transaction open. `BEGIN TRANSACTION` inside a migration fails with `INVALID_TRANSACTION_STATE` (`Cannot begin a transaction inside a migration: a migration's statements run in its own transaction.`) and ends the migration ([a failed statement ends the migration](#a-failed-statement-ends-the-migration)).
+- **A migration is atomic.** When it ends without committing, every schema change in it is undone: created collections, enums and types disappear, dropped ones come back with their data, and renames and index changes revert.
+- **Each connection learns a new level.** A committed migration sends every connection bound to the database a [`SchemaChanged`](../Protocol/push.md#schemachanged) notification with the new level, and a client reads the level when it connects.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`SCHEMA_LEVEL_MISMATCH`](errors.md#schema_level_mismatch) | The database is at another level than `BEGIN MIGRATION` names. | Start from the level the message names, after checking that the migrations up to it are the ones you meant. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | A schema statement runs outside a migration (`CREATE COLLECTION requires a migration context. …`), `BEGIN MIGRATION` runs inside a transaction (`Cannot begin migration while a transaction is active.`) or another migration, or a statement that cannot run in a migration runs in one, such as `BEGIN TRANSACTION` or an online index build, which ends the migration. | Open the migration first, end the transaction first, or run the statement outside the migration. |
+| [`MIGRATION_IN_PROGRESS`](errors.md#migration_in_progress) | Another session's migration is open on the database. | Run the migration again once that one ends ([concurrent migrations](#concurrent-migrations)). |
 
 ## Multi-step migration
 
-Each DDL sees the prior's effect because they share a migration transaction:
+The statements of a migration share its transaction, so each sees the effect of the ones before it. Add a field with a default, fill it with an `UPDATE`, then index it, without a commit in between:
 
 ```sql
 BEGIN MIGRATION 2;
 
-CREATE ENUM [Catalog].[Status] (INT32)
-VALUES (1 = 'Draft', 2 = 'Published', 3 = 'Archived');
+CREATE ENUM [Shop].[Tier] (INT32) VALUES (1 = 'Standard', 2 = 'Gold');
+ALTER COLLECTION [Shop].[Customers] ADD FIELD [Tier] [Shop].[Tier] DEFAULT 1;
+UPDATE [Shop].[Customers] SET ([Tier]: 2) WHERE [Country] = 'SE';
+CREATE INDEX ON [Shop].[Customers] ([Tier]);
 
-ALTER COLLECTION [Catalog].[Articles]
-  ADD FIELD [Status] [Catalog].[Status] DEFAULT 1;
-
-CREATE INDEX ON [Catalog].[Articles] ([Status]);
 COMMIT MIGRATION;
+
+FROM [Shop].[Customers] ORDER BY [Id] SELECT [Name], ENUM_LABEL([Tier]) AS [TierName];
 ```
 
-Row-rewriting ALTER and offline index DDL can follow DML or earlier rewrites of the same collection in one migration. Each scan includes the owner's dirty pages and unspliced appended rows, translated through the current private schema. Later statements see that complete result; commit or abort settles all rows, indexes, and schema changes together. For example, ADD a field with a default, backfill it with UPDATE, then CREATE INDEX without an intervening commit. Rewrites may allocate additional pages as rows grow; new rows and index locations remain transaction-owned through abort, commit, and recovery.
+Returns:
 
-Standalone raw-engine rewrites still refuse a collection owned by an open data transaction. A competing migration is rejected at BEGIN until the owner settles. See the [combined migration example](examples.md#migration-with-multiple-ddl-steps).
+| Name | TierName |
+|---|---|
+| 'Ada Lindqvist' | 'Gold' |
+| 'Bruno Costa' | 'Standard' |
 
-> Once a migration stages any query-visible field or subtype schema change, committed readers and competing writers for that collection are fenced until `COMMIT MIGRATION` or rollback publishes/restores one complete schema+row+index generation. DML in the owning migration is still allowed after the ALTER and uses the new metadata/layout; its queries and FK probes also read that private generation without waiting on its own fence. If an owner query stream remains open at `COMMIT MIGRATION`, its generation pin transfers atomically to a read lease and a later rewrite waits for that stream to drain. Rollback cannot preserve the abandoned private generation: `ABORT MIGRATION` or automatic rollback invalidates such a stream, and its next row request fails before decode. The private catalog overlay is rebound only during each lazy iterator operation and restored before control returns, so consumer back-pressure never leaks it into another statement. Subtype-only changes advance both collection and extension-schema versions, invalidating cached plans that mention old extension fields. Competing DML, index DDL, or schema DDL may receive a transient structural/lock error; retry the statement after the migration settles. A query submitted after the generation fence is already held waits before lowering its plan, then uses the newly published generation. A lazy result created before the ALTER but first enumerated after publication instead fails closed because its already-lowered descriptor belongs to the old generation. If catalog publication cancels a concurrently admitted statement at this boundary, that statement returns transient code `CATALOG_PUBLICATION_RETRY` rather than continuing against a mixed generation. Retry the complete statement; its next execution binds the newly committed catalog snapshot. Within one statement every reference to a collection (a self-join, a CTE or view read twice, set-operation branches, nested queries and the rows they evaluate, the statement `EXPLAIN ANALYZE` measures) reads the schema generation the statement captured first. A migration that commits meanwhile drains the statement as described above; it never changes what the statement's later references read. Inside a migration, the owner's own statements are not drained: if a later statement of the migration changes a collection while an earlier statement's rows are still being read, the nested queries those remaining rows evaluate (scalar subqueries, `APPLY` bodies, correlated `HAVING` and `WHERE` subqueries) read the changed collection.
+- An `ALTER` that rewrites rows, and an index statement, read the rows the migration wrote before them, through the schema as the migration has changed it so far. Later statements see the complete result, and `COMMIT MIGRATION` or a rollback settles the rows, indexes and schema together.
+- A rewrite may move rows to new pages as they grow. The rows and index entries the migration writes stay the migration's own through a rollback, a commit and recovery after a crash.
+- One migration can drop and create a materialized view again under its name, in either mode, also an incremental view it created earlier in the same migration ([materialized views](materialized-views.md)). A rollback restores the view as it was before the migration, or leaves a new name absent.
+- More steps in one migration are in the [recipes](examples.md#migration-with-multiple-ddl-steps).
 
-## MERGE / SCRIPT MIGRATION
+## A failed statement ends the migration
 
-```sql
--- Consolidate migration history (squash levels 0-5 into one)
-MERGE MIGRATION 0 TO 5;
-
--- Generate DDL script to replay migrations from level 3 to 7
-SCRIPT MIGRATION 3 TO 7;
-```
-
-`MERGE MIGRATION` rewrites the `[Mnemic].[Migrations]` history so the range `(from..to]` becomes a single entry at level `to` (the same per-level window `SCRIPT MIGRATION` reads — the record at level N holds the statements that *produced* level N, so the record at `from` itself is outside the range and survives). The rewrite is atomic — the per-level deletes and the merged record commit under one transaction. The merged entry retains each original migration's statement group; it does not flatten distinct transactions into one replay transaction. A later MERGE range must start at an intact group boundary and cover every level through `to`; a range that cuts through an earlier merged entry or a history gap is rejected instead of silently moving or omitting DDL. Both levels must be non-negative, `from` must be less than `to`, and `to` may not exceed the current committed schema level. Frontier validation, history reads, and the rewrite serialize with concurrent `COMMIT MIGRATION` / `MERGE MIGRATION` operations, so a commit cannot overwrite a future-target merged row. The **live schema level is unchanged**: MERGE compacts history, it does not move the database to a different level, so the next `BEGIN MIGRATION` continues from the current level and never overwrites the merged record. Run MERGE only outside an active transaction or migration.
-
-Once the rewrite transaction has durably applied, an ordinary post-commit observer failure is logged and MERGE reports success so the committed rewrite cannot be retried. A wrapped memory-exhaustion or simulated-crash failure waits for rewrite-transaction and spill-owner cleanup, then escapes with its exact outer exception identity; the history rewrite remains committed and non-retryable.
-
-`SCRIPT MIGRATION` returns one row with a `Script` string containing the MQL statements that reproduce the range. Statement boundaries are NUL (`U+0000`), not line breaks: split the value on `\0` and pass each non-empty frame to `ExecuteAsync`. Literal newlines remain inside their original statement. NUL is unambiguous because valid MQL rejects it. Like MERGE, both levels must be non-negative, `from` must be less than `to`, and `to` may not exceed the current committed schema level. Run SCRIPT only outside an active transaction or migration. Scripting a merged range emits empty `BEGIN/COMMIT` blocks only for migrations that were originally empty and otherwise restores the original transaction boundaries. This matters for scan-based DDL such as two row-rewriting ALTERs that must commit separately. For both MERGE and SCRIPT, structural-latch release is retried once. If the operation and both release attempts fail, the executor preserves both failures in one aggregate instead of replacing the operation failure with cleanup. The requested range must cover complete retained groups; a range that begins inside an earlier merged entry or crosses an uncovered history level errors. The entire history range is read once under the same frontier latch used by MERGE and COMMIT, so a concurrently requested history rewrite waits and the returned script never mixes rows from before and after that rewrite.
-
-A present `[Mnemic].[Migrations]` row must contain a non-blank, exactly framed UTF-8 `Statements` value. If that catalog field is null, blank, truncated, or otherwise malformed, both SCRIPT and MERGE fail with `DDL_CATALOG_STRING_INVALID`; the row is never treated as an empty migration.
-
-MERGE and SCRIPT assemble output incrementally and refuse a result above `EngineOptions.MaxDocumentBytes` before allocating an oversized history/script string. MERGE's potentially large set of history-row ids is bounded by `MaxInMemoryStreamingState`, admission-accounted, and spills to authenticated temporary storage. The size failure publishes neither a partial history group nor any catalog rewrite.
-
-Migration-history rows use exactly `MQLH1` with NUL-delimited framing. The header is `MQLH1\0`, followed by the transaction-group count and, for each group, its statement count and statement frames. Unframed, newline-delimited, count-free, truncated, or alternate grouped encodings are rejected. A history row of any other shape is refused ([compatibility](../compatibility.md)).
-
-## Concurrent migrations
-
-Only one migration may be active **per database**, including its setup and terminal cleanup. Another connection's `BEGIN MIGRATION` fails with transient `MIGRATION_IN_PROGRESS`; it does not wait, fork an overlay, or start a transaction. This applies even when the migrations would touch disjoint collections. Ordinary statement admission, cancellation, and brief publication fences still apply.
-
-The owner retains admission until commit, abort, automatic rollback, or connection cleanup finishes. A failed begin releases admission. Ordinary statements can continue against committed metadata under the existing collection-generation and publication fences. Migrations on different databases remain independent.
-
-Retry after the owner finishes using the migration's original expected level. If the owner committed, a stale level fails with `User / SCHEMA_LEVEL_MISMATCH`. Do not replace it with the current level blindly: the intended upgrade may already have been applied. Exclusion covers one migration block, not an entire multi-block application upgrade or a named migration registry.
-
-Private catalog, enum, and type snapshots remain invisible to other sessions until commit. Structural identity checks also protect publication against maintenance and standalone online index DDL.
-
-**Migrations are atomic for schema metadata.** Every DDL the block runs — `CREATE` / `DROP` / `RENAME COLLECTION`, `ALTER NAMESPACE RENAME`, index DDL, enum DDL, named-type DDL, and `ALTER` schema changes — participates in the migration transaction. If the migration aborts for any reason (a statement errors, a plugin commit hook throws, FK validation fails, or you issue `ABORT MIGRATION`), committed metadata is left exactly as it was before `BEGIN MIGRATION`: created collections/enums/types vanish, dropped objects and collection data come back, and renames/index changes revert. One migration's enum or type can never ride another migration's WAL commit.
-
-<a id="a-failed-statement-ends-the-migration"></a>
-
-**Any failed statement ends the migration — one that fails to parse or is refused included.** A statement sent into an open migration that returns an error rolls the whole migration back before the error is returned, over TCP and in-process alike: one that fails while it executes, one whose text does not parse (`SYNTAX_ERROR`, or `LIMIT_EXCEEDED` / `INVALID_VALUE` from the parser), and one the engine refuses before running it — online index DDL, DML on a view or a materialized view, a read a plugin's read gate vetoes, an engine-role or health refusal, and the session-control commands that cannot run inside a migration (`BEGIN TRANSACTION`, `JOIN TRANSACTION`, a second `BEGIN MIGRATION`, `COMMIT`, `MERGE MIGRATION`, `SCRIPT MIGRATION`). Nothing before the failure publishes: the `COMMIT MIGRATION` that follows fails with `INVALID_TRANSACTION_STATE` ("No migration in progress."), and the schema level is unchanged, so correct the script and run the migration again from its `BEGIN MIGRATION`. Over TCP a request the server does not run ends the open migration the same way, in that request's place in the request order: one refused over the pending budget (`REQUEST_QUEUE_FULL`) once the requests queued before it ran, one refused by authorization, a malformed one, and one cancelled before it ran ([connecting](connecting.md#session-execution-ownership)). Nothing resumes a migration that ended: statements a client pipelined behind the failure run outside it, against the committed schema — DDL there is refused (online index DDL aside, which runs on its own), while DML such as a backfill `UPDATE` runs in autocommit and persists — and only the trailing `COMMIT MIGRATION` reports that no migration is in progress. Send a migration's statements one at a time, each behind the answer of the one before it.
-
-`COMMIT MIGRATION` failures are interpreted by durability phase. An unexpected failure before the WAL commit marker rolls the migration back and clears the session state, so it may be corrected and retried. Once all WAL-governed pages have applied, a later ordinary observer failure does not turn the durable migration into an error: the catalog overlay is published and `COMMIT MIGRATION` succeeds. A wrapped memory-exhaustion or simulated-crash signal still waits for that overlay publication and terminal owner cleanup, then escapes with its outer exception identity; the committed migration must not be retried. If the marker is durable but page apply is incomplete, the command returns an error and the engine enters a non-resumable `EngineWide` quarantine with code `COMMIT_APPLY_FAILED_AFTER_MARKER`. The direct `FROM [Mnemic].[Health]` diagnostic plus rollback, migration-abort, and query-cancellation controls remain accepted; close and reopen the database so WAL recovery finishes the commit before issuing ordinary MQL. Do not retry the migration based on that error.
-
-`ABORT MIGRATION` explicitly cancels the in-flight migration — the user-initiated counterpart of the automatic rollback that fires when a statement errors mid-block. It rolls the migration transaction back, leaves the schema level unchanged, and releases the migration so a corrected one can start:
+Any statement in a migration that fails rolls the whole migration back before its error returns, whatever the failure:
 
 ```sql
 BEGIN MIGRATION 3;
-CREATE COLLECTION [Store].[Draft] WITH SCHEMA ([Id] GUID PRIMARY KEY);
--- changed your mind:
-ABORT MIGRATION;
--- schema level still 3, [Store].[Draft] never created
+CREATE COLLECTION [Shop].[Drafts] WITH SCHEMA ([Id] GUID PRIMARY KEY SEQUENTIAL);
 ```
-
-`ABORT MIGRATION` errors with `"No migration in progress."` outside a migration block. (A plain transaction is cancelled with `ROLLBACK`, not `ABORT`.) Inside a migration, `ROLLBACK` aborts it exactly as `ABORT MIGRATION` does and returns the same result; closing the session aborts an open migration the same way.
-
-**Foreign-key targets are validated at `COMMIT MIGRATION`.** A `CREATE COLLECTION` may declare a foreign key to a collection that doesn't exist *yet* — forward references are tolerated so self-referential (`A.Parent → A`) and cyclic (`A ↔ B`) FKs can be declared inline in one migration. At `COMMIT MIGRATION`, after every statement has applied, a closing pass re-checks the FKs registered during the migration against the now-complete catalog: every referenced collection must resolve, the FK field type must match the target's PK type, and every `PINNED REFERENCES` target must be temporal. Any failure aborts and rolls back the **whole** migration (the collections it created are dropped, so a corrected migration can be retried) with a collection+field-qualified error. This is deferred constraint checking at the commit boundary — the analogue of SQL `SET CONSTRAINTS … DEFERRED`. (FKs added via `ALTER ADD FIELD` are validated eagerly against the live catalog instead — see [DDL](ddl.md#alter-collection).)
-
-An existing target binds by collection ID when the declaration is accepted. A forward target binds to the first relation that takes its name in the migration, whichever statement gives the name one: `CREATE COLLECTION`, `CREATE MATERIALIZED VIEW`, `ALTER COLLECTION … RENAME TO`, or `ALTER NAMESPACE … RENAME TO`, as a rename or a merge, moving a collection under that name. From then on the key follows that relation, never the name: renaming the relation away keeps the key on it, under its new name, and a relation that takes the name afterwards is another one. A key no statement of the migration gave a target is refused at commit as referencing a collection that does not exist. Commit validates the merged catalog, including all committed and migration-owned dependencies. Dropping and recreating a target under the same name does not satisfy a foreign key bound to the retired collection: commit refuses it with `DEPENDENT_OBJECTS_EXIST`, naming the key the drop left and the target by the name the migration dropped it under.
-
-`BEGIN MIGRATION` and an explicit `BEGIN TRANSACTION` are mutually exclusive. `BEGIN MIGRATION` inside a transaction is rejected with `"Cannot begin migration while a transaction is active."` and leaves the transaction open; `COMMIT` or `ROLLBACK` it first. `BEGIN TRANSACTION` inside a migration is rejected too, and the refusal ends the migration like any failed statement: a migration's statements already run in its own transaction. `MERGE MIGRATION` and `SCRIPT MIGRATION` likewise refuse to run inside an in-flight migration or transaction.
-
-For engine-role admission, `SCRIPT MIGRATION` is a read and remains available in `ReadOnly` and `Draining`. `MERGE MIGRATION` rewrites committed history as an independent mutation and therefore requires `Writable`. An already-open migration may continue issuing its scoped DDL while draining; completion or abort remains available after either non-writable transition.
-
-## See also
-
-- [Schema definition (DDL)](ddl.md) — every CREATE / ALTER / DROP form
-- [Indexes](indexes.md) — backfill rules and ALTER INDEX ordering
-- [System virtual collections](system-collections.md) — `[Mnemic].[Migrations]` is the persistent history collection
-- [Practical examples](examples.md#schema-level-sync-with-begin-migration-fromlevel)
-
-## Detailed syntax and execution
-
-
-<a id="syntax-8-migrations"></a>
-
-### Migrations
 
 ```sql
-BEGIN MIGRATION 1;
-  CREATE COLLECTION [...];
-  CREATE INDEX [...];
-COMMIT MIGRATION;
-
--- Explicitly cancel the in-flight migration. Rolls every catalog mutation in
--- the block back atomically, leaves the schema level unchanged, and releases
--- the migration. Errors "No migration in progress." outside a block. (A plain
--- transaction is cancelled with ROLLBACK, not ABORT.)
-BEGIN MIGRATION 1;
-  CREATE COLLECTION [...];
-ABORT MIGRATION;
-
--- History squash: collapse the transitions (2..5] — the records at
--- levels 3, 4, 5 — into ONE [Mnemic].[Migrations] record at level 5.
--- Atomic (one transaction); the LIVE schema level is unchanged (MERGE
--- rewrites history, it does not move the database to another level).
--- The compacted row retains each original transaction group so SCRIPT
--- recreates those BEGIN/COMMIT boundaries. A range that cuts through an
--- earlier merged group or an uncovered history level is rejected.
--- History uses exact MQLH1 NUL framing with explicit group and statement
--- counts. Unframed, count-free, truncated, or alternate shapes are rejected.
--- TO must not exceed the current committed schema level. Validation,
--- reads, and rewrite serialize with concurrent COMMIT/MERGE operations.
--- Levels must be non-negative and FROM < TO. Run outside an active
--- transaction or migration.
--- No other clauses — there is no SCHEMA / statement-block form.
-MERGE  MIGRATION 2 TO 5;
-
--- Replay-script generation: returns one row with a [Script] column —
--- the BEGIN/COMMIT-wrapped MQL that reproduces transitions (3..7].
--- The string is statement-framed with NUL (U+0000), not newline: split
--- on '\0' and execute each non-empty frame. Literal newlines stay intact.
--- Merged history restores the original migration transaction boundaries;
--- originally-empty migrations remain empty BEGIN/COMMIT pairs. The requested
--- range must cover whole retained groups, not start inside a prior merge.
--- A malformed history row cannot stand in for an absent lower-boundary row.
--- The range read serializes with COMMIT/MERGE, so one script cannot mix
--- history rows from before and after a concurrent rewrite.
--- TO must not exceed the current committed schema level.
--- Levels must be non-negative and FROM < TO. Run outside an active
--- transaction or migration.
--- Read-only; takes no statement block.
-SCRIPT MIGRATION 3 TO 7;
+-- fails with SYNTAX_ERROR
+ALTER COLECTION [Shop].[Drafts] ADD FIELD [Title] STRING;
 ```
 
-For engine-role admission, `SCRIPT MIGRATION` is a read and remains available in `ReadOnly` and `Draining`. `MERGE MIGRATION` rewrites committed history as an independent mutation and requires `Writable`. DDL inside a migration that was already open may continue while draining; completion or abort remains available after either non-writable transition.
+The typo ended the migration, so nothing of it was applied, and its `COMMIT MIGRATION` finds no migration:
 
-A present `[Mnemic].[Migrations]` row must carry a non-blank, exactly framed UTF-8 `Statements` value. `SCRIPT MIGRATION` and `MERGE MIGRATION` return `DDL_CATALOG_STRING_INVALID` for a null, blank, truncated, or malformed value; they never reinterpret catalog corruption as an empty migration. MERGE and SCRIPT build output incrementally under `MaxDocumentBytes`; an oversized range fails before publishing a partial group. MERGE's history-row id set is admission-accounted and spills above `MaxInMemoryStreamingState`. After MERGE durably applies its rewrite, ordinary post-commit observer failures are logged and the statement reports success. A wrapped memory-exhaustion or simulated-crash failure escapes with its exact outer identity only after the rewrite transaction and spill owner are cleaned up; the rewrite remains committed and must not be retried. MERGE and SCRIPT retry structural-latch release once. If the operation and both release attempts fail, both failures are preserved in one aggregate rather than letting cleanup replace the primary failure.
+```sql
+-- fails with INVALID_TRANSACTION_STATE
+COMMIT MIGRATION;
+```
 
-Database-schema and DDL-registry mutations — `CREATE/ALTER/DROP/RENAME COLLECTION`, `RENAME NAMESPACE`, `CREATE/ALTER/DROP INDEX`, `CREATE/DROP STATISTICS`, `CREATE/ALTER/DROP ENUM`, `CREATE/ALTER/DROP TYPE`, `SET CREATEDBY`, `CREATE/DROP TRIGGER`, `CREATE/ALTER/DROP VIEW`, and `CREATE/ALTER/REFRESH/DROP MATERIALIZED VIEW` — run inside a migration by default; bare `CREATE COLLECTION` (or any of the migration-scoped forms) outside `BEGIN MIGRATION` is rejected. One migration at a time owns admission for the database. A competing BEGIN fails with `MIGRATION_IN_PROGRESS`, and its expected level is validated only after it acquires admission. Online index DDL is the schema-changing exception: it commits independently, must run standalone, and is rejected inside a migration, which the refusal ends. Read-only DDL (`DESCRIBE COLLECTION`, `EXPLAIN`) also runs standalone. History persists in `[Mnemic].[Migrations]`.
+```sql
+-- fails with COLLECTION_NOT_FOUND
+FROM [Shop].[Drafts];
+```
 
-Atomic catalog publication cancels a statement admitted against the retiring generation rather than allowing its old descriptor to resume against new metadata. The statement returns transient `CATALOG_PUBLICATION_RETRY`; retry the complete statement so it binds the newly committed generation.
+Correct the script and run the migration again from its `BEGIN MIGRATION`, at the same level.
 
-Migrations are **atomic for catalog mutations**: every DDL in the block participates in the migration transaction, so an abort (statement error, throwing plugin commit hook, FK-validation failure, or explicit `ABORT MIGRATION`) leaves the catalog exactly as it was before `BEGIN MIGRATION` — created collections vanish, dropped collections and their data return, renames revert, built/dropped indexes and enums are restored.
+- **Every failure ends it:** a statement that fails while it runs, text that does not parse ([`SYNTAX_ERROR`](errors.md#syntax_error), or a parser's [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) or [`INVALID_VALUE`](errors.md#invalid_value)), and a statement the server refuses before running it.
+- **The refusals that end it** are an online index build, a write to a view or a materialized view, a read a plugin's read gate refuses, a refusal by the engine's role or health, and a session control that cannot run in a migration: `BEGIN TRANSACTION`, `JOIN TRANSACTION`, a second `BEGIN MIGRATION`, `COMMIT`, `MERGE MIGRATION` and `SCRIPT MIGRATION`.
+- **Over a connection, a request the server did not run ends it too,** in that request's place among the requests: one refused over the pending budget once the requests before it ran, one refused by authorization, one malformed and one cancelled before it ran ([requests the session does not run](connecting.md#requests-the-session-does-not-run)).
+- **A statement a plugin runs inside the migration's completion ends only itself.** While `COMMIT MIGRATION` decides and publishes the migration, or while `ABORT MIGRATION` or a failure rolls it back, a statement a plugin's hook runs on the session leaves the outcome to that completion, and one that would complete the migration, `COMMIT MIGRATION`, `ABORT MIGRATION` or `ROLLBACK`, fails with [`TRANSACTION_COMPLETION_INSIDE_OPERATION`](errors.md#transaction_completion_inside_operation).
+- **Nothing resumes a migration that ended.** Statements a client sent behind the failure run outside it, against the schema as committed: their schema statements are refused, while a write such as a backfilling `UPDATE` runs and commits on its own. Only the trailing `COMMIT MIGRATION` then reports `No migration in progress.` So send a migration's statements one at a time, each after the answer to the one before it.
 
-COMMIT failures are phase-aware: a pre-marker failure rolls back and clears the migration state; an ordinary post-apply observer failure still publishes the durable overlay and succeeds. Wrapped memory exhaustion and simulated crash wait for overlay publication and terminal owner cleanup, then escape without making the committed migration retryable. A marker-durable but incomplete page apply returns an error, files non-resumable `COMMIT_APPLY_FAILED_AFTER_MARKER` against `EngineWide`, and retains only the direct health diagnostic plus rollback, migration-abort, and query-cancel controls until close + reopen recovery. Do not retry that migration based on its error result.
+## COMMIT MIGRATION
 
-See [`migrations.md`](migrations.md).
+`COMMIT MIGRATION` applies the migration's schema, rows and indexes as one, and raises the level by one. It also checks what the migration's statements could not check alone:
 
-## Usage pitfalls
+- **Foreign keys are checked at the commit.** A `CREATE COLLECTION` may name a collection that a later statement of the migration creates, so a collection can reference itself (`[Parent]` to its own collection) and two can reference each other. At `COMMIT MIGRATION` every such key must name a collection, its field must have the type of the target's primary key, and a `PINNED REFERENCES` target must be temporal. A missing target fails with `COLLECTION_NOT_FOUND`, a field of another type with `TYPE_MISMATCH`, and a pinned reference to a standard collection with `INVALID_DEFINITION`. Each rolls the whole migration back with an error naming the collection and the field. A key `ALTER … ADD FIELD` adds is checked at once instead ([ALTER COLLECTION](ddl.md#alter-collection)).
+- **A key follows the collection it named, not the name.** A key to an existing collection binds to it when the statement is accepted. A key to a collection that does not exist yet binds to the first relation that takes the name in the migration, through `CREATE COLLECTION`, `CREATE MATERIALIZED VIEW`, `ALTER COLLECTION … RENAME TO` or `ALTER NAMESPACE … RENAME TO`. Renaming that relation away keeps the key on it.
+- **A failure before the commit reached the write-ahead log rolls the migration back** and ends it, so correct it and run it again. A failure after its pages applied still commits: the schema is published, `COMMIT MIGRATION` succeeds, and the server log records the failure.
+- **A commit that reached the log but did not finish applying** fails, and the database refuses ordinary statements with [`COMMIT_APPLY_FAILED_AFTER_MARKER`](errors.md#commit_apply_failed_after_marker) until it is reopened. Reopening completes the commit, so never run that migration again.
 
+### Errors
 
-<a id="pitfall-concurrent-migrations-are-rejected"></a>
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | No migration is open (`No migration in progress.`), as after a failed statement ended it. | Run the whole migration again from its `BEGIN MIGRATION`. |
+| [`MIGRATION_CONFLICT`](errors.md#migration_conflict) | Structural work that committed meanwhile, such as an online index build, changed something the migration depends on. The migration rolls back. | Check that the change still fits, then run the migration again. |
+| [`COLLECTION_NOT_FOUND`](errors.md#collection_not_found) | A foreign key names a collection that no statement of the migration created. The migration rolls back. | Create the target in the migration, or fix its name. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | A foreign key's field does not have the type of its target's primary key (`FK '[Shop].[A].B': field type STRING does not match PK type INT32 of referenced collection '[Shop].[B]'.`). The migration rolls back. | Give the field the target key's type. |
+| [`INVALID_DEFINITION`](errors.md#invalid_definition) | A `PINNED REFERENCES` target is not temporal. The migration rolls back. | Make the target temporal, or reference it without `PINNED`. |
+| [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) | A foreign key's target was dropped and another collection created under its name. The migration rolls back. | Point the key at the new collection. |
+| [`COMMIT_APPLY_FAILED_AFTER_MARKER`](errors.md#commit_apply_failed_after_marker) | The commit reached the write-ahead log but did not finish applying, so the migration is committed. | Reopen the database, which completes the commit, and never run the migration again. |
+| [`TRANSACTION_COMPLETION_INSIDE_OPERATION`](errors.md#transaction_completion_inside_operation) | A trigger or plugin runs `COMMIT MIGRATION` while the statement that called it still runs. Called from an ordinary statement, the migration stays open. Called from a `COMMIT MIGRATION` or `ABORT MIGRATION`, that statement goes on to commit or roll the migration back ([transactions](transactions.md#details)). | Commit the migration from the session, after the statement. |
 
-### Concurrent migrations are rejected
+## ABORT MIGRATION
 
-A second session receives `MIGRATION_IN_PROGRESS` while a migration owns the database. After the owner commits, retrying the original `BEGIN MIGRATION n` fails if its expected level is stale. After abort, the unchanged level may be retried. Different databases can migrate concurrently.
+`ABORT MIGRATION` discards an open migration you decided against, leaves the level as it was and frees the database for the next migration:
 
-Atomic catalog publication may cancel a statement admitted against the retiring generation. It returns transient `CATALOG_PUBLICATION_RETRY`; retry the complete statement so it binds one fresh committed generation. Do not continue consuming or reuse a descriptor from the cancelled execution.
+```sql
+BEGIN MIGRATION 3;
+CREATE COLLECTION [Shop].[Drafts] WITH SCHEMA ([Id] GUID PRIMARY KEY SEQUENTIAL);
+ABORT MIGRATION;
 
-<a id="pitfall-merge-preserves-migration-boundaries-ranges-cannot-cut-through-a-merge"></a>
+FROM [Mnemic].[Migrations] ORDER BY [Level] DESC LIMIT 1 SELECT [Level];
+```
 
-### MERGE preserves migration boundaries; ranges cannot cut through a merge
+Returns:
 
-`MERGE MIGRATION` stores one physical history row at `to`, but retains every original transaction group. `SCRIPT MIGRATION` therefore replays separate migrations separately, preserving each original commit boundary even when the same collection is rewritten more than once. Start later MERGE/SCRIPT ranges on an intact history-group boundary. A range beginning inside a previously merged entry, or crossing a history gap, errors instead of replaying the wrong statements. History uses exact `MQLH1` NUL framing with explicit transaction-group and statement counts. Unframed, newline-delimited, count-free, truncated, and alternate grouped shapes are rejected. Likewise, a present history row with null, blank, truncated, or malformed `Statements` fails as `DDL_CATALOG_STRING_INVALID`; do not treat that error as an empty migration or retry by deleting the row without an audit.
+| Level |
+|---|
+| 3 |
 
-The persisted trigger, view, and materialized-view catalogs use the same error when a required identity, body, target, or primary-key string is blank or malformed. The executor will not normalize such values to empty text and publish anonymous executable metadata. Duplicate persisted executable names fail as `DDL_CATALOG_DUPLICATE_NAME`; Mnemic never guesses a winner or deletes catalog rows during hydration. Their synthesized `Id` values must decode as non-empty, unique GUIDs. Empty or repeated identities fail as `DDL_CATALOG_ID_INVALID` before a UNIQUE-on-`Name` index or executable registry generation is published.
+- `ABORT MIGRATION` outside a migration fails with `INVALID_TRANSACTION_STATE` (`No migration in progress.`), and inside a transaction it leaves the transaction open. A transaction ends with `ROLLBACK`, not `ABORT`.
+- Inside a migration, `ROLLBACK` aborts it as `ABORT MIGRATION` does, and so does closing the session.
+- A failed statement already rolls the migration back, so you never need `ABORT MIGRATION` after an error.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | No migration is open (`No migration in progress.`), also inside a transaction, which stays open. | End a transaction with `ROLLBACK`. |
+| [`TRANSACTION_COMPLETION_INSIDE_OPERATION`](errors.md#transaction_completion_inside_operation) | A trigger or plugin runs `ABORT MIGRATION` while the statement that called it still runs. Called from an ordinary statement, the migration stays open. Called from a `COMMIT MIGRATION` or `ABORT MIGRATION`, that statement goes on to commit or roll the migration back. | Abort the migration from the session, after the statement. |
+| [`ROLLBACK_CLEANUP_FAILED`](errors.md#rollback_cleanup_failed) | An undo of the migration could not complete. The migration ends, and the database is quarantined until it is reopened. | Reopen the database before you run the migration again ([what a quarantine refuses](health.md#what-a-quarantine-refuses)). |
+
+## What other sessions see
+
+Other sessions see a migration's changes only once it commits. Until then:
+
+- The migration's own catalog, enums and types stay private to the migrating session.
+- Once the migration changes a collection's fields or subtypes, other sessions' reads and writes of that collection wait until `COMMIT MIGRATION` publishes, or a rollback restores, the collection's schema, rows and indexes together. The migrating session's own statements read and write the changed collection without waiting.
+- A statement of another session that waits this way may fail with a transient error, such as [`LOCK_TIMEOUT`](errors.md#lock_timeout). Run it again once the migration ends. A query that arrives while the collection waits reads the published schema when it runs.
+
+When the migration commits:
+
+- A statement of another session that was running on the old schema is cancelled with the transient [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). Run the whole statement again: it reads the committed schema.
+- A result read before the migration changed a collection, but whose rows are read only after the commit, fails before its next row with the transient [`SCHEMA_GENERATION_CHANGED`](errors.md#schema_generation_changed). Run the statement again.
+- A cached plan that names a subtype's fields is built again once a migration changes the collection's subtypes.
+- A statement reads one schema of each collection throughout. Every reference to a collection in it reads the schema the statement found first, in a self-join, a CTE or view read twice, the branches of a set operation and nested queries, and the statement `EXPLAIN ANALYZE` runs.
+- A transaction that began before the commit fails its next read of the changed collection with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+
+Within the migrating session:
+
+- A result the session read before an `ALTER` keeps its schema while the session reads its rows. If the migration commits while such a result is open, a later rewrite of the collection waits until the result is closed, while a rollback ends the result, so its next row fails as after a transaction's `ROLLBACK` ([transactions](transactions.md#details)).
+- A later statement of the migration that changes a collection while the session still reads an earlier statement's rows makes the nested queries of those rows, such as scalar subqueries, APPLY bodies and correlated `HAVING` and `WHERE` subqueries, read the changed collection.
+
+## Concurrent migrations
+
+A database runs one migration at a time, including its setup and its cleanup. Another session's `BEGIN MIGRATION` fails at once with the transient [`MIGRATION_IN_PROGRESS`](errors.md#migration_in_progress), also when the two would touch different collections. Migrations of different databases run independently.
+
+- The migrating session holds the database's migration until it commits, aborts, fails or disconnects, and a `BEGIN MIGRATION` that fails holds nothing.
+- Other statements continue against the committed schema meanwhile, within the waits above.
+- Run a refused migration again once the other one ends, from its original level. When the other migration committed, that level is stale and fails with `SCHEMA_LEVEL_MISMATCH`: the change you meant may already be applied, so check it before you run it from the new level.
+- The exclusion covers one migration, not an application's upgrade of several or a registry of named migrations.
+- Online index builds and maintenance can publish structural changes while a migration is open. When one changed what the migration depends on, `COMMIT MIGRATION` rolls the migration back with [`MIGRATION_CONFLICT`](errors.md#migration_conflict). Run it again.
+
+<a id="merge--script-migration"></a>
+
+## MERGE MIGRATION
+
+`MERGE MIGRATION` folds a range of the history into one record, so `[Mnemic].[Migrations]` stays short. It leaves the schema level as it is:
+
+```
+MERGE MIGRATION <from> TO <to>
+```
+
+```sql
+MERGE MIGRATION 1 TO 3;
+
+FROM [Mnemic].[Migrations] ORDER BY [Level] SELECT [Level];
+```
+
+Returns:
+
+| Level |
+|---|
+| 1 |
+| 3 |
+
+- The range is the migrations that raised the level from `from` to `to`: the records at levels `from + 1` to `to` become one record at `to`. The record at `from` stays.
+- The merged record keeps each migration's statements as a group of its own, so `SCRIPT MIGRATION` still replays them as separate migrations.
+- A range must start where a retained record ends and cover every level up to `to`. A range that cuts through an earlier merge, or crosses a gap in the history, fails with `INVALID_VALUE` instead of moving or dropping statements.
+- Both levels are zero or more, `from` is below `to`, and `to` is at most the current level, or the statement fails with `INVALID_VALUE` (`Cannot merge through level 5: committed schema level is 3.`).
+- Run it outside a transaction or migration: inside one it fails with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) (`Cannot merge migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. The rewrite commits in one transaction, and it waits for a `COMMIT MIGRATION` or another `MERGE MIGRATION` that runs at the same time.
+- It needs a writable database. A read-only one refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and a draining one with [`ENGINE_DRAINING`](errors.md#engine_draining) ([engine roles](health.md)).
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_VALUE`](errors.md#invalid_value) | A level is negative (`Migration levels must be non-negative.`), `from` is not below `to`, `to` is past the current level, or the range cuts through a merge or crosses a gap. | Name a range of whole records up to the current level. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | A transaction or a migration is open (`Cannot merge migrations while a migration is in progress.`). | Run it on its own. |
+| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | The database is read-only. | Merge once the database is writable. |
+| [`ENGINE_DRAINING`](errors.md#engine_draining) | The database is draining. | Merge once the role changes. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | The merged record would be larger than a document may be (`Merged migration history exceeds the configured <n>-byte document limit.`). | Merge a shorter range. |
+| [`DDL_CATALOG_STRING_INVALID`](errors.md#ddl_catalog_string_invalid) | A history record's `Statements` is NULL, empty, cut short or malformed. Nothing is merged. | It is an engine fault: keep the database for diagnosis, and never delete the record to get past it ([engine faults](errors.md#engine-faults)). |
+
+## SCRIPT MIGRATION
+
+`SCRIPT MIGRATION` returns the schema statements that replay a range of the history, in one row with a `Script` column:
+
+```
+SCRIPT MIGRATION <from> TO <to>
+```
+
+```sql
+SCRIPT MIGRATION 0 TO 3;
+```
+
+Returns:
+
+| Script |
+|---|
+| 'BEGIN MIGRATION 0<U+0000>CREATE COLLECTION [Shop].[Customers] WITH SCHEMA ([Id] INT32 NOT NULL PRIMARY KEY, [Name] STRING NOT NULL, [Country] STRING NOT NULL)<U+0000>COMMIT MIGRATION<U+0000>BEGIN MIGRATION 1<U+0000>ALTER COLLECTION [Shop].[Customers] ADD FIELD [Email] STRING<U+0000>CREATE INDEX ON [Shop].[Customers] ([Country])<U+0000>COMMIT MIGRATION<U+0000>BEGIN MIGRATION 2<U+0000>CREATE ENUM [Shop].[Tier] (INT32) VALUES (1 = ''Standard'', 2 = ''Gold'')<U+0000>ALTER COLLECTION [Shop].[Customers] ADD FIELD [Tier] [Shop].[Tier] DEFAULT 1<U+0000>CREATE INDEX ON [Shop].[Customers] ([Tier])<U+0000>COMMIT MIGRATION' |
+
+The script starts with `BEGIN MIGRATION 0`, `CREATE COLLECTION [Shop].[Customers] WITH SCHEMA ([Id] INT32 NOT NULL PRIMARY KEY, [Name] STRING NOT NULL, [Country] STRING NOT NULL)` and `COMMIT MIGRATION`, and the migrations to level 3 follow in the same way. A NUL character stands between each two statements, which the table shows as `<U+0000>`.
+
+- The script holds each statement as the server prints it, without its semicolon. Valid MQL never holds a NUL, while a string literal can hold a line break, so split the script at each NUL and run each part that is not empty.
+- It holds only schema statements. The `UPDATE` in the [multi-step migration](#multi-step-migration) is not in it, so a script rebuilds the schema of the range, not its data.
+- The script restores each migration's `BEGIN MIGRATION` and `COMMIT MIGRATION`, also across a merged record, which matters for two rewriting `ALTER`s that must commit apart. A migration that was empty stays an empty pair.
+- The range rules are `MERGE MIGRATION`'s, and the range is read in one go, so a script never mixes records from before and after a concurrent merge.
+- Run it outside a transaction or migration: inside one it fails with `INVALID_TRANSACTION_STATE` (`Cannot script migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. It is a read, so it runs on a read-only or draining database, while `MERGE MIGRATION` needs a writable one. A migration already open may continue on a draining database, and can still commit or abort.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_VALUE`](errors.md#invalid_value) | A level is negative, `from` is not below `to`, `to` is past the current level (`Cannot script through level 5: committed schema level is 3.`), or the range cuts through a merge or crosses a gap. | Name a range of whole records up to the current level. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | A transaction or a migration is open (`Cannot script migrations while a migration is in progress.`). | Run it on its own. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | The script would be larger than a document may be. | Script a shorter range. |
+| [`DDL_CATALOG_STRING_INVALID`](errors.md#ddl_catalog_string_invalid) | A history record's `Statements` is NULL, empty, cut short or malformed. Nothing is scripted. | It is an engine fault: keep the database for diagnosis, and never delete the record to get past it ([engine faults](errors.md#engine-faults)). |
+
+### Details
+
+- A history record holds its statements framed exactly as `MQLH1`, NUL separated, with a count of groups and of statements. A record of any other shape fails with [`DDL_CATALOG_STRING_INVALID`](errors.md#ddl_catalog_string_invalid) ([compatibility](../compatibility.md)).
+- Building the record or the script fails with `LIMIT_EXCEEDED` as soon as it passes the largest document a database stores, and publishes nothing. The identities of the records `MERGE MIGRATION` folds spill to temporary storage past the in-memory query budget.
+- Once its rewrite committed, `MERGE MIGRATION` succeeds even when a later step fails, which the server log records, since the rewrite cannot be undone.
+- The stored catalogs of triggers, views and materialized views fail the database's open with `DDL_CATALOG_STRING_INVALID` when a stored name, body, target or key is empty or malformed, with [`DDL_CATALOG_DUPLICATE_NAME`](errors.md#ddl_catalog_duplicate_name) for two stored under one name, and with [`DDL_CATALOG_ID_INVALID`](errors.md#ddl_catalog_id_invalid) for an empty or repeated identity. Mnemic never guesses which record wins, and never deletes one.
+
+## Common mistakes
 
 <a id="pitfall-begin-migration-takes-the-exact-current-level"></a>
 
-### BEGIN MIGRATION takes the exact current level
+### Naming the level a migration should reach
 
-`BEGIN MIGRATION n` names the level the database is at when the migration starts, not a minimum: a database at any other level, lower or higher, rejects it with `SCHEMA_LEVEL_MISMATCH` and starts nothing. The highest `Level` in `[Mnemic].[Migrations]` is the current level (an empty history is level 0), which a refused attempt's message also names. A committed migration advances the level by one, so the next block begins at `n + 1`; an aborted or rolled-back one leaves it at `n`.
+`BEGIN MIGRATION n` names the level the database is at when the migration starts, so the migration that creates the first collections is `BEGIN MIGRATION 0`, and the next is `BEGIN MIGRATION 1`. Read the current level from `[Mnemic].[Migrations]`, or from the message of a refused `BEGIN MIGRATION`.
 
 <a id="pitfall-ddl-outside-a-migration-block"></a>
 
-### DDL outside a migration block
+### Running a schema statement on its own
 
-Database-schema and DDL-registry mutations — `CREATE/ALTER/DROP/RENAME COLLECTION`, `RENAME NAMESPACE`, `CREATE/ALTER/DROP INDEX`, `CREATE/DROP STATISTICS`, `CREATE/ALTER/DROP ENUM`, `CREATE/ALTER/DROP TYPE`, `SET CREATEDBY`, `CREATE/DROP TRIGGER`, `CREATE/ALTER/DROP VIEW`, and `CREATE/ALTER/REFRESH/DROP MATERIALIZED VIEW` — are rejected outside `BEGIN MIGRATION ... COMMIT MIGRATION` by default. Online index DDL is the schema-changing exception: it must run standalone, and inside a migration it is refused and ends the migration. A second migration on the same database is rejected at BEGIN (see "Concurrent migrations" above). Read-only DDL (`DESCRIBE COLLECTION`, `EXPLAIN`) is also exempt — run those as standalone statements.
+A schema statement outside `BEGIN MIGRATION` and `COMMIT MIGRATION` fails with `INVALID_TRANSACTION_STATE`. Wrap it in a migration, except an online index build, which runs only on its own ([rules](#rules)).
+
+### Sending a migration's statements without waiting for their answers
+
+A statement that fails ends the migration, and the statements sent behind it run outside it: a backfill `UPDATE` commits on its own while the schema change it went with does not. Send each statement after the answer to the one before it ([a failed statement ends the migration](#a-failed-statement-ends-the-migration)).
+
+<a id="pitfall-concurrent-migrations-are-rejected"></a>
+
+### Running a migration again from the new level
+
+After `MIGRATION_IN_PROGRESS`, run the migration again from its original level. When the other migration committed, the level is stale and `BEGIN MIGRATION` fails with `SCHEMA_LEVEL_MISMATCH`, which tells you the database moved on: check what it holds before you change your migration. A statement cancelled with `CATALOG_PUBLICATION_RETRY` runs again whole, never from where it stopped.
+
+<a id="pitfall-merge-preserves-migration-boundaries-ranges-cannot-cut-through-a-merge"></a>
+
+### Merging a range that starts inside an earlier merge
+
+A merged record covers whole migrations, so a later `MERGE MIGRATION` or `SCRIPT MIGRATION` must start at a level where a record ends. A range that starts inside an earlier merge, or crosses a gap, fails with `INVALID_VALUE`.
 
 <a id="pitfall-dropcreate-name-reuse-follows-migration-order"></a>
 
-### DROP/CREATE name reuse follows migration order
+### Expecting a recreated collection to keep the foreign keys of the dropped one
 
-A materialized view can be dropped and recreated in either mode within one migration, including an INCREMENTAL view whose initial seed was created in that block. DROP closes that seed and retains every old incremental source fence. Owner writes between DROP and CREATE are valid; later writes maintain a new INCREMENTAL definition. MANUAL replacements retain their seed snapshot. Older DROP callbacks cannot unregister the replacement. Abort restores the pre-migration identity and maintenance, or leaves a newly introduced name absent. Definition changes retain exact ownership instead of restoring obsolete subscriptions. DROP still checks dependent views and triggers.
+A foreign key binds to a collection, not a name, so a collection dropped and created again under its name in one migration is another collection. `COMMIT MIGRATION` refuses a key the drop left with `DEPENDENT_OBJECTS_EXIST`, naming the key and the dropped collection.
+
+## See also
+
+- [Collections and fields](ddl.md) — every `CREATE`, `ALTER` and `DROP` a migration runs
+- [Indexes](indexes.md) — index statements in a migration, and online builds outside one
+- [System collections](system-collections.md) — `[Mnemic].[Migrations]`, the history
+- [Recipes](examples.md#schema-level-sync-with-begin-migration-fromlevel) — keeping an application's schema level in step

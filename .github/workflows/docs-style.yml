@@ -1,0 +1,56 @@
+name: Docs style
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-style-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  style:
+    name: House style (.github/STYLE.md)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The lint first proves itself on its fixtures, so a broken rule cannot pass the manual.
+      - name: The style lint holds its fixtures
+        shell: pwsh
+        run: ./.github/scripts/Test-DocsStyleFixtures.ps1
+      - name: The manual keeps the house style
+        shell: pwsh
+        run: ./.github/scripts/Test-DocsStyle.ps1 -GitHubAnnotations
+      # The walker proves itself on its fixture pages, whether or not the lint passed. Its Docker cases need a server
+      # image, which this job does not build, so they run where a walk names one with -Image.
+      - name: The page walkthrough holds its fixtures
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/walkthrough/fixtures/Test-Walkthrough.ps1
+      # Windows PowerShell 5.1 reads a script without a byte order mark in the ANSI code page, so every script is ASCII
+      # or opens with one. The check first proves itself on the repositories its fixture test writes.
+      - name: The script encoding check holds its fixtures
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/Test-ScriptEncodingFixtures.ps1
+      - name: Every PowerShell script reads the same in Windows PowerShell 5.1
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/Test-ScriptEncoding.ps1 -GitHubAnnotations
+      # A test script that no step runs proves nothing on a pull request. The coverage check first proves itself on
+      # the workflows its fixture test writes.
+      - name: The workflow coverage check holds its fixtures
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/Test-WorkflowCoverageFixtures.ps1
+      - name: Every test script under .github runs here
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/Test-WorkflowCoverage.ps1 -GitHubAnnotations

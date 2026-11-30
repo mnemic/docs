@@ -1,328 +1,751 @@
-# System virtual collections + Meta fields
+# System collections
 
-> **In this section** — the read-only virtual collections under `[Mnemic]`, the persistent `[Mnemic].[Migrations]` collection, and the `Meta` fields appended to every SELECT result.
+Read what a database holds and how it runs, with ordinary queries over the read-only collections of the `[Mnemic]` namespace.
+
+```sql
+FROM [Mnemic].[CollectionStats]
+WHERE [Name] STARTSWITH '[Shop]'
+ORDER BY [Name]
+SELECT [Name], [DocumentCount], [IndexCount];
+```
+
+Returns:
+
+| Name | DocumentCount | IndexCount |
+|---|---|---|
+| '[Shop].[Customers]' | 3 | 1 |
+| '[Shop].[Lines]' | 6 | 1 |
+| '[Shop].[Orders]' | 4 | 2 |
+| '[Shop].[Payments]' | 3 | 1 |
+| '[Shop].[Prices]' | 6 | 3 |
+| '[Shop].[Products]' | 4 | 1 |
+| '[Shop].[Reviews]' | 3 | 1 |
+
+Each row of every user collection also carries [`Meta`](#meta-fields), the fields of its version.
 
 ## Virtual collections
 
-Read-only virtual collections under the `[Mnemic]` namespace, queryable via standard `FROM` syntax and usable as any [JOIN](queries.md#join) input:
+Most system collections are virtual: the engine builds their rows when a statement reads them. A few are real collections the engine writes. You read both kinds with `FROM`, filter, sort and project them, and join them to other collections.
 
-The table shows canonical spelling; system collection names resolve under the same case-insensitive identifier rules as other collection names. Every spelling remains read-only.
+| Collection | What it holds |
+|---|---|
+| [`[Mnemic].[Collections]`](#mnemiccollections) | Each collection's schema and settings. |
+| [`[Mnemic].[Enums]`](#mnemicenums) | Each enum and its values. |
+| [`[Mnemic].[Types]`](#mnemictypes) | Each named composite type and its fields. |
+| [`[Mnemic].[Indexes]`](#mnemicindexes) | Each index of each collection. |
+| [`[Mnemic].[IndexBuilds]`](#mnemicindexbuilds) | The online index builds running. |
+| [`[Mnemic].[Constraints]`](#mnemicconstraints) | Each primary key, `CHECK`, unique and foreign-key constraint. |
+| [`[Mnemic].[ForeignKeys]`](#mnemicforeignkeys) | Each foreign key. |
+| [`[Mnemic].[CollectionStats]`](#mnemiccollectionstats) | Each collection's counts and statistics summary. |
+| [`[Mnemic].[Statistics]`](#mnemicstatistics) | The planner's statistics, a real collection. |
+| [`[Mnemic].[StatisticsDefinitions]`](#mnemicstatisticsdefinitions) | The declared field groups. |
+| [`[Mnemic].[Migrations]`](#mnemicmigrations) | The migration history, a real collection. |
+| [`[Mnemic].[Triggers]`](#mnemictriggers), [`[Mnemic].[Views]`](#mnemicviews), [`[Mnemic].[MaterializedViews]`](#mnemicmaterializedviews), [`[Mnemic].[Diagrams]`](#mnemicdiagrams) | The definitions of triggers, views, materialized views and diagrams, real collections. |
+| [`[Mnemic].[CreatedBy]`](#mnemiccreatedby) | The attribution policy. |
+| [`[Mnemic].[Capabilities]`](#mnemiccapabilities) | The database's effective settings. |
+| [`[Mnemic].[Version]`](#mnemicversion) | The server's release and the database's format. |
+| [`[Mnemic].[Keywords]`](#mnemickeywords), [`[Mnemic].[Functions]`](#mnemicfunctions) | The words MQL reads as keywords, and the functions the server looks up by name. |
+| [`[Mnemic].[ErrorCatalog]`](#mnemicerrorcatalog) | Every error code. |
+| [`[Mnemic].[ActiveQueries]`](#mnemicactivequeries), [`[Mnemic].[Sessions]`](#mnemicsessions), [`[Mnemic].[Transactions]`](#mnemictransactions) | The statements running, the connections open, and the transactions open. |
+| [`[Mnemic].[Locks]`](#mnemiclocks), [`[Mnemic].[LockTimeoutsBySite]`](#mnemiclocktimeoutsbysite), [`[Mnemic].[MigrationDrains]`](#mnemicmigrationdrains) | Waits for locks, and the migrations waiting for statements to leave. |
+| [`[Mnemic].[Health]`](#mnemichealth), [`[Mnemic].[Metrics]`](#mnemicmetrics) | The database's faults and its counters. |
+| [`[Mnemic].[SlowQueries]`](#mnemicslowqueries), [`[Mnemic].[StatementStats]`](#mnemicstatementstats) | Recent slow statements, and running totals per kind of statement. |
+| [`[Mnemic].[WalArchive]`](#mnemicwalarchive) | The WAL archive's state. |
 
-They honor the client/wire `IncludeTotalCount` option: filtered cardinality is reported before outer `SKIP` / `LIMIT`, including through plain or computed projection.
+### Rules
 
-A virtual collection joined to another relation is the same snapshot, under the same caller visibility, as when it is the FROM source. It is read once per statement before join planning, so it takes part in INNER, LEFT and CROSS joins, reordered and bushy join trees, APPLY bodies and correlated `EXISTS` / `IN` subqueries. Static `EXPLAIN` shows it, on either side of the join, as a `System input:` beneath a `DeferredJoin`, which `EXPLAIN ANALYZE`, where execution selected exactly one tree over the join's aliases in the statement, places beneath the node of that tree that reads it with the rows its snapshot held, and its registered schema is the one execution publishes.
+- Every system collection is read-only. A write to one fails with [`RESERVED_NAMESPACE`](errors.md#reserved_namespace), and so does a schema change in the `[Mnemic]` namespace.
+- Names compare without regard to case, as every collection name does, so `[mnemic].[health]` reads `[Mnemic].[Health]`.
+- A virtual collection is the state of one moment and keeps no history: `AS OF`, `IN BETWEEN` and `LAST PER` on one fail with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type).
+- A virtual collection joined to another relation holds the same rows, under the same rules of who sees what, as when it is the `FROM` source. It is read once per statement, so it takes part in every kind of join, `APPLY` and correlated subquery. `EXPLAIN` shows it as a `System input:`.
+- A read of the catalog sees a migration wholly or not at all, never an old list of collections beside new schema rows. `DESCRIBE COLLECTION` holds to the same rule.
+- A result's total count, when your client asks for it, counts the rows before `SKIP` and `LIMIT` ([request options](connecting.md#request-options)).
+- A name of an enum or named type in a catalog row is spelled as MQL writes it, `[Ns].[Name]` in a namespace and `[Name]` at the top level, so you can paste it back into a statement, filter on it and pass it to `ENUM_VALUE`.
+- The catalog collections list only the collections a user sees: never one the engine keeps for itself, nor the generation of a materialized view that a refresh replaced ([materialized views](materialized-views.md#refresh-transaction-scope)).
+- A plugin keeps its own collections in a namespace `[Mnemic.Plugin.<id>.*]`, which no statement reads. The users, roles, grants and audit trail are there, read through the [`LIST` statements](auth-admin.md), and a `FROM` of them fails with [`COLLECTION_NOT_FOUND`](errors.md#collection_not_found).
+- The server's catalog of its databases is no system collection: list them with [`LIST DATABASE`](databases.md#list-database).
+- A large result is held within the database's memory budget, and spills to disk past it. Its rows and their order are the same either way.
+- Every count since the database opened stops at the largest `INT64` rather than wrapping to a negative value.
 
-Virtual collections are point-in-time snapshots with no version history — `AS OF`, `IN BETWEEN`, and `LAST PER` on a `[Mnemic].*` source are rejected with an error rather than silently returning current state. Catalog-backed snapshots retain one catalog-publication admission lease for their full capture. A concurrent migration or standalone catalog publish is observed wholly before or wholly after the result, never as an old collection name list combined with new schema rows. `DESCRIBE COLLECTION` has the same single-generation guarantee across metadata lookup and row encoding.
+## Catalog
 
-Snapshot row storage is bounded by `EngineOptions.MaxInMemoryStreamingState` and charged to engine-wide admission. Small snapshots use buffered `Rows`; larger snapshots spill to authenticated insertion-ordered runs and replay through `RowsAsync`. The same rule covers `LIST QUERIES` / `[Mnemic].[ActiveQueries]` and `[Mnemic].[Sessions]`. Capture remains eager (a stable point-in-time source), while cancellation, replay corruption, failure, or early disposal stops the query and releases its spill resources. This changes transport ownership, not MQL row order or query semantics.
+The catalog collections describe what the database holds. They read the catalog the caller sees: a migration sees what it has changed before it commits, and other sessions see what is committed.
 
-Every column that names a named type or an enum — `[Mnemic].[Types]` `Name`, `BaseTypes` and `Checks.DeclaredBy`, `[Mnemic].[Enums]` `Name`, the `BaseTypes` of `[Mnemic].[Collections]`, the `EnumName` and `TypeName` of the `Fields` entries both list, `[Mnemic].[Constraints]` `DeclaredBy` — spells it as MQL writes it, exactly as collections are named: `[Ns].[Name]` in a namespace, `[Name]` at the top level. A name read from a catalog can therefore be pasted back into MQL, filtered on (`FROM [Mnemic].[Enums] WHERE [Name] = '[Billing].[ChargeStatus]'`) and passed to `ENUM_VALUE`; DESCRIBE, stored-definition text and statement messages use the same spelling.
+### `[Mnemic].[Collections]`
 
-Catalog views list only the collections a user sees. Engine-internal collections and the generation a materialized view's replacement retired, from the replacing commit until its drop reclaims it, never appear in `[Mnemic].[Collections]`, `[Mnemic].[Indexes]`, `[Mnemic].[IndexBuilds]`, `[Mnemic].[Constraints]`, `[Mnemic].[ForeignKeys]`, `[Mnemic].[CollectionStats]`, `[Mnemic].[StatisticsDefinitions]` or `[Mnemic].[Statistics]`, nor among the relations [`COMPLETE`](editor-assistance.md) offers, so a catalog read right after a migration that refreshed a view names only the view ([materialized views](materialized-views.md#refresh-transaction-scope)).
+One row for each collection.
 
-| Collection | Description |
-|------------|-------------|
-| `[Mnemic].[Collections]` | One row per collection. Base columns: `Name`, `CollectionId` (INT32; the collection's identity, which a rename keeps and which a reference to the collection stores as its target: a result schema's foreign-key column carries it instead of a name, so a client names the target by this column; zero in a plain view's `DESCRIBE VIEW` row), `PrimaryKey`, `IsTemporal`, `SkipUnchangedUpdates`, `IsAutoIncrement`, `NextAutoIncrementId` (live in-memory next id the engine will assign on the following AUTOINCREMENT insert; 0 on non-auto-increment collections), `SchemaVersion`, `DocumentCount` (committed rows only; active explicit-transaction changes are excluded), `Discriminator` (nullable), `CacheCurrentVersion`, `CreatedByEnabled` (BOOL; whether writes record [CreatedBy attribution](#createdby-policy-and-collection-participation)), `BaseTypes` ARRAY STRING (the named types the collection extends, in their `EXTENDS` order, spelled as `[Mnemic].[Types]` names them; empty for none). Nested `Fields` ARRAY OBJECT carries per-field details, those the collection inherits through `EXTENDS` first, one entry per declared field with nested object, array-element and subtype fields after their parent (`FieldPath`, `SubType`, `FieldName`, `FieldType`, `IsNullable`, `IsPrimaryKey`, `IsAutoIncrement`, `EnumName` (nullable; the enum of a field of one, or of an array whose innermost elements are), `TypeName` (nullable; the named composite type of a field of one, or of an array whose innermost elements are, spelled as `[Mnemic].[Types]` names it), `ArrayElementType` (nullable; the type of an array's innermost elements, such as `Int32` for `ARRAY ARRAY INT32`), `ArrayDimensions` (nullable; the number of `ARRAY` levels an array declares, `2` there; the fields of its innermost object elements follow it under one `[]` per level, such as `Groups[][].Name`), `VectorDimensions` (nullable; set only for `VECTOR`), `IsPolymorphic`, `DiscriminatorFieldName`, `SubTypes` ARRAY STRING (the subtypes a polymorphic object, or an array's innermost polymorphic elements, declare, in declaration order, those without fields of their own among them; empty for any other field), `ReferencedCollection` (the name the reference's target has now; the schema stores only its identity), `OnRemoveAction`, `IsPinned` (whether the field stores identifier-and-revision pins, as a `PINNED REFERENCES` field does and keeps after `DROP REFERENCES`), `IsMatchFull` (a `MATCH FULL` reference), `IsComputed`, `ComputedExpression`, `IsStoredComputed`, `DefaultValue` (nullable; the declared default as MQL text, such as `'SEK'`, `0` or `NOW`), `Checks` ARRAY OBJECT (the CHECK constraints an object's values, or an array's innermost object elements, must satisfy, each with `Name`, nullable for an anonymous check, and `Expression`; a field of a named type lists the type's own; empty for any other field)). Nested `SubTypes` ARRAY STRING lists collection-level polymorphic discriminator values. |
-| `[Mnemic].[Enums]` | One row per enum: `Id` (GUID, the enum's identity, which every field of the enum also carries in a result schema, so a client can find the enum of any field without matching names), `Name`, `UnderlyingType`, and a nested `Values` ARRAY OBJECT of `(Value, Description)`. |
-| `[Mnemic].[Types]` | One row per named composite type: `Id` (GUID, the type's identity, which every field of the type also carries in a result schema), `Name`, `FieldCount` (top-level fields), `BaseTypes` ARRAY STRING (ordered direct base names), a nested `Fields` ARRAY OBJECT with the same entries as `[Mnemic].[Collections]` lists for a collection's fields, inherited and nested fields included, and a nested `Checks` ARRAY OBJECT of the type's CHECK constraints, those it inherits first (`Name`, nullable for an anonymous check, `Expression`, and `DeclaredBy`, the base type that declares an inherited check, null for the type's own). |
+```sql
+FROM [Mnemic].[Collections] WHERE [Name] = '[Shop].[Payments]'
+SELECT [Name], [Discriminator], [SubTypes];
+```
 
-| `[Mnemic].[Metrics]` | Engine metrics (page reads / writes, transaction counters, the server-side retries by cause — `RetriedConflicts`, `RetriedDeadlocks`, `RetriedLockTimeouts` and `RetriedOtherTransients`, described below — WAL and DB sizes, index/B+-tree counters). Buffer-pool residency counters when `PageStore = BufferPool` (the durable store; all 0 in memory): `CacheHits` / `CacheMisses` (frame hit / miss), `BufferPoolEvictions` (clock-sweep victims — a sustained climb means the working set exceeds the pool's capacity, `BufferPoolBytes` or its share of the automatic budget), `BufferPoolWriteBacks` (dirty frames materialised to disk), `BufferPoolUnderPinWriteBacks` (checkpoint writes performed under live reader pins). B+ tree counters, each summed across every primary-key, temporal and secondary index tree: `BloomShortCircuitCount` (exact-key leaf probes the per-leaf Bloom filter rejected, skipping the leaf search), `BloomPositiveCount` (probes the filter passed to the leaf search), `BloomFalsePositiveCount` (passed probes the search then missed; the observed false-positive rate is `BloomFalsePositiveCount / (BloomShortCircuitCount + BloomFalsePositiveCount)`); `EytzCacheHitCount` / `EytzCacheBypassCount` / `EytzCacheIneligibleCount` (leaf searches an Eytzinger cache served, installed before or by that search; searches that used the ordinary search on an eligible leaf; and searches that met a node the cache cannot serve), `EytzCacheBuildCount` (caches installed, counted on installation because installing makes other reads of the leaf retry); `OlcReaderRetryCount` (optimistic reads restarted because a concurrent writer changed the node), `OlcWriterRestartCount` (writes whose optimistic descent restarted from the root because a node it routed through changed before it latched its leaf, a route led to a retired node, or a read of a node was torn), `PromoteRightCrabCount` (separator promotions whose re-latched ancestor had split since the descent observed it, so the writer walked its right links before inserting the separator); `OnDiskProbeHitCount` (point lookups answered from a cold leaf's verified page image without admitting the leaf to the node cache), `OnDiskProbeFallthroughCount` (lookups that entered that path and handed off to the cached path); `NodeCacheLoadCount` (pages decoded into a tree's node cache because the node was not resident), `NodeCacheEvictionPassCount` (node-cache eviction passes, the sweeps that run while the trees together exceed `EngineOptions.IndexNodeCacheBytes`), `NodeCacheFruitlessEvictionPassCount` (passes that detached nothing because every candidate was dirty, owned by an open transaction, retained for readers or latched — a climb means open transactions hold more dirty nodes than the budget; after such a pass the cache is swept again only once a node is released or after a run of misses). Recovery-log publication counters, all 0 for an in-memory log: `WalRecordsPublished` (records written to durable log storage since the engine opened), `WalBytesPublished` (their frame bytes), `WalRecordWrites` (positioned writes that carried them, one per contiguous run of ready records, up to 256 KiB unless one record is larger, a publication pass wrote into a segment), `WalDurablePasses` (publication passes that made durable requests durable, the durability points concurrent commits share), `WalDurableBarriers` (device cache flushes that made written records or the zeros written ahead of them durable, segment seals included; a durable pass whose records landed write-through in zeros an earlier barrier made durable needs none on Windows and Linux); `TransactionCommits / WalDurablePasses` approximates the commits each durability point carried, since a pass that served only a flush request, as a checkpoint's or a backup's does, counts as well, and `WalDurableBarriers / WalDurablePasses` is the barriers per durable pass, segment seals included, so it can exceed 1. Page-logging counters, counted under every log provider, the in-memory one included: `WalPageImageBytes`, `WalCompressedPageImageBytes`, `WalPageDeltaBytes` and `WalPageOperationBytes` (payload bytes, frame and protection overhead excluded, of the page records applied commits logged as uncompressed full-page images, LZ4-compressed full-page images, byte-range deltas against the page's live image, and typed index-page operations, which a change to a B-link leaf whose full image the log already holds logs instead of page bytes; with `WalBytesPublished` they show how much of the log each encoding takes), `Checkpoints` (recovery checkpoints that completed, each flushing its epoch's dirty pages and clearing full-image coverage, so the first change a later commit logs for a page is a full image again and log bytes per row peak right after each one; a checkpoint resets the log only when no commit dirtied a page during its flush and otherwise advances the log's retention floor, below which the durable segmented log, authenticated or not, discards only whole segments, so a counted checkpoint need not shorten the log), `WalPageImageCoverageDrops` (pages whose full-image coverage a page write outside the recovery log removed, so the next change a commit logs for each is a full image). |
-| `[Mnemic].[ActiveQueries]` | One row per in-flight server statement; embedded engines return a correctly shaped empty result. Visibility is user-scoped unless the caller has `UserAdmin`. See section below. |
-| `[Mnemic].[Health]` | One row per faulted engine domain; empty while healthy. See section below. |
-| `[Mnemic].[ErrorCatalog]` | One row per registered stable error code. See section below. |
-| `[Mnemic].[Keywords]` | One row per word MQL reads as a keyword: `Word`, and `IsReserved` (BOOL), true for a word the lexer always reads as a keyword and false for one the parser reads as a keyword only where it expects it, such as `NOW` or `CASCADE`, which stays usable as a name elsewhere. A client's editor highlights MQL from it, so it follows the server it is connected to; words a loaded plugin's statement or clause extension declares, such as the authentication statements' `USER` and the `VAMANA` index options, are listed as contextual. Completion itself comes from [`COMPLETE`](editor-assistance.md). |
-| `[Mnemic].[Functions]` | One row per function a query can call: `Name`, `Kind` (`Scalar` for a function the server resolves now, including those plugins register, or `Window` for a window function such as `ROW_NUMBER` or `LAG`), `MinArguments` and `MaxArguments` (INT32; `COUNT` takes none as `COUNT(*)`). Aggregates such as `SUM` are keywords and also list as window functions. |
-| `[Mnemic].[LockTimeoutsBySite]` | One row per lock site that has timed out since open; empty when no site has timed out. See section below. |
-| `[Mnemic].[MigrationDrains]` | One row while one or more migrations share an active drain; empty otherwise. See section below. |
-| `[Mnemic].[SlowQueries]` | Bounded recent slow-query history enabled by host options or `ALTER ENGINE SET SLOWQUERY`. See section below. |
-| `[Mnemic].[StatementStats]` | Per-statement-shape execution aggregate (PostgreSQL `pg_stat_statements`) when `StatementStatsCapacity` is set (zero rows otherwise). See section below. |
-| `[Mnemic].[StatisticsDefinitions]` | Declared column groups: `Name` STRING, `CollectionName` STRING, `FieldPaths` ARRAY STRING. Migration-visible; see [analysis](analyze.md#declaring-column-group-statistics). |
-| `[Mnemic].[Diagrams]` | One row per stored [database diagram](diagrams.md): `Id` (GUID), `Name`, `Revision` (INT64), `Fields` (`All`, `Keys` or `None`), `Boxes` ARRAY OBJECT in stored order (`Collection`, the relation's current name; `CollectionId` INT32 for a collection, zero for a materialized view; `MaterializedViewId` GUID for a materialized view, empty for a collection; `X`, `Y` INT32), `CreatedAt`, `LastAlteredAt`. A box whose relation was dropped is left out; empty before the first diagram. See below. |
-| `[Mnemic].[Indexes]` | One row per ready catalog index per collection (PostgreSQL `pg_indexes`). See section below. |
-| `[Mnemic].[IndexBuilds]` | Active online index builds, observed backfill work, reconciliation capacity, and the backfill's waits for page owners. Admin-only. |
-| `[Mnemic].[Constraints]` | One row per collection-level constraint — PK, CHECK, UNIQUE, FK (PostgreSQL `pg_constraint`). See section below. |
-| `[Mnemic].[ForeignKeys]` | One row per foreign key. See section below. |
-| `[Mnemic].[CollectionStats]` | One row per collection — structure counts + document count + planner-stats summary (PostgreSQL `pg_stat_user_tables`). See section below. |
-| `[Mnemic].[Capabilities]` | Key/value feature matrix advertising the engine's effective configuration. See section below. |
-| `[Mnemic].[Version]` | Single row of server / engine build metadata (PostgreSQL `version()`). See section below. |
-| `[Mnemic].[Transactions]` | One row per explicit in-flight transaction (PostgreSQL `pg_stat_activity`). See section below. |
-| `[Mnemic].[Locks]` | Participating lock view — granted holds + pending waits from the deadlock detector (a scoped PostgreSQL `pg_locks` analogue). See section below. |
-| `[Mnemic].[Sessions]` | One row per live client connection (server-only; PostgreSQL `pg_stat_activity`). See section below. |
-| `[Mnemic].[WalArchive]` | Exactly one row describing WAL archiving and point-in-time-recovery coverage. See section below. |
-| `[Mnemic].[CreatedBy]` | Exactly one row describing the database's CreatedBy attribution policy. See section below. |
+Returns:
 
-All process-lifetime totals in `[Mnemic].[Metrics]`, including sums across independently owned index trees, saturate at `INT64` maximum rather than wrapping negative.
+| Name | Discriminator | SubTypes |
+|---|---|---|
+| '[Shop].[Payments]' | '_type' | ['card', 'invoice'] |
 
-`PageReads` counts completed page-manager copy reads (checksum-arbitration retries are separate observations) plus successful verified zero-copy and optimistic acquisitions; an empty scope attempt is excluded. `PageWrites` counts full-page accessor writes that returned successfully. These are logical page-manager operation totals across every page-store mode. Buffer-pool `CacheHits` / `CacheMisses` instead attribute where those acquisitions were served, so they are not substitutes for `PageReads`.
+| Column | Type | Meaning |
+|---|---|---|
+| `Name` | `STRING` | The collection's name. |
+| `CollectionId` | `INT32` | The collection's identity, which a rename keeps. A reference to the collection stores it, so a result schema's foreign-key column names its target by it. |
+| `PrimaryKey` | `STRING` | The primary key's field path. |
+| `IsTemporal` | `BOOL` | Whether the collection keeps versions ([temporal queries](temporal.md)). |
+| `CreatedByEnabled` | `BOOL` | Whether writes record [attribution](#mnemiccreatedby). |
+| `SkipUnchangedUpdates`, `CacheCurrentVersion` | `BOOL` | The collection's settings ([CREATE COLLECTION](ddl.md#create-collection)). |
+| `IsAutoIncrement` | `BOOL` | Whether the primary key is `AUTOINCREMENT`. |
+| `NextAutoIncrementId` | `INT64` | The id the next `AUTOINCREMENT` insert gets, and `0` without one. |
+| `SchemaVersion` | `INT32` | The collection's schema version. |
+| `DocumentCount` | `INT64` | The committed rows. An open transaction's own changes are not counted. |
+| `Discriminator` | `STRING` (nullable) | The field that names a row's subtype, `_type`, or `NULL` without subtypes. |
+| `BaseTypes` | `ARRAY STRING` | The named types the collection extends, in their `EXTENDS` order. |
+| `Fields` | `ARRAY OBJECT` | One entry per field, in the order a `SELECT *` result has them ([field entries](#field-entries)). |
+| `SubTypes` | `ARRAY STRING` | The subtypes the collection declares. |
 
-`[Mnemic].[Migrations]` is a real engine collection (not virtual) that stores migration history. Schema: `Level` (INT32 PK), `Statements` (STRING nullable at the storage-schema level), `Timestamp` (DATETIME). Current history writers always store a framed non-blank value, including an explicit zero-statement group for an empty migration. SCRIPT/MERGE reject a present row whose `Statements` value is null, blank, or malformed with `DDL_CATALOG_STRING_INVALID` rather than silently treating it as empty history.
+#### Field entries
+
+`Fields` lists the discriminator `_type` first in a collection with subtypes, then the fields the collection inherits through `EXTENDS`, then its own. Nested object, array-element and subtype fields follow their parent, and each subtype's own fields come last, a block per subtype in declaration order. A subtype that declares no fields has no entry.
+
+| Field | Meaning |
+|---|---|
+| `FieldPath` | The path, with `.` between levels and `[]` after an array: `Dimensions.Width`, `Lines[].Sku`. |
+| `SubType` | The subtype that declares the field, and `NULL` for a base field. |
+| `FieldName`, `FieldType` | The field's name, and the type it is stored as by the name MQL declares it with ([field types](ddl.md#field-types)): `INT32`, `DATETIME`, `OBJECT` for an object or a named type, `ARRAY` for an array, and the underlying type for an enum. |
+| `IsNullable`, `IsPrimaryKey`, `IsAutoIncrement` | The field's modifiers. |
+| `EnumName`, `TypeName` | The enum or named type of the field, or of the innermost elements of its array, and `NULL` otherwise. |
+| `ArrayElementType`, `ArrayDimensions` | An array's innermost element type, such as `INT32` for `ARRAY ARRAY INT32`, and its count of `ARRAY` levels, `2` there. |
+| `VectorDimensions` | A `VECTOR`'s dimensions, and `NULL` otherwise. |
+| `IsPolymorphic`, `DiscriminatorFieldName`, `SubTypes` | Whether an object field, or an array's innermost objects, has subtypes, its discriminator, and the subtypes it declares. |
+| `ReferencedCollection`, `OnRemoveAction` | A reference's target, by its current name, and its `ON REMOVE` action. |
+| `IsPinned`, `IsMatchFull` | Whether the reference stores pins of id and revision, as `PINNED REFERENCES` does, and whether it is `MATCH FULL`. |
+| `IsComputed`, `ComputedExpression`, `IsStoredComputed` | Whether the field is computed, its expression, and whether it is stored. |
+| `DefaultValue` | The declared default as MQL text, such as `'SEK'`, `0` or `NOW`, and `NULL` without one. |
+| `Checks` | The `CHECK` constraints of an object's values, or of an array's objects, each with its `Name`, `NULL` for one without a name, and its `Expression`. A field of a named type lists the type's checks. |
+
+### `[Mnemic].[Enums]`
+
+One row for each enum.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Id` | `GUID` | The enum's identity, which each field of the enum carries in a result schema too. |
+| `Name` | `STRING` | The enum's name, such as `[Shop].[OrderStatus]`. |
+| `UnderlyingType` | `STRING` | The type of its values, such as `INT32`. |
+| `Values` | `ARRAY OBJECT` | Its members, each a `Value` and its `Description`. `Value` is the member's value as text: an integer in decimal digits with a `-` when negative, and a `GUID` in lower case with hyphens, whatever the `CREATE ENUM` wrote. |
+
+### `[Mnemic].[Types]`
+
+One row for each named composite type ([composite types](composite-types.md)).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Id` | `GUID` | The type's identity, which each field of the type carries in a result schema too. |
+| `Name` | `STRING` | The type's name. |
+| `FieldCount` | `INT32` | Its top-level fields. |
+| `BaseTypes` | `ARRAY STRING` | The types it extends directly, in order. |
+| `Fields` | `ARRAY OBJECT` | Every field a value of the type holds, as [`[Mnemic].[Collections]`](#field-entries) lists a collection's: those it inherits first, an ancestor two bases share once, then its own. |
+| `Checks` | `ARRAY OBJECT` | Its `CHECK` constraints, those it inherits first, each with `Name`, `Expression`, and `DeclaredBy`: the base type that declares an inherited one, and `NULL` for the type's own. |
+
+### `[Mnemic].[Indexes]`
+
+One row for each index of each collection, as PostgreSQL's `pg_indexes` has.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `CollectionName` | `STRING` | The collection. |
+| `IndexName` | `STRING` | The index's name. A collection's own indexes are `pk` and, on a temporal collection, `temporal` and `revision`. Each is listed from the `CREATE COLLECTION` on, and a rename of the collection keeps it. |
+| `Kind` | `STRING` | `PrimaryKey`, `Temporal`, `Revision`, `Secondary` or `ArrayInverted`. |
+| `KeyFields`, `IncludeFields` | `STRING` | The key's and the included fields' paths, with commas between them, so they filter and sort as text. `IncludeFields` is nullable. |
+| `IsUnique`, `IsPrimaryKey`, `IsTemporal`, `IsRevision` | `BOOL` | What kind of index it is. |
+| `FilterText` | `STRING` (nullable) | A partial index's `WHERE` predicate. |
+| `ExpireAfterTicks` | `INT64` (nullable) | An expiry index's lifetime in 100-nanosecond ticks, `0` for an absolute deadline, and `NULL` without expiry ([expiry indexes](indexes.md#expiry-indexes)). |
+| `RootPageId` | `INT64` (nullable) | The page the index starts at, and `NULL` while the index has no page. An index takes its first page with its first entry. |
+
+### `[Mnemic].[IndexBuilds]`
+
+One row for each online `CREATE INDEX` or `ALTER INDEX` build that is running ([online index build](indexes.md#online-index-build--with-online--on)). A user without `UserAdmin` gets the columns with no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `BuildId` | `GUID` | The build's id. |
+| `CollectionName`, `IndexName`, `KeyFields` | `STRING` | The index being built. |
+| `State` | `STRING` | `Registered`, `Backfilling`, `Publishing` or `Failed`. |
+| `RowsScanned` | `INT64` | The live rows the backfill has visited, before filtering. |
+| `RowsIndexed` | `INT64` | The rows the backfill has inserted, not counting array postings or writes made beside it. |
+| `TrackedPointers`, `TrackedPointerLimit` | `INT32` | The index entries the build tracks to reconcile with writes made beside it, and its limit. |
+| `OwnershipWaits`, `OwnershipWaitMs` | `INT64` | The times the backfill waited for a transaction that still held an index page a row needed, and the milliseconds it waited, including a wait in progress. |
+
+- A row leaves when its build ends, whatever the end. The view keeps no history of builds.
+- The counts are no completion percentage: writes during the build change what it scans.
+- A committed write gives its pages back before the backfill meets them, so a count of waits that grows means a transaction kept a page past its commit. Each wait lasts at most the lock wait, after which the build fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout).
+
+### `[Mnemic].[Constraints]`
+
+One row for each constraint of a collection, as PostgreSQL's `pg_constraint` has. A `CHECK` on an object field is enforced but listed in that field's `Checks` instead ([field entries](#field-entries)).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `CollectionName` | `STRING` | The collection. |
+| `ConstraintType` | `STRING` | `PrimaryKey`, `Check`, `Unique` or `ForeignKey`. |
+| `ConstraintName` | `STRING` (nullable) | The constraint's name. A `CHECK` without a name has none. |
+| `Columns` | `STRING` (nullable) | The field paths it covers, with commas between them. |
+| `Expression` | `STRING` (nullable) | A `CHECK`'s predicate, or a foreign key's target, such as `CategoryId -> [Shop].[Categories] (Cascade)`. |
+| `DeclaredBy` | `STRING` (nullable) | For a `CHECK` the collection inherits through `EXTENDS`, the type that declares it. |
+
+### `[Mnemic].[ForeignKeys]`
+
+One row for each foreign key.
+
+```sql
+FROM [Mnemic].[ForeignKeys] WHERE [SourceCollection] = '[Shop].[Lines]'
+ORDER BY [SourceField]
+SELECT [SourceField], [ReferencedCollection], [OnRemove];
+```
+
+Returns:
+
+| SourceField | ReferencedCollection | OnRemove |
+|---|---|---|
+| 'OrderId' | '[Shop].[Orders]' | 'Restrict' |
+| 'Sku' | '[Shop].[Products]' | 'Restrict' |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `SourceCollection`, `SourceField` | `STRING` | The collection and the path of the reference field. |
+| `ReferencedCollection` | `STRING` | The target's current name. |
+| `OnRemove` | `STRING` | `Restrict`, `Cascade` or `SetNull`. |
+| `IsArray` | `BOOL` | Whether the field is an array of references. |
+| `IsPinned` | `BOOL` | Whether it pins id and revision. |
+
+### `[Mnemic].[CollectionStats]`
+
+One row for each collection, with its counts and a summary of its statistics, as PostgreSQL's `pg_stat_user_tables` has.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Name` | `STRING` | The collection. |
+| `DocumentCount` | `INT64` | The committed rows. A temporal collection counts each version. |
+| `IndexCount`, `FieldCount`, `SubTypeCount`, `CheckConstraintCount`, `ForeignKeyCount` | `INT32` | What the collection declares. |
+| `IsTemporal`, `IsAutoIncrement` | `BOOL` | Its kind. |
+| `AnalyzedColumnCount` | `INT32` | The populations [`ANALYZE`](analyze.md) estimated, `0` before it ran. |
+| `LastAnalyzedAt` | `DATETIME` (nullable) | The last analysis. |
+| `AvgRowWidthBytes` | `FLOAT64` (nullable) | The average document width the analysis measured. |
+
+### `[Mnemic].[Statistics]`
+
+The planner's statistics, a real collection that only [`ANALYZE`](analyze.md#mnemicstatistics) and its background refresh write. One row per population of values: a field, a compound key, an array path or a partial index. Its columns are on [planner statistics](analyze.md#mnemicstatistics).
+
+### `[Mnemic].[StatisticsDefinitions]`
+
+One row for each field group [`CREATE STATISTICS`](analyze.md#create-statistics) declared. A migration sees its own declarations before it commits.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Name` | `STRING` | The group's name. |
+| `CollectionName` | `STRING` | The collection. |
+| `FieldPaths` | `ARRAY STRING` | The fields, in order. |
+
+### `[Mnemic].[Migrations]`
+
+The migration history, a real collection: one row for each migration that committed ([migrations](migrations.md)).
+
+```sql
+FROM [Mnemic].[Migrations] ORDER BY [Level] SELECT [Level];
+```
+
+Returns:
+
+| Level |
+|---|
+| 1 |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Level` | `INT32` | The schema level the migration raised the database to. |
+| `Statements` | `STRING` | The migration's statements, as `SCRIPT MIGRATION` and `MERGE MIGRATION` read them back. A migration of no statements stores an empty group. |
+| `Timestamp` | `DATETIME` | When it committed. |
+
+A row whose `Statements` is `NULL`, blank or not in the form the engine writes fails `SCRIPT` and `MERGE` with [`DDL_CATALOG_STRING_INVALID`](errors.md#ddl_catalog_string_invalid), rather than read as an empty history.
+
+### `[Mnemic].[Triggers]`
+
+The trigger definitions [`CREATE TRIGGER`](triggers.md) registered, a real collection that only `CREATE TRIGGER` and `DROP TRIGGER` change.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Id` | `GUID` | The trigger's id. |
+| `Name` | `STRING` | Its name, unique without regard to case. |
+| `CollectionName` | `STRING` | The collection or materialized view it fires on, by its current name. |
+| `CollectionId` | `INT32` | The collection's identity, and `0` for a materialized view. |
+| `MaterializedViewId` | `GUID` | The materialized view's id, and empty for a collection. |
+| `Timing` | `INT8` | `0` for `BEFORE` and `1` for `AFTER`. |
+| `Event` | `INT8` | The events it fires on, added up: `1` for `INSERT`, `2` for `UPDATE` and `4` for `DELETE`. |
+| `BodyText`, `WhenText` | `STRING` | Its body, and its row condition, which is nullable, both with current names. |
+| `CreatedAt` | `DATETIME` | When it was created. |
+
+### `[Mnemic].[Views]`
+
+The view definitions [`CREATE VIEW`](views.md) registered, a real collection that only `CREATE VIEW`, `ALTER VIEW` and `DROP VIEW` change.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Id` | `GUID` | The view's id. |
+| `Name` | `STRING` | Its name, `[Ns].[Name]`. |
+| `NamespaceId` | `INT32` | Its namespace's identity. |
+| `BodyText` | `STRING` | Its query, with current names. |
+| `CreatedAt`, `LastAlteredAt` | `DATETIME` | When it was created and last changed. |
+
+### `[Mnemic].[MaterializedViews]`
+
+The materialized view definitions [`CREATE MATERIALIZED VIEW`](materialized-views.md) registered, a real collection. A view's rows live in a real collection of its name, which you read with `FROM` as any other.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Id` | `GUID` | The view's id. |
+| `Name` | `STRING` | Its name. |
+| `NamespaceId` | `INT32` | Its namespace's identity. |
+| `BodyText` | `STRING` | Its query, with current names. |
+| `PrimaryKeyField` | `STRING` | The field its rows are keyed by. |
+| `RefreshMode` | `INT8` | `0` for `MANUAL` and `1` for `INCREMENTAL`. |
+| `CreatedAt`, `LastRefreshedAt` | `DATETIME` | When it was created and last refreshed. |
+
+A definition whose collection is missing fails the database's open with [`IVM_BACKING_MISSING`](errors.md#ivm_backing_missing).
+
+### `[Mnemic].[Diagrams]`
+
+The [database diagrams](diagrams.md) `CREATE DIAGRAM` stores, a real collection the first diagram creates. Before it, a read returns no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Id` | `GUID` | The diagram's id. |
+| `Name` | `STRING` | Its name, unique without regard to case. |
+| `Revision` | `INT64` | `1` at creation, raised by one by each change, including a drop of a box's relation. |
+| `Fields` | `STRING` | `All`, `Keys` or `None`. |
+| `Boxes` | `ARRAY OBJECT` | Its boxes in stored order, each with its relation's current name as `Collection`, its `CollectionId` or, for a materialized view, its `MaterializedViewId`, and its position `X` and `Y`. A box whose relation was dropped is left out. |
+| `CreatedAt`, `LastAlteredAt` | `DATETIME` | When it was created and last changed. |
+
+The `DIAGRAM` statements and the drop of a diagrammed relation are the only writes. A row that is not exactly what they write is damage, reported with a `DDL_CATALOG_*` code ([engine faults](errors.md#engine-faults)), never a diagram drawn in part.
+
+### `[Mnemic].[CreatedBy]`
+
+<a id="createdby-policy-and-collection-participation"></a>
+
+One row: the database's attribution policy, which [`SET CREATEDBY`](maintenance.md#set-createdby) sets. A migration sees the policy it set before it commits.
+
+```sql
+FROM [Mnemic].[CreatedBy] SELECT [Mode], [MaxSize];
+```
+
+Returns:
+
+| Mode | MaxSize |
+|---|---|
+| 'NONE' | NULL |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Mode` | `STRING` | `NONE`, `EXTERNAL` or `COLLECTION`. |
+| `MaxSize` | `INT32` (nullable) | An `EXTERNAL` actor's size limit in bytes. |
+| `ReferencedCollection` | `STRING` (nullable) | A `COLLECTION` policy's actor collection, by its current name. |
+| `PrimaryKeyField` | `STRING` (nullable) | The actor collection's primary-key path. |
+| `PrimaryKeyType` | `STRING` (nullable) | The actor key's type, such as `INT64`, `GUID` or `BYTES`. |
+| `Display` | `STRING` (nullable) | A `COLLECTION` policy's [display](maintenance.md#createdby-display) expression, with current names. |
+| `DisplayType` | `STRING` (nullable) | An `EXTERNAL` policy's display type: `STRING`, `BYTES`, `INT8`, `INT16`, `INT32`, `INT64` or `GUID`. |
+
+Each collection's own setting is `CreatedByEnabled` in [`[Mnemic].[Collections]`](#mnemiccollections), `FALSE` until a migration turns it on.
+
+## Server metadata
+
+### `[Mnemic].[Capabilities]`
+
+One row for each setting the database runs with. Its columns `Name`, `Value` and `Category` are each a `STRING`, so `Value` holds a switch as `'true'` or `'false'` and a number in decimal digits, such as `'1'`.
+
+```sql
+FROM [Mnemic].[Capabilities] WHERE [Name] = 'IsolationLevel';
+```
+
+Returns:
+
+| Name | Value | Category |
+|---|---|---|
+| 'IsolationLevel' | 'Snapshot' | 'Transactions' |
+
+| Name | Category | What its value says |
+|---|---|---|
+| `IsolationLevel` | `Transactions` | The isolation a transaction gets by default ([transactions](transactions.md)). |
+| `MaxQueryParallelism` | `Query` | The workers a stage of a query may use, without `OPTION(MAXDOP …)`. |
+| `PageStore` | `Storage` | `BufferPool` for a database on disk, and `InMemory` for one in memory. |
+| `DeadlockDetection` | `Transactions` | Whether the engine looks for deadlocks. |
+| `SlowQueryLog`, `SlowQueryRingCapacity` | `Observability` | Whether the database's default records slow statements, and the size of their history, `0` until it is on ([slow queries](health.md#alter-engine-set-slowquery)). |
+| `StatementStats` | `Observability` | Whether [`[Mnemic].[StatementStats]`](#mnemicstatementstats) collects. |
+| `AutoAnalyze` | `Query` | Whether statistics refresh in the background ([auto-analyze](analyze.md#auto-analyze)). |
+| `StatementTimeout` | `Query` | The default deadline in hours, minutes and seconds, such as `'00:00:30'`, or `'None'` ([where a deadline comes from](cancellation.md#where-a-deadline-comes-from)). |
+| `AdmissionController` | `ResourcePressure` | Which admission control the database runs with: `Bounded`, which admits queries against a memory budget, as on the server, `None`, which admits every query, as an embedded engine does unless its host sets a budget, or `Custom`, one an embedded host supplies ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). |
+| `Encryption` | `Security` | Whether the database is encrypted at rest ([data at rest](../security.md#data-at-rest)). |
+| `Plugins` | `Plugins` | How many plugins are loaded into the database, such as `'2'`. |
+| `MaxInMemoryStreamingState` | `ResourcePressure` | The bytes a statement holds in memory before it spills to disk. |
+
+### `[Mnemic].[Version]`
+
+One row: the release and the database's format, as PostgreSQL's `version()` returns.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Product` | `STRING` | `Mnemic`. |
+| `Version` | `STRING` | The release and the source revision it was built from, such as `1.0.0+bdc3c49…`, as a server's [Connect-Ok](../Protocol/connection.md#connect-ok) names it. |
+| `FormatVersion` | `INT32` | The database file's format version ([compatibility](../compatibility.md)). |
+| `PageSize` | `INT32` | The page size in bytes. |
+| `Runtime`, `Os`, `ProcessArchitecture` | `STRING` | What the server runs on. |
+| `AppliedCommitSequenceNumber` | `INT64` | The last commit applied to the database's pages. |
+
+### `[Mnemic].[Keywords]`
+
+One row for each word MQL reads as a keyword. An editor highlights MQL from it, so it follows the server it is connected to ([reserved keywords](keywords.md)).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Word` | `STRING` | The word. |
+| `IsReserved` | `BOOL` | `TRUE` for a word that is always a keyword, and `FALSE` for one that is a keyword only where the grammar expects it, such as `NOW` or `CASCADE`. A loaded plugin's words are listed as `FALSE`. |
+
+Completion itself comes from [`COMPLETE`](editor-assistance.md).
+
+### `[Mnemic].[Functions]`
+
+One row for each function the server looks up by name, including those plugins add. `CAST`, `TRY_CAST`, `COLLECT_ARRAY` and `JOIN_STRING`, which the parser reads as keywords, have no row ([functions](functions.md)).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Name` | `STRING` | The function's name. |
+| `Kind` | `STRING` | `Scalar`, or `Window` for a window function such as `ROW_NUMBER` or `LAG`. The aggregates that also run over a window, such as `SUM`, are listed as window functions. |
+| `MinArguments`, `MaxArguments` | `INT32` | How many arguments it takes. `COUNT` takes none, as `COUNT(*)`. |
+
+### `[Mnemic].[ErrorCatalog]`
+
+One row for each error code the engine can return, so a tool reads every class and code without reading the server's source ([errors](errors.md)).
+
+```sql
+FROM [Mnemic].[ErrorCatalog] WHERE [Code] = 'UNIQUE_VIOLATION' SELECT [Class], [Code];
+```
+
+Returns:
+
+| Class | Code |
+|---|---|
+| 'User' | 'UNIQUE_VIOLATION' |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Class` | `STRING` | `User`, `Transient`, `Conflict`, `Cancellation`, `Validation`, `ResourcePressure`, `StructuralCorruption`, `ContractViolation`, `PluginFault` or `Internal`. |
+| `Code` | `STRING` | The code, as an error and [`[Mnemic].[Health]`](#mnemichealth) carry it. |
+| `Description` | `STRING` | What the code means and what to do. |
+
+- Decide what to do from the class and the code, never from a message.
+- The catalog changes only with the server's release. It includes codes that only `[Mnemic].[Health]` reports, such as [`ADMISSION_PRESSURE`](errors.md#admission_pressure), and the codes of the protocol, such as [`PROTOCOL_VERSION_UNSUPPORTED`](errors.md#protocol_version_unsupported) and [`REQUEST_QUEUE_FULL`](errors.md#request_queue_full).
+- `Internal / UNCLASSIFIED` is what the engine returns for a failure no rule classifies, and `Internal / INTERNAL_ERROR` the server's fallback. Neither promises that retrying is safe.
+
+## Live operational state
+
+### `[Mnemic].[ActiveQueries]`
+
+One row for each statement running on the server: what `LIST QUERIES` returns, and what [`CANCEL QUERY`](cancellation.md#cancel-query) names. Its columns and who sees which rows are on [timeouts and cancellation](cancellation.md#list-queries). An embedded engine returns the columns with no rows.
+
+### `[Mnemic].[Sessions]`
+
+One row for each open client connection, as PostgreSQL's `pg_stat_activity` has. An embedded engine has no connections and returns the columns with no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ConnectionId` | `GUID` | The connection's id. |
+| `Username` | `STRING` (nullable) | The user it signed in as. |
+| `DatabaseName` | `STRING` (nullable) | The database it is bound to, and `NULL` on a server-level connection. |
+| `RemoteEndpoint` | `STRING` (nullable) | The client's address and port. |
+| `ConnectedAtUtc` | `DATETIME` | When it connected. |
+| `LastActivityUtc` | `DATETIME` (nullable) | Its last activity. |
+
+A user without `UserAdmin` sees only the sessions of their own user name, and a session before its sign-in is hidden from them.
+
+### `[Mnemic].[Transactions]`
+
+One row for each transaction a session opened with `BEGIN TRANSACTION`, and each open migration. Only `UserAdmin` sees rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `TransactionId` | `GUID` | The id `BEGIN TRANSACTION` returned, which `JOIN TRANSACTION`, [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable), [`[Mnemic].[Locks]`](#mnemiclocks) and [`[Mnemic].[SlowQueries]`](#mnemicslowqueries) name too. A migration's id is no handle `JOIN TRANSACTION` takes. |
+| `StartedAtUtc` | `DATETIME` | When it began. |
+| `IsolationLevel` | `STRING` | `Snapshot` or `Serializable`. |
+| `DirtyPageCount` | `INT32` | The pages it has changed, a measure of its work. |
+| `TouchedCollectionCount` | `INT32` | The collections it has touched. |
+
+A statement outside a transaction is not listed, except while it runs one of its own, as a multi-row `UPDATE` does. A multi-row `INSERT` outside a transaction is not listed.
+
+### `[Mnemic].[Locks]`
+
+One row for each lock a transaction holds or waits for, among those the deadlock detector tracks, as PostgreSQL's `pg_locks` has for its locks. Only `UserAdmin` sees rows, and the view is empty while deadlock detection is off.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Resource` | `STRING` | The resource, such as `commitflush:42`. |
+| `TransactionId` | `GUID` | The transaction. |
+| `Granted` | `BOOL` | `TRUE` for a lock held, and `FALSE` for one waited for. Only a `FALSE` row shows contention. |
+| `Cost` | `INT64` | A waiter's cost when the detector picks a victim, and `0` for a lock held. |
+
+The tracked resources are a collection a commit publishes (`commitflush:<collection>`, and `commitflush:<collection>:apply:<transaction>` for a commit that applies after another), a unique key another transaction is deleting or moving (`indexowner:<transaction>`), and a data page another transaction writes (`pageowner:<transaction>`). So the view is empty while no write runs.
+
+### `[Mnemic].[LockTimeoutsBySite]`
+
+One row for each lock that has timed out since the database opened, with how often. A healthy database has no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `SiteName` | `STRING` | The resource the waits were for, such as `EngineCollection._commitFlushLock`, which every wait on it reports, whatever the operation. |
+| `Count` | `INT64` | The timeouts there. |
+
+- The rows add up to `LockTimeoutCount` in [`[Mnemic].[Metrics]`](#mnemicmetrics), and the engine's meter counts the same as `mnemic.lock.timeouts`, tagged by `site`.
+- A wait for several resources under one budget, such as a backup's start, reports the resource it held, or the budget's own site when the budget ran out first. Under the default settings, a backup that waits for its commit point reports `TransactionManager._backupPrefixDrain`.
+
+A host can give a site a lock wait of its own, keyed by its `SiteName`. Where a schema change drains work already admitted, the drain instead waits as long as the engine's migration drain allows, and a statement that waits to be admitted behind it keeps its site's own wait. The exceptions are exactly these sites:
+
+- `MigrationDrainCoordinator.BeginMigrationDrain` — a migration's wait for the statements running when it began.
+- `MigrationDrainCoordinator.CatalogPublication` — a schema publication's wait for an earlier publication and for the statements it admitted.
+- `MnemicEngine.CatalogPublicationReadAdmission` — the same publication's wait for an earlier publication and for reads of storage in progress.
+
+A schema publication of the engine's own upkeep, which waits rather than stop statements, drains both within a quarter of the shorter of their lock waits.
+
+### `[Mnemic].[MigrationDrains]`
+
+One row while a migration waits for statements that started before it, and none otherwise ([migrations](migrations.md)).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ActiveMigrationCount` | `INT32` | The migrations that share the wait. |
+| `BlockingActiveStatementCount` | `INT32` | The statements that started before them and are still running. |
+| `IsDraining` | `BOOL` | Whether they are waiting. |
+
+### `[Mnemic].[Health]`
+
+One row for each faulted part of the database, and none while it is healthy. Its columns, and what a fault refuses, are on [engine health](health.md#mnemichealth).
+
+### `[Mnemic].[Metrics]`
+
+One row of the database's counters since it opened. A count stops at the largest `INT64` rather than wrapping.
+
+| Columns | Count |
+|---|---|
+| `PageReads`, `PageWrites` | Page reads and full-page writes, however the page store serves them. |
+| `CacheHits`, `CacheMisses` | Page reads the buffer pool served from memory, and those it read from disk. All buffer-pool counts are `0` for a database in memory. |
+| `BufferPoolEvictions` | Pages the buffer pool put out to make room. A steady climb means the working set is larger than the pool ([memory](../configuration.md#memory-settings)). |
+| `BufferPoolWriteBacks`, `BufferPoolUnderPinWriteBacks` | Changed pages written to disk, and those a checkpoint wrote while a reader held them. |
+| `TransactionCount`, `TransactionCommits`, `TransactionRollbacks` | The transactions begun, the commits and the rollbacks. |
+| `IndexSeeks`, `IndexScans`, `IndexOrderScans`, `CoveredIndexSeeks` | Index reads by kind. |
+| `WalSizeBytes`, `DatabaseSizeBytes`, `FreePages`, `TotalPages` | The WAL's and the file's sizes, and the file's free and total pages. |
+| `LockTimeoutCount`, `DeadlocksDetected` | Lock waits that timed out ([by site](#mnemiclocktimeoutsbysite)), and deadlocks the detector broke. |
+| `RetriedConflicts`, `RetriedDeadlocks`, `RetriedLockTimeouts`, `RetriedOtherTransients` | The server's own retries of work, by the failure that ended each attempt ([retries](#retries)). |
+| `BloomShortCircuitCount`, `BloomPositiveCount`, `BloomFalsePositiveCount` | Index lookups a leaf's filter answered without searching the leaf, those it passed on, and those it passed that then found nothing. |
+| `EytzCacheHitCount`, `EytzCacheBuildCount`, `EytzCacheBypassCount`, `EytzCacheIneligibleCount` | Leaf searches a leaf's search cache served, the caches built, and searches that did not use one. |
+| `OlcReaderRetryCount`, `OlcWriterRestartCount`, `PromoteRightCrabCount` | Index reads and writes that had to go around a concurrent change of a node. |
+| `OnDiskProbeHitCount`, `OnDiskProbeFallthroughCount` | Lookups answered from a cold index page on disk without loading it, and those that loaded it after all. |
+| `NodeCacheLoadCount`, `NodeCacheEvictionPassCount`, `NodeCacheFruitlessEvictionPassCount` | Index pages loaded into the index cache, its eviction passes, and passes that freed nothing, which a climb shows when open transactions hold more changed pages than the cache holds. |
+| `WalRecordsPublished`, `WalBytesPublished`, `WalRecordWrites` | WAL records written to disk, their bytes, and the writes that carried them. All are `0` for a WAL in memory. |
+| `WalDurablePasses`, `WalDurableBarriers` | Passes that made commits durable, which concurrent commits share, and the device flushes they needed. `TransactionCommits / WalDurablePasses` is about the commits each pass carried. |
+| `WalPageImageBytes`, `WalCompressedPageImageBytes`, `WalPageDeltaBytes`, `WalPageOperationBytes` | The bytes commits logged as whole pages, compressed whole pages, changed ranges of pages, and index changes, which show how much of the WAL each takes. |
+| `Checkpoints`, `WalPageImageCoverageDrops` | Checkpoints that finished, after which a page's next change is logged whole again, and pages a write outside the WAL made the next change log whole. |
+
+<a id="retries"></a>
+
+The four `Retried` counts each count one discarded attempt of work that the server ran again for its caller. The server retries this work:
+
+- a statement outside a transaction, up to eight times with a short random pause ([transactions](transactions.md));
+- a standalone `UPSERT` that lost its insert race ([UPSERT](dml.md#insert--on-conflict-upsert));
+- a `DIAGRAM` statement, and the server's own audit writes;
+- a relational subscription after a serializable conflict ([subscriptions](subscriptions.md));
+- a plugin's upsert.
+
+How they count:
+
+- By the failure that ended the attempt. `RetriedConflicts` counts [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww), [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable) and a lost insert race's [`UNIQUE_VIOLATION`](errors.md#unique_violation), `RetriedDeadlocks` a deadlock's victim and `RetriedLockTimeouts` an expired lock wait. `RetriedOtherTransients` counts every other transient code, such as [`WRITE_CONTENTION`](errors.md#write_contention) from a retry that gave up within one, [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) and [`WAL_ARCHIVE_UNAVAILABLE`](errors.md#wal_archive_unavailable).
+- The attempt that uses up the budget is not counted: its work fails, with [`WRITE_CONTENTION`](errors.md#write_contention) or the failure it met.
+- The engine never retries a transaction your client opened, so its conflicts and deadlocks reach your client and count in none of them.
+- The server's log records each retry as an information line naming where it ran, the collection, the code and the attempt. The engine's meter counts the same as `mnemic.retries`, tagged by `cause` and `collection`, and the detector's deadlocks as `mnemic.deadlocks`.
+
+### `[Mnemic].[SlowQueries]`
+
+The recent slow statements, newest last, while the database keeps a slow-query history ([slow queries](health.md#alter-engine-set-slowquery)). Without one it has no rows.
+
+This turns the history on with a threshold that records every statement, runs one read, and reads the history:
+
+```sql
+ALTER ENGINE SET SLOWQUERY (Threshold = '0ms');
+FROM [Shop].[Customers] WHERE [Id] = 1 SELECT [Name];
+FROM [Mnemic].[SlowQueries] ORDER BY [At] DESC SELECT [StatementType], [RowCount], [Mql];
+```
+
+Returns:
+
+| StatementType | RowCount | Mql |
+|---|---|---|
+| 'FROM' | 1 | 'FROM [Shop].[Customers] WHERE [Id] = 1 SELECT [Name]' |
+
+The history holds only the read: `ALTER ENGINE SET SLOWQUERY` started before its threshold applied, and the read of the history is recorded only once it ends.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `At` | `DATETIME` | When the statement ended. |
+| `StatementType` | `STRING` | The kind of statement, by the MQL words that begin it, such as `FROM` for a read, `INSERT` or `CREATE INDEX`. |
+| `ElapsedMs`, `ThresholdMs` | `INT64` | How long it ran, and the threshold it passed. |
+| `ResultType` | `STRING` | The kind of result it returned: `Rows`, `AffectedCount` or `Ok`. |
+| `RowCount` | `INT64` (nullable) | The rows it returned or changed. |
+| `SpilledBytes` | `INT64` | The bytes it spilled to disk. |
+| `Username`, `DatabaseName` | `STRING` (nullable) | Who ran it, and in which database. |
+| `ConnectionId`, `TransactionId` | `GUID` (nullable) | The connection it ran on, and the id `BEGIN TRANSACTION` returned for its transaction. |
+| `SlowestStage`, `SlowestStageMs` | `STRING`, `INT64` | The stage that took longest, or `NULL` and `0`. |
+| `SpillingStage`, `SpillingStageBytes` | `STRING`, `INT64` | The stage that spilled most, or `NULL` and `0`. |
+| `Mql` | `STRING` | The statement's text, at most 4,096 characters, with every credential as `'***'`. |
+
+- The history keeps the newest statements up to its capacity, 1,024 unless `ALTER ENGINE SET SLOWQUERY` sets another, and it is empty after the database reopens.
+- A user without `UserAdmin` sees only their own statements, since the text holds its literals, and a statement no user name is recorded for is hidden from them.
+
+### `[Mnemic].[StatementStats]`
+
+> [!IMPORTANT]
+> `[Mnemic].[StatementStats]` collects only where it is turned on: on the standalone server with [`MNEMIC_STATEMENT_STATS_CAPACITY`](../configuration.md#memory-settings), and on an embedded engine with `StatementStatsCapacity` ([engine options](../Clients/DotNet/embedded.md#engine-options)). Otherwise it returns no rows: use [`[Mnemic].[SlowQueries]`](#mnemicslowqueries) for slow statements.
+
+Running totals for each kind of statement, as PostgreSQL's `pg_stat_statements` keeps. Each row counts every statement of one fingerprint: its text with each constant replaced by `?`, so `WHERE [Id] = 5` and `WHERE [Id] = 9` count as `WHERE [Id] = ?`. Parameters, `NULL` and `NOW` stay, since they change what the statement means, and a credential prints as `'***'`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Fingerprint` | `STRING` | The fingerprint, at most 4,096 characters. A longer one keeps its start and ends with `…sha256:<digest>` of the whole. |
+| `StatementType` | `STRING` | The kind of statement. |
+| `ExecutionCount` | `INT64` | The runs. |
+| `TotalElapsedMicros`, `MeanElapsedMicros`, `MinElapsedMicros`, `MaxElapsedMicros`, `StdDevElapsedMicros`, `P95ElapsedMicros` | `INT64` | Their times in microseconds, from start to the last row read. The 95th percentile is exact below 10 µs and within about 12.2% above it. |
+| `TotalRows` | `INT64` | The rows they returned or changed. |
+| `FirstSeen`, `LastSeen` | `DATETIME` | The first and the latest run. |
+
+It keeps at most the capacity's count of fingerprints, and counts a new one past it on the meter as `mnemic.statement_stats.dropped`. Only `UserAdmin` sees rows, since a row adds up every user's statements.
 
 ### `[Mnemic].[WalArchive]`
 
-This virtual collection always returns exactly one row, allowing a monitor to distinguish an explicitly disabled archive from a missing or inaccessible system view:
+One row that describes the database's WAL archive, even when archiving is off, so a monitor tells an archive turned off from one it cannot read ([point-in-time recovery](../wal-archiving-pitr.md)).
 
 ```sql
-FROM [Mnemic].[WalArchive];
+FROM [Mnemic].[WalArchive] SELECT [Enabled], [State];
 ```
 
-The fields are grouped as follows:
+Returns:
 
-- Configuration and identity: `Enabled`, `State`, `DatabaseId`, `TimelineId`, `ProviderScheme`, `Compression`, `ArchiveIntervalSeconds`, `FailureTimeoutSeconds`, and `OperationTimeoutSeconds`.
-- Health and progress: `LastSuccessAtUtc`, `FirstFailureAtUtc`, `FailureAgeSeconds`, `LastFailureType`, `ConsecutiveFailures`, `PendingSegments`, `PendingBytes`, `CoveredEndLsn`, `LastPhysicalCommitCsn`, `LastPhysicalCommitUtc`, `CoveredThroughUtc`, and `AchievedRecoveryLagSeconds`.
-- Provider and protection: `ImmutableCreateSupported`, `ConditionalReplaceSupported`, `DurableReadbackSupported`, `BoundedStreamingReadsSupported`, `ProtectionMode`, `ProtectionAlgorithm`, and `ProtectionKeyId`.
-- Extension contracts: `CutFenceConfigured`, `ParticipantConfigured`, and `SupportedExtensionNamespaceCount`. These fields report whether a plugin has activated the optional cut-fence and PITR-participant contracts.
-- Retention and admission: `ProgressGeneration`, `RecoveryFloorGeneration`, `EarliestAcceptedBaseLsn`, `RetainedWalHighWatermarkBytes`, `RetainedWalLowWatermarkBytes`, `RetainedWalBytes`, `AdmissionHeadroomBytes`, `WriteBlocked`, and `BlockReason`.
-- Clock diagnostics: `DecisionClockLeadSeconds` reports non-negative lead of the ordered decision clock over wall UTC after a clock rollback.
+| Enabled | State |
+|---|---|
+| TRUE | 'Healthy' |
 
-`State` is `Disabled`, `Healthy`, `Degraded`, or `Blocked`. Treat `WriteBlocked = true`, falling `AdmissionHeadroomBytes`, growing `PendingBytes`, or achieved lag approaching `FailureTimeoutSeconds` as paging signals. Timeline IDs and key IDs intentionally stay in this system row and logs, not metric labels, to keep telemetry cardinality bounded. See the [operator guide](../wal-archiving-pitr.md).
+While archiving is off, `Enabled` is `FALSE`, `State` is `Disabled`, and every nullable column is `NULL`.
 
-`[Mnemic].[Triggers]` is a real engine collection that stores trigger definitions registered via [`CREATE TRIGGER`](triggers.md). Schema: `Id` (GUID PK), `Name`, `CollectionId` (INT32; zero for a materialized target), `MaterializedViewId` (GUID; empty for an ordinary target), `CollectionName`, `Timing` (INT8: executable definitions require `0`=Before or `1`=After), `Event` (INT8: nonempty bitmask of `1`=Insert, `2`=Update, `4`=Delete), `BodyText`, `WhenText` (nullable row condition), `CreatedAt`. Names and executable text are rendered from the caller's catalog snapshot; persisted source and structural ID bindings remain unchanged on rename. The catalog carries a UNIQUE secondary index on `Name` (case-insensitive) so the catalog enforces trigger-name uniqueness at the storage layer. Definitions survive engine restart — `BodyText` is re-parsed on first use after reopen. Read-only from userland; mutate via `CREATE TRIGGER` / `DROP TRIGGER` only. Hydration requires non-blank, exactly framed strict-UTF-8 `Name`, and `BodyText`; invalid required text fails with `DDL_CATALOG_STRING_INVALID` before any trigger is published.
-
-`[Mnemic].[Views]` is a real engine collection that stores view definitions registered via [`CREATE VIEW`](views.md). Schema: `Id` (GUID PK), `Name` (the current qualified bracketed view name), `NamespaceId`, `BodyText` (the SELECT body rendered with current object names), `CreatedAt`, `LastAlteredAt`. Storage retains the local name, namespace identity and structural bindings; its case-insensitive unique key is `(NamespaceId, Name)`. Definitions survive engine restart and are inlined at query time when their name appears in a `FROM` or `JOIN` clause. Read-only from userland; mutate via `CREATE VIEW` / `ALTER VIEW` / `DROP VIEW` only. Hydration applies the same strict rule to `Name` and `BodyText`, so malformed text cannot become an anonymous view or empty executable body.
-
-`[Mnemic].[MaterializedViews]` is a real engine collection that stores materialized-view definitions registered via [`CREATE MATERIALIZED VIEW`](materialized-views.md). Schema: `Id` (GUID PK), `Name`, `NamespaceId`, `BodyText`, `PrimaryKeyField`, `RefreshMode` (INT8: `0`=Manual, `1`=Incremental), `CreatedAt`, `LastRefreshedAt`. The public name and body use current catalog names. The mat view's *backing* lives at the user-chosen `Name` as a real collection — query it via `FROM [Ns].[Name]` like any other — and that collection holds the view's one name: storage retains the backing's collection ID in place of `Name` and `NamespaceId`, with structural bindings, and has a unique key on that ID. Hydration fails closed with `IVM_BACKING_MISSING` when the ID names no collection, and applies the same strict rule to `BodyText` and `PrimaryKeyField` before classifying the backing or publishing maintenance.
-
-`[Mnemic].[Diagrams]` is a real engine collection that stores the [database diagrams](diagrams.md) `CREATE DIAGRAM` defines, created by the first one. Schema: `Id` (GUID PK), `Name`, `Revision` (INT64; 1 at creation, raised by one by each change, a drop of a box's relation included), `Fields` (`All`, `Keys` or `None`), `Boxes` (ARRAY OBJECT, in stored order: `Collection`, `CollectionId` INT32, `MaterializedViewId` GUID, `X` INT32, `Y` INT32), `CreatedAt`, `LastAlteredAt`. Storage binds each box to its relation's identity alone, a collection's ID with an empty GUID or a materialized view's definition GUID with a zero ID, and the read gives each box the name the caller's catalog has for it, a migration's private names included; a box whose relation no longer exists is left out. Before the first diagram the catalog does not exist and reads return no rows with this schema. The catalog carries a UNIQUE secondary index on `Name` (case-insensitive). Read-only from userland; mutate via `CREATE` / `ALTER` / `DROP DIAGRAM` only. A row whose schema, framing, `Fields` text, box identities or timestamps are not exactly what the statements write is corruption (`DDL_CATALOG_SCHEMA_INVALID`, `DDL_CATALOG_SCALAR_INVALID`, `DDL_CATALOG_STRING_INVALID`, `DDL_CATALOG_ID_INVALID`, `DDL_CATALOG_DATETIME_INVALID`), never a diagram drawn in part.
-
-All three executable catalogs (`Triggers`, `Views`, and `MaterializedViews`) and the `Diagrams` catalog validate their synthesized identities before bootstrap publishes either the unique identity index or executable metadata. `Id` must be a non-empty GUID, decoded IDs must be unique, and local names must be unique case-insensitively within their namespace (globally for triggers), as must a materialized view's backing collection. Impossible or repeated IDs fail as `DDL_CATALOG_ID_INVALID`; duplicate names, and two materialized views naming one backing, fail as `DDL_CATALOG_DUPLICATE_NAME`. Hydration never guesses a winner or deletes competing metadata.
-
-`[Mnemic].[ActiveQueries]` is a virtual collection backed by the server's registry of running statements. One row per in-flight statement: `QueryId` (GUID), `ConnectionId` (GUID nullable), `Username` (STRING nullable), `DatabaseName` (STRING nullable), `Mql` (canonical-printed statement text, in which a credential such as a `PASSWORD` literal prints as `'***'`), `StartedAtUtc`, `ElapsedMs`. Non-admin users see only rows attributed to their own username; unattributed rows fail closed. `UserAdmin` sees every query. State is mutated indirectly via `CANCEL QUERY` / `SET STATEMENT TIMEOUT` and the per-connection `SocketHealthMonitor`. See [cancellation.md](cancellation.md).
-
-`[Mnemic].[Health]` is a virtual collection backed by the engine's in-memory health surface. One row per faulted domain (healthy domains are absent). Columns: `Domain` (STRING — canonical fault-domain form, e.g. `EngineWide`, `PageStore{[Shop].[Orders]}`, `Index{[Shop].[Customers]/secondary_Email}`; see [health](health.md#mnemichealth)), `State` (STRING — `Degraded` or `Quarantined`), `Code` (STRING, e.g. `PAGE_CHECKSUM`), `Resumable` (BOOL — whether `ALTER ENGINE RESUME` can clear the fault; `FALSE` for a recovery-required code below), `ReadsAdmitted` (BOOL — whether ordinary reads stay admitted while the fault stands; they run exactly while every row's is `TRUE`), `Message`, `FirstObservedAtUtc`, `LastObservedAtUtc`. While any domain is `Quarantined` the executor normally refuses all ordinary reads and mutations; only a direct health query plus rollback/abort/cancel/resume controls and verified `RESTORE FROM '<backup>' VERIFY` staging remain. A lone `WAL_FLUSH_FAILED` retains bounded query/metadata/integrity reads while every mutation, backup, and subscription registration stays refused; any coexisting quarantine closes reads. Indeterminate append/fsync and incomplete post-marker apply therefore pair it with `WAL_WRITE_FAILED` or `COMMIT_APPLY_FAILED_AFTER_MARKER`, respectively. Recovery-required codes (`COMMIT_APPLY_FAILED_AFTER_MARKER`, `IMPLICIT_ROLLBACK_CLEANUP_FAILED`, `ROLLBACK_CLEANUP_FAILED`, `CATALOG_PUBLICATION_FAILED_AFTER_COMMIT`, `REBUILD_INCOMPLETE`, `REBUILD_REPEATED_FAILURE`, `WAL_WRITE_FAILED`, `WAL_FLUSH_FAILED`, and `PLUGIN_RECOVERY_REQUIRED`) cannot be resumed in place and require reopen; their rows read `Resumable = FALSE`, by the rule `ALTER ENGINE RESUME` refuses with. State is in-memory and resets to `Healthy` on restart. See [health.md](health.md).
-
-The catalog also includes carrier errors: `PROTOCOL_VERSION_UNSUPPORTED` (`User`) refuses an incompatible handshake, `AUTHENTICATION_FAILED`, `AUTHENTICATION_REQUIRED`, and `NO_DATABASE_SELECTED` (`User`) refuse a connection's credentials or binding, `REQUEST_QUEUE_FULL` (`ResourcePressure`) refuses pending work before execution, and `INTERNAL_ERROR` (`Internal`) is the generic server handling fallback. The latter and the engine classifier's `UNCLASSIFIED` code both require conservative handling. It also registers the `User` codes of ordinary statement mistakes, from `SYNTAX_ERROR` and `UNKNOWN_FIELD` through DDL codes such as `DEPENDENT_OBJECTS_EXIST` to `INSUFFICIENT_PRIVILEGE`; see [errors.md](errors.md).
-
-`[Mnemic].[ErrorCatalog]` is a static virtual collection — one row per stable error code the engine emits. Columns: `Class` (STRING, one of `User`, `Transient`, `Conflict`, `Cancellation`, `Validation`, `ResourcePressure`, `StructuralCorruption`, `ContractViolation`, `PluginFault`, `Internal`), `Code` (STRING — the stable token that appears in error messages and in `[Mnemic].[Health].[Code]`), `Description` (STRING — what the code means and what the operator should do). Useful for tooling: an admin UI can pull the full classification surface without grepping engine source. Constant for the lifetime of the engine; new codes appear only when the engine binary changes. See [errors.md](errors.md).
-
-`[Mnemic].[SlowQueries]` is a virtual collection backed by an in-engine bounded ring buffer populated by the slow-query log emitter. A host threshold or `ALTER ENGINE SET SLOWQUERY` enables the ring; otherwise it returns zero rows. The initial capacity is `EngineOptions.SlowQueryRingCapacity` (default 1024). Durable runtime configuration supersedes that capacity; resizing retains the newest events and overflow drops the oldest. Disabling the default threshold keeps history and events selected by session overrides. Events are not persisted across reopen. See [runtime policy](maintenance.md#alter-engine-set-slowquery). Columns: `At` (DATETIMEOFFSET), `StatementType` (STRING — `Select`, `Insert`, … with the trailing `Node` stripped), `ElapsedMs`, `ThresholdMs`, `ResultType` (STRING), `RowCount` (INT64 nullable), `SpilledBytes` (INT64), `Username`, `ConnectionId`, `DatabaseName`, `TransactionId` (all nullable; `TransactionId` is the identity `BEGIN TRANSACTION` returned), `SlowestStage` / `SlowestStageMs` (dominant per-stage attribution when the statement ran through any instrumented streaming operator; null + 0 otherwise), `SpillingStage` / `SpillingStageBytes` (dominant per-stage spill attribution; null + 0 when no stage spilled), `Mql` (canonical-printed statement text, capped at the 4,096-character observability bound, with credentials masked as in `[Mnemic].[ActiveQueries]`). Rows arrive in oldest-first order; paginate with `ORDER BY [At] DESC` for newest-first dashboards. The same events are also written as `LogLevel.Warning` structured-log lines under the `Mnemic.Mql.SlowQuery` category — this collection is the in-MQL sibling for operators who don't want to scrape the log sink. Visibility mirrors `LIST QUERIES` / `[Mnemic].[ActiveQueries]`: a non-admin reader sees only their own events (the `Mql` text carries inlined literals), and unattributed events are hidden; `UserAdmin` and in-process hosts see every user's events.
-
-`[Mnemic].[StatementStats]` is the PostgreSQL `pg_stat_statements` analogue: a running per-statement-*shape* execution aggregate. Returns **zero rows** unless `EngineOptions.StatementStatsCapacity` is set to a positive value (the aggregate is opt-in because, unlike the slow-query log, it tracks *every* statement, not just slow ones). Each row keys on a **fingerprint** — the statement's canonical text with every constant literal replaced by `?`, so `WHERE [id] = 5` and `WHERE [id] = 9` fold into one bucket `WHERE [id] = ?` (parameter references like `@id` and the structural `NULL` / `NOW` are preserved — they change the statement's meaning, not just a constant), and a credential such as a `PASSWORD` literal prints as `'***'`. Oversized fingerprints retain a readable prefix plus `…sha256:<digest>` of the complete normalised text, so shapes first differing beyond the display prefix avoid deterministic aliasing while the key stays within the 4,096-character observability bound. Columns: `Fingerprint` (STRING — that bounded normalised identity), `StatementType` (STRING — `Select`, `Insert`, … with the trailing `Node` stripped), `ExecutionCount` (INT64), `TotalElapsedMicros`, `MeanElapsedMicros`, `MinElapsedMicros`, `MaxElapsedMicros`, `StdDevElapsedMicros`, `P95ElapsedMicros` (all INT64 microseconds; p95 from a fixed log-bucketed latency histogram, exact below 10 µs and within about 12.2% value quantisation error above it across the INT64 domain), `TotalRows` (INT64 — summed result/affected rows), `FirstSeen` / `LastSeen` (DATETIMEOFFSET). The elapsed time is end-to-end and, for streaming results, measured post-drain (the work the engine actually did, not the pipeline-setup time). Running INT64 totals and counts saturate at their maximum rather than wrapping negative. Mean/standard deviation remain independent of a saturated total, and concurrent observations expose the minimum `FirstSeen` and maximum `LastSeen` rather than recorder lock order. At most `StatementStatsCapacity` distinct fingerprints are tracked; once full, new shapes are counted on the `mnemic.statement_stats.dropped` meter and otherwise ignored while existing buckets keep accumulating. Typical queries: the slowest shapes (`ORDER BY [MeanElapsedMicros] DESC`), or the highest-volume shapes (`ORDER BY [ExecutionCount] DESC`). Because buckets aggregate all users and carry no owner dimension, this view is `UserAdmin`-only: other users receive a correctly shaped zero-row result. In-process executors retain full visibility.
-
-`[Mnemic].[LockTimeoutsBySite]` is a virtual collection giving the per-site breakdown of the engine-wide `LOCK_TIMEOUT` counter. One row per bounded-wait lock site that has fired at least one timeout since engine open — healthy engines return **zero rows**, so it pairs with `[Mnemic].[Metrics].[LockTimeoutCount]` (the engine-wide sum) as a hotspot list rather than a full site enumeration. Columns: `SiteName` (STRING — the canonical lock-site label, e.g. `EngineCollection._commitFlushLock`, `EngineCollection._writeLock`, `DiskBPlusTree._structuralGate@<index>`), `Count` (INT64). Rows are returned in stable `SiteName` order. A site names the contended resource, not the operation that waited: every wait on one lock or gate — read or write, admission or drain, query or commit — reports the same `SiteName`. For a lock or gate acquisition that `SiteName` is also the resource's key in the engine's per-site lock-timeout overrides. A wait that spans several resources under one end-to-end budget, such as a backup start taking its gates, reports a held gate under the gate's own site unless the budget is configured shorter than the gate's deadline; a budget configured shorter, or one that runs out while the start waits for its applied prefix rather than a gate, reports the budget's site. With the default configuration a stalled holder of a backup gate is therefore reported as that gate, and an unresolved applied-prefix wait as `TransactionManager._backupPrefixDrain`. Drains that a structural publisher runs over already-admitted work are the exception to the override contract. They report the resource they wait on, but their budget is the engine's migration-drain timeout, so a per-site override keyed on that row does not change how long the drain waits; a statement or storage operation waiting to be admitted behind the same fence still uses the row's override. The exceptions are exactly these sites:
-
-- `MigrationDrainCoordinator.BeginMigrationDrain` — a migration entry's drain of the statements in flight when it began.
-- `MigrationDrainCoordinator.CatalogPublication` — a catalog publication's wait for a preceding publisher and its drain of admitted statements.
-- `MnemicEngine.CatalogPublicationReadAdmission` — the same publication's wait for a preceding publisher and its drain of admitted direct-storage operations (point reads, lazily consumed results, backup page reads).
-
-An engine-maintenance publication that waits without preempting statements drains both fences within at most a quarter of the shorter admission deadline of the two publication fences, so an override on a fence's site shortens it. The same per-site attribution rides the `Mnemic.Engine` meter as `mnemic.lock.timeouts` tagged by `site`. See [health.md](health.md) and the bounded-wait-locks design. Per-site process-lifetime counts and the cross-site sum saturate at `INT64` maximum rather than wrapping negative.
-
-`[Mnemic].[MigrationDrains]` reports the current per-engine migration drain. It returns zero rows when no migration is active and one row otherwise. Columns are `ActiveMigrationCount` (migrations sharing the drain), `BlockingActiveStatementCount` (distinct pre-entry statements still present in an active entry snapshot; post-entry statements are excluded), and `IsDraining`. The three values come from one coordinator snapshot, so a row never combines states observed at different instants. See [migrations.md](migrations.md).
-
-`[Mnemic].[Metrics].[DeadlocksDetected]` (INT64) is the engine-wide count of participating waits-for cycle detections that selected a victim since open; a cycle counts only once the detector confirmed that all its edges held at one instant. Selection uses the lowest current dirty-page count as a work proxy and requests the transient `DEADLOCK` error (see [errors.md](errors.md)); the lock timeout remains the liveness backstop. A commit takes its collections in one canonical order, so the count stays **zero** unless implicit statements that reuse their sessions' append pages also write each other's collections, as cross-writing `AFTER` triggers do: such a statement holds its own collection from before its work, outside that order. Each such cycle counts once, and its victim statement is retried, which counts in `RetriedDeadlocks`. It is zero when detection is disabled (`DeadlockDetectionIntervalMs = 0`). The same count rides the `Mnemic.Engine` meter as `mnemic.deadlocks` — the PostgreSQL `pg_stat_database.deadlocks` precedent.
-
-`[Mnemic].[Metrics].[RetriedConflicts]`, `[RetriedDeadlocks]`, `[RetriedLockTimeouts]` and `[RetriedOtherTransients]` (INT64) count since open the server-side retries: the attempts of work the server discarded and ran again on a caller's behalf, one per retry, by the code of the failure that ended the attempt — a write-write conflict (`TX_CONFLICT_FWW`, `TX_CONFLICT_SERIALIZABLE`) or a lost insert race (`UNIQUE_VIOLATION`), a deadlock victim (`DEADLOCK`), an expired lock wait (`LOCK_TIMEOUT`), and every other transient code — `WRITE_CONTENTION` from a nested retry that gave up, `STRUCTURAL_WRITE_UNAVAILABLE`, `CATALOG_PUBLICATION_RETRY`, `SCHEMA_GENERATION_CHANGED`, `FK_CASCADE_SOURCE_CHANGED`, `MIGRATION_CONFLICT`, `WAL_ARCHIVE_UNAVAILABLE`, or a nested statement's transient result, which counts by the code it carries. Every boundary that retries counts the same way: a statement outside an explicit transaction writes in an implicit one, which the engine retries up to eight times with a jittered pause before its client sees a failure ([transactions](transactions.md)); a standalone `UPSERT` re-probes its conflict target after losing its insert race and retries its transient failures within the same bound ([UPSERT](dml.md#insert--on-conflict-upsert)); a `DIAGRAM` statement retries its catalog work ([diagrams](diagrams.md#diagram-statements-stand-alone)); the server's authorization-audit batch retries its rows in a fresh master transaction, counted on the master database; a relational subscription retries its observation after a serializable conflict up to twice ([subscriptions](subscriptions.md)); and a server plugin's collection upsert retries a lost insert race. These totals and the server log, which records each retry at `Information` naming the boundary, the collection, the code and the attempt, are where that contention shows. The attempt that exhausts a budget is not counted: its work then fails, a statement with `WRITE_CONTENTION` or the failure it met. Background maintenance that defers its next pass after a transient failure retries on no caller's behalf and counts in none of them. The engine never retries a client's explicit transaction, so a conflict or deadlock victim in one reaches its caller and counts in none of them; `RetriedDeadlocks` therefore stays at or below `DeadlocksDetected`. The same retries ride the `Mnemic.Engine` meter as `mnemic.retries`, tagged by `cause` (`conflict`, `deadlock`, `lock_timeout`, `other`) and `collection`.
-
-### Schema / catalog introspection
-
-`[Mnemic].[Indexes]` lists ready catalog indexes across every collection — the PostgreSQL `pg_indexes` analogue. Columns: `CollectionName`, `IndexName`, `Kind` (`PrimaryKey` / `Temporal` / `Revision` / `Secondary` / `ArrayInverted`), `KeyFields` and `IncludeFields` (comma-joined dotted field paths, so they filter and sort as plain text), `IsUnique`, `IsPrimaryKey`, `IsTemporal`, `IsRevision`, `FilterText` (the partial-index `WHERE` predicate, nullable), `ExpireAfterTicks` (nullable INT64; zero is an absolute deadline, NULL has no expiry policy), and `RootPageId`.
-
-Automatic `IndexName` values are owner-local: `pk`, `temporal`, and `revision`. They remain unchanged when the owning collection is renamed or moved.
-
-`[Mnemic].[IndexBuilds]` returns one row per registered online CREATE or ALTER index build. Administrators and embedded operators can read it; non-admins receive the same schema with zero rows, before filtering or aggregation. Columns are `BuildId` (GUID, stable for that build), `CollectionName`, `IndexName`, `KeyFields` (comma-joined paths), `State`, `RowsScanned` / `RowsIndexed` (INT64), `TrackedPointers` / `TrackedPointerLimit` (INT32), and `OwnershipWaits` / `OwnershipWaitMs` (INT64).
-
-`State` is `Registered`, `Backfilling`, `Publishing`, or `Failed`. Rows disappear when registration retires, including after cancellation or failure; this is not a durable build history. `RowsScanned` counts live, nonempty slots visited before filtering. `RowsIndexed` counts rows inserted by the reconciled backfill, not array postings or concurrent dual writes. The counters do not describe the current index cardinality. Concurrent writes can change the scan population, so these observations do not provide an exact completion percentage or remaining row count. Reconciliation counters show distinct retained pointer claims and the configured capacity. `OwnershipWaits` counts the times the backfill waited for a transaction that still owned an index page a row needed, and `OwnershipWaitMs` the milliseconds spent in those waits, including one in progress, so a build parked behind an owner shows a growing value. A committed write gives its pages back before the backfill can meet them, so a nonzero count means a transaction kept a page past its own commit. Each wait lasts at most the lock-acquisition deadline of the `IndexMutationContext.TransactionOwnership` site; when that deadline expires, the build fails with `LOCK_TIMEOUT` ([online index build](indexes.md#online-index-build--with-online--on)). Each build's counters are captured together; different builds may be observed at different instants. Ordinary non-temporal MQL operators apply, and the result uses bounded snapshot storage.
-
-```mql
-FROM [Mnemic].[IndexBuilds]
-SELECT [CollectionName], [IndexName], [State], [RowsScanned], [RowsIndexed], [TrackedPointers], [TrackedPointerLimit];
-```
-
-`[Mnemic].[Constraints]` lists every collection-level constraint — the PostgreSQL `pg_constraint` analogue; a CHECK declared on an OBJECT or ARRAY OBJECT field is enforced but not listed here: the `Checks` of that field's `Fields` entry list it. Columns: `CollectionName`, `ConstraintType` (`PrimaryKey` / `Check` / `Unique` / `ForeignKey`), `ConstraintName` (nullable — anonymous CHECKs have no name), `Columns` (comma-joined target field path(s) where meaningful, nullable), and `Expression` (the CHECK predicate text, or an FK target description like `CategoryId -> [Shop].[Categories] (Cascade)`; nullable), and `DeclaredBy` (for a CHECK the collection inherits through `EXTENDS`, the type that declares it, which `ALTER TYPE` changes; null for the collection's own CHECKs and other constraints). Foreign keys also appear in the dedicated `[Mnemic].[ForeignKeys]` view.
-
-`[Mnemic].[ForeignKeys]` lists every foreign-key constraint. Columns: `SourceCollection`, `SourceField` (the dotted FK field path), `ReferencedCollection` (the target's current name, resolved from the identity the constraint stores), `OnRemove` (`Restrict` / `Cascade` / `SetNull`), `IsArray` (an array / collection FK), and `IsPinned` (a pinned `[id][revision]` FK).
-
-`[Mnemic].[CollectionStats]` is one row per collection combining catalog structure, the live document count, and the planner-statistics summary — the PostgreSQL `pg_stat_user_tables` / `pg_class` analogue. Columns: `Name`, `DocumentCount` (committed rows only), `IndexCount`, `FieldCount`, `SubTypeCount`, `CheckConstraintCount`, `ForeignKeyCount`, `IsTemporal`, `IsAutoIncrement`, `AnalyzedColumnCount`, `LastAnalyzedAt` (nullable), and `AvgRowWidthBytes` (nullable). `AnalyzedColumnCount` is 0 and `LastAnalyzedAt` / `AvgRowWidthBytes` are null until [`ANALYZE`](analyze.md) has run for the collection.
-
-`IsAutoIncrement` in `[Mnemic].[Collections]`, `[Mnemic].[CollectionStats]`, and `DESCRIBE COLLECTION` describes the declared primary key, including a nested primary-key path created through the raw engine API.
-
-### Server metadata
-
-`[Mnemic].[Capabilities]` is a key/value feature matrix — one row per advertised capability — reflecting the engine's effective configuration. Columns: `Name`, `Value`, `Category` (`Query` / `Storage` / `Transactions` / `Security` / `Observability` / `ResourcePressure` / `Plugins`). Rows include `IsolationLevel`, `MaxQueryParallelism`, `PageStore`, `DeadlockDetection`, `SlowQueryLog`, `SlowQueryRingCapacity`, `StatementStats` (whether `[Mnemic].[StatementStats]` collects), `AutoAnalyze`, `StatementTimeout`, `AdmissionController`, `Encryption`, `Plugins`, and `MaxInMemoryStreamingState`. `PageStore` names the page store the engine opened (`BufferPool` or `InMemory`), including one a `:memory:` path selected. `SlowQueryLog` reflects current engine default selection, independent of session overrides. `SlowQueryRingCapacity` reports retained history capacity, or zero before the ring is enabled. These two rows come from one coherent policy snapshot.
-
-`[Mnemic].[Version]` is a single row of server / engine build metadata — the PostgreSQL `version()` analogue. Columns: `Product` (`Mnemic`), `Version` (assembly version), `FormatVersion` (on-disk format version), `PageSize`, `Runtime` (.NET framework description), `Os`, `ProcessArchitecture`, and `AppliedCommitSequenceNumber` (the durability high-watermark).
-
-### Live operational state
-
-`[Mnemic].[Transactions]` lists every **explicit** in-flight transaction — the PostgreSQL `pg_stat_activity` (xact_start / state) analogue. Columns: `TransactionId` (the identity `BEGIN TRANSACTION` returned, which `JOIN TRANSACTION`, `TX_CONFLICT_SERIALIZABLE`, `[Mnemic].[Locks]` and `[Mnemic].[SlowQueries]` use too), `StartedAtUtc`, `IsolationLevel` (`Snapshot` / `Serializable`), `DirtyPageCount` (work done so far), and `TouchedCollectionCount`. Implicit single-statement transactions are deliberately **absent** (they are sub-millisecond and would flood the surface); the view is empty when no explicit transaction is open. An open migration is listed too, under the transaction its statements run in; that identity is no `JOIN TRANSACTION` handle. Engine-owned work that runs in a transaction of its own, such as a multi-row `UPDATE` outside `BEGIN TRANSACTION` or a relational subscription's observation, appears while it runs; a multi-row `INSERT` outside `BEGIN TRANSACTION` runs in the session's implicit transaction and does not. This global runtime view is `UserAdmin`-only; other users receive zero rows.
-
-`[Mnemic].[Locks]` is the participating lock view — a scoped PostgreSQL `pg_locks` analogue — built from the deadlock detector's waits-for bookkeeping. It is not a list of every engine latch. One row per granted hold or pending wait. Columns: `Resource` (the tracked resource key, e.g. `commitflush:42`), `TransactionId`, `Granted` (`true` = held, `false` = waiting), and `Cost` (victim-selection cost for a waiter, 0 for a hold). Commit-flush ownership participates: a commit's hold on the collections it publishes, the hold an implicit statement takes on a collection when it reuses its session's append page there, from before the statement's work through its commit, and the holds of a collection's chained implicit commits, each of which holds the collection's resource and its own apply resource (e.g. `commitflush:42:apply:<transaction>`, which the next chained commit waits on before it applies) from joining until it has applied. So do waits for a removal: a write whose unique key another transaction is deleting or moving waits on that transaction's `indexowner:<transaction>` resource, held on its behalf from the first such wait until it has committed or rolled back. So do waits for a page: a statement outside an explicit transaction that needs a data page another transaction is writing waits on that transaction's `pageowner:<transaction>` resource, held on its behalf from the first such wait until it has released its page claims. The view is therefore **empty** while no write is in flight. A granted row means the tracked resource is active; only `Granted = false` demonstrates contention. Empty when deadlock detection is disabled (`DeadlockDetectionIntervalMs = 0`). This global runtime view is `UserAdmin`-only; other users receive zero rows.
-
-`[Mnemic].[Sessions]` lists every live client connection — the PostgreSQL `pg_stat_activity` analogue at the connection grain (one row per connection; in-flight statements are `[Mnemic].[ActiveQueries]`). Columns: `ConnectionId`, `Username` (nullable), `DatabaseName` (nullable), `RemoteEndpoint` (nullable), `ConnectedAtUtc`, and `LastActivityUtc` (nullable). **Server-only** — the in-process (embedded) engine has no connection layer, so this view returns **zero rows** there, the same shape as `[Mnemic].[ActiveQueries]`. Over the server, non-admin users see only sessions attributed to their own username; unattributed/pre-authentication entries are hidden. `UserAdmin` sees all sessions.
-
-`[Mnemic].[Statistics]` is a real engine collection populated by [`ANALYZE`](analyze.md). One row per collection + scalar/compound/array-component population + path + optional exact partial-filter population. Columns: `Id` (GUID PK, derived from the collision-free length-framed identity), `CollectionId` (INT32 owner identity), `CollectionName` (resolved from the caller's catalog snapshot), `FieldPath`, `TotalCount`, `NullCount`, `DistinctCount`, `MinValue` (BYTES nullable, encoded), `MaxValue` (BYTES nullable, encoded), `LastAnalyzedAt`, `CollectionDocCountAtAnalyze`, required exact-v1 state `IsCompound`, `IsArrayComponent`, `CompoundCorrelationRatio`, `IsIncremental`, plus the nullable extended-statistics columns `HllSketch`, `Histogram`, `Mcv` (opaque encoder blobs), `PartialFilterText`, `LastAnalyzedWriteCsn`, and the cost-model page-packing inputs `AvgRowWidthBytes` (collection-level average document width) + `AvgKeyWidthBytes` (per-column average encoded-key width). `LastAnalyzedWriteCsn` is the gap-free commit cut covered by the row. `IsIncremental` distinguishes additive HLL/count state from an authoritative full-scan population. Read-only from userland — DDL on `[Mnemic].*` is rejected; the catalog is rebuilt only by `ANALYZE` or background auto-analyze.
-
-The `Fields` arrays on collection rows use a fixed-depth, non-polymorphic element schema. `FieldPath` encodes nesting using dots plus `[]` for array-element boundaries (`Address.City`, `Items[].Label`). `SubType` is null for base schema fields and holds the discriminator value for subtype extension fields. A subtype that declares no fields has no entry, so a polymorphic field's own entry lists every subtype in its `SubTypes`, as a collection row's `SubTypes` lists the collection's.
-
-```sql
--- List all collections with their nested Fields and SubTypes
-FROM [Mnemic].[Collections];
-
--- DESCRIBE a specific collection (returns one row with the Fields array)
-FROM [Mnemic].[Collections] WHERE [Name] = '[Shop].[Products]';
-DESCRIBE COLLECTION [Shop].[Products];
-
--- Migration history on this database
-FROM [Mnemic].[Migrations] ORDER BY [Level] ASC SELECT [Level], [Statements], [Timestamp];
-```
-
-## CreatedBy policy and collection participation
-
-`[Mnemic].[Collections]` and DESCRIBE expose `CreatedByEnabled` as BOOL. New collections default to FALSE. This is independent of temporal versioning.
-
-`[Mnemic].[CreatedBy]` is a read-only singleton captured from one consistent policy/catalog snapshot. A migration owner sees its provisional configuration; other sessions see committed configuration.
-
-| Field | Type | Meaning |
+| Column | Type | Meaning |
 |---|---|---|
-| `Mode` | STRING | `NONE`, `EXTERNAL`, or `COLLECTION` |
-| `MaxSize` | INT32? | External actor byte limit; otherwise NULL |
-| `ReferencedCollection` | STRING? | Current qualified actor collection name in COLLECTION mode |
-| `PrimaryKeyField` | STRING? | Actor primary-key path in COLLECTION mode |
-| `PrimaryKeyType` | STRING? | Native actor key type, such as `INT64`, `GUID`, or `BYTES` |
-| `Display` | STRING? | In COLLECTION mode, the canonical text of the policy's [display](maintenance.md#createdby-display) expression over one actor document, with current names; otherwise NULL |
-| `DisplayType` | STRING? | In EXTERNAL mode, the [display](maintenance.md#createdby-display) type of the actor bytes (`STRING`, `BYTES`, `INT8`, `INT16`, `INT32`, `INT64` or `GUID`); otherwise NULL |
+| `Enabled` | `BOOL` | Whether the database archives its WAL. |
+| `State` | `STRING` | `Disabled`, `Healthy`, `Degraded` while archiving fails, or `Blocked` while the database refuses writes for it. |
+| `DatabaseId` | `GUID` | The database the archive's history belongs to. |
+| `TimelineId` | `GUID` (nullable) | The archive timeline the database writes on. |
+| `ProviderScheme` | `STRING` (nullable) | The scheme of the archive's URI, such as `file`. |
+| `Compression` | `STRING` (nullable) | How the archive compresses segments: `None` or `ZstdFast`. |
+| `ArchiveIntervalSeconds` | `FLOAT64` (nullable) | How often the archive takes a cut, in seconds. |
+| `FailureTimeoutSeconds` | `FLOAT64` (nullable) | How long archiving may fail, or its coverage stand still, before the database refuses writes. |
+| `OperationTimeoutSeconds` | `FLOAT64` (nullable) | The bound on one request to the archive's store, in seconds. |
+| `LastSuccessAtUtc` | `DATETIME` (nullable) | When the archive last published a cut. |
+| `FirstFailureAtUtc` | `DATETIME` (nullable) | When the failures since that success began, and `NULL` while there are none. |
+| `FailureAgeSeconds` | `FLOAT64` (nullable) | How long those failures have lasted, in seconds. |
+| `LastFailureType` | `STRING` (nullable) | The code of the last failure, such as `IO_ERROR`, as the server's log names it ([errors](errors.md)). |
+| `ConsecutiveFailures` | `INT32` | The failed attempts since the last success. |
+| `PendingSegments`, `PendingBytes` | `INT64` | The WAL segments and bytes written that the archive does not hold yet. |
+| `CoveredEndLsn` | `STRING` (nullable) | Where the WAL the archive holds ends, as 16 hexadecimal digits. |
+| `LastPhysicalCommitCsn` | `INT64` | The commit sequence number of the last commit the archive holds. |
+| `LastPhysicalCommitUtc` | `DATETIME` (nullable) | The time of that commit. |
+| `CoveredThroughUtc` | `DATETIME` (nullable) | The moment up to which the archive holds every commit. |
+| `AchievedRecoveryLagSeconds` | `FLOAT64` (nullable) | How far `CoveredThroughUtc` trails the host's clock, in seconds: the span of recent commits that a restore from the archive would not hold now. |
+| `ImmutableCreateSupported`, `ConditionalReplaceSupported`, `DurableReadbackSupported`, `BoundedStreamingReadsSupported`, `FencedImmutableDeleteSupported` | `BOOL` | What its store can do. `FencedImmutableDeleteSupported` is `FALSE` for a write-once or object-locked store, which [`APPLY WAL ARCHIVE RETENTION`](maintenance.md#wal-archive-retention) never asks to delete. |
+| `ProtectionMode` | `STRING` (nullable) | `IntegrityOnly` or `AuthenticatedEncryption`: how the archive protects what it holds. |
+| `ProtectionAlgorithm`, `ProtectionKeyId` | `STRING` (nullable) | The protection's algorithm, and the id of the key it seals new segments under: after the archive key rotates, the key file's active key. |
+| `CutFenceConfigured`, `ParticipantConfigured` | `BOOL` | Whether a plugin takes part in the archive's cuts, and in point-in-time restores. |
+| `SupportedExtensionNamespaceCount` | `INT32` | The kinds of plugin record a point-in-time restore can apply, `0` without such a plugin. |
+| `ProgressGeneration` | `INT64` | The generation of the archive's progress record, which each publication raises. |
+| `RecoveryFloorGeneration` | `INT64` | The generation of the recovery floor that [retention](maintenance.md#wal-archive-retention) set. |
+| `EarliestAcceptedBaseLsn` | `STRING` (nullable) | The earliest base backup WAL end that floor accepts, as 16 hexadecimal digits, and `NULL` without a floor. |
+| `RetainedWalBytes` | `INT64` | The WAL the database keeps until the archive holds it. |
+| `RetainedWalHighWatermarkBytes`, `RetainedWalLowWatermarkBytes` | `INT64` | The kept WAL at which the database refuses writes, and the level it must fall to, with no failure standing, before it takes them again. |
+| `AdmissionHeadroomBytes` | `INT64` | How much more WAL the database can keep before it refuses writes: `RetainedWalHighWatermarkBytes − RetainedWalBytes`, and at least 0. |
+| `WriteBlocked` | `BOOL` | Whether the database refuses writes, with [`WAL_ARCHIVE_UNAVAILABLE`](errors.md#wal_archive_unavailable), until the archive catches up. |
+| `BlockReason` | `STRING` (nullable) | Why: `FailureTimeout` when archiving has failed for `FailureTimeoutSeconds`, `CoverageStall` when coverage has not moved for as long, or `Capacity` when the kept WAL reached its high watermark. |
+| `DecisionClockLeadSeconds` | `FLOAT64` | How far the last commit's time runs ahead of the host's clock: zero unless the host's clock stepped back, and otherwise how long the database's time, which [never goes backwards](temporal.md#the-databases-time-never-goes-backwards), holds still before the clock passes it. |
 
-```mql
-FROM [Mnemic].[CreatedBy];
-FROM [Mnemic].[Collections] SELECT [Name], [CreatedByEnabled];
-```
+Alert on `WriteBlocked = TRUE`, a falling `AdmissionHeadroomBytes`, a growing `PendingBytes`, or a lag that nears `FailureTimeoutSeconds`. Timeline and key ids stay in this row and the log, out of metric labels, so the metrics keep few series.
 
 ## Meta fields
 
-`[Meta].[CreatedAt]` records when the stored revision was authored. It is available on both standard and temporal collections. A write defaults to statement-pinned UTC `NOW`; INSERT and UPSERT can supply `CREATEDAT` to preserve an imported timestamp. It is distinct from original document creation, validity start, and commit time. See [creation timestamps](dml.md#createdat-creation-timestamps).
-
-A query without `SELECT`, and a `SELECT *` wildcard, append a virtual `Meta` object column to each row after the declared fields, containing slot metadata. An explicit SELECT list carries `Meta` only when it names it:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `Meta.ValidFrom` | DateTimeOffset? | When this document version became valid; NULL on a standard (non-temporal) collection |
-| `Meta.ValidTo` | DateTimeOffset? | When this document version was ended (null = current) |
-| `Meta.Revision` | Int64 | Document version number (monotonically increasing) |
-| `Meta.CreatedAt` | DateTimeOffset | UTC creation time of this authored revision, independently of validity |
-| `Meta.CreatedBy` | Bytes? | Exact opaque attribution bytes, in every policy; null when absent. Under the `COLLECTION` policy they are the actor's primary key in its binary form |
-| `Meta.Sealed` | Bool | Reversible identity-level workflow guard; always non-null |
-| `Meta.SchemaVersion` | Int32 | The collection schema version this document version was written with; always non-null |
-
-A plain `[Meta].[Revision]` item returns the whole `Meta` object, like any nested path, under the column name `Meta`; give it an alias to project the scalar member as its own column:
+Every row of a collection carries `Meta`, an object that describes the row's version: its revision, when it was written and by whom, and, in a temporal collection, when it is valid. You read its fields as `[Meta].[<field>]`, and never declare them.
 
 ```sql
--- Access Meta fields in queries: alias each member to get a scalar column
-FROM [HR].[Employees] SELECT [Name], [Meta].[Revision] AS [Revision], [Meta].[ValidFrom] AS [ValidFrom];
-
--- Filter by revision
-FROM [HR].[Employees] WHERE [Meta].[Revision] > 5;
-
--- Filter by validity start time
-FROM [Store].[Products] WHERE [Meta].[ValidFrom] > '2024-06-01T00:00:00Z';
-
--- Exact byte filters: parameters contain bytes; literals use base64
-FROM [Store].[Products] WHERE [Meta].[CreatedBy] = @actor;
-FROM [Store].[Products] WHERE [Meta].[CreatedBy] IN ('YWRtaW4=', 'cm9vdA==');
-
--- Find records protected from ordinary logical mutation
-FROM [Archive].[Records] WHERE [Meta].[Sealed] = TRUE;
-
--- Find documents that have been ended (temporal collections)
-FROM [HR].[Contracts] WHERE [Meta].[ValidTo] != NULL;
+FROM [Shop].[Prices] WHERE [Sku] = 'ELE-2001'
+SELECT [Price], [Meta].[ValidFrom] AS [From], [Meta].[ValidTo] AS [To];
 ```
 
-The `Meta` field is appended to implicit and wildcard projections automatically, and `SELECT * EXCLUDE ([Meta])` is `UNKNOWN_FIELD` because `Meta` is not a declared field. It is **not** included for internal UPDATE / DELETE queries, and is excluded from `DESCRIBE COLLECTION` output (it's virtual, not a schema field). `Meta.CreatedBy` preserves raw bytes even when they are not valid UTF-8. Equality and IN use exact byte identity; ORDER BY uses unsigned lexicographic byte order, as for any BYTES field. Range operators use that same byte order and never match NULL operands. Text operators require STRING. Unattributed metadata reads as NULL; NULL/empty actor inputs are rejected. Supply attribution through the [DML CREATEDBY clause](dml.md#createdby-attribution). For temporal collections `Meta.Sealed` is identity-level control metadata: an `AS OF` body read reports the seal state visible to the current transaction snapshot, rather than a historical per-version value.
+Returns:
 
-## See also
+| Price | From | To |
+|---|---|---|
+| 2490 | '2026-03-01T00:00:00Z' | NULL |
 
-- [Schema definition (DDL)](ddl.md) — `DESCRIBE COLLECTION`
-- [Maintenance](maintenance.md) — `SET CREATEDBY` configures the `Meta.CreatedBy` semantics
-- [Practical examples](examples.md#introspect-the-schema-via-system-virtual-collections)
+| Field | Type | Meaning |
+|---|---|---|
+| `[Meta].[ValidFrom]` | `DATETIME` (nullable) | When the version became valid, and `NULL` in a standard collection. |
+| `[Meta].[ValidTo]` | `DATETIME` (nullable) | When the version stopped being valid, and `NULL` for the current one. |
+| `[Meta].[Revision]` | `INT64` | The version's number, which rises with each write: the token [`EXPECTED REVISION`](dml.md) checks. |
+| `[Meta].[CreatedBy]` | `BYTES` (nullable) | The actor a write named, as bytes ([attribution](maintenance.md#set-createdby)), and `NULL` when none was recorded. |
+| `[Meta].[Sealed]` | `BOOL` | Whether the document is sealed against ordinary writes ([SEAL](dml.md)). |
+| `[Meta].[CreatedAt]` | `DATETIME` | When the version was written, in UTC: the statement's `NOW`, or the `CREATEDAT` an `INSERT` or `UPSERT` gave ([creation timestamps](dml.md#createdat-creation-timestamps)). It is neither when the document was first created nor when its version became valid. |
+| `[Meta].[SchemaVersion]` | `INT32` | The collection's schema version the version was written with. |
 
-## Detailed syntax and execution
-
-Array-component statistics reject postings for an empty source and individual MCV frequencies above the source row count. Different values can make their summed frequency exceed that count. Collection and namespace renames update statistics IDs in both the durable catalog and its cache.
-
-
-
-<a id="syntax-13-system-virtual-collections"></a>
-
-### System virtual collections
-
-Variable-cardinality `[Mnemic].*`, `LIST QUERIES`, and `[Mnemic].[Sessions]` snapshots are eager but memory-bounded. They retain buffered `Rows` below `MaxInMemoryStreamingState`; above it they use engine-admission-accounted, authenticated insertion-order spill and a cancellation-aware `RowsAsync` replay. Replay corruption or early termination never yields a successful partial snapshot and always retires the owned spill resources. Catalog-backed system snapshots and `DESCRIBE COLLECTION` are bound to one catalog-publication generation for the complete capture; concurrent catalog publication is observed wholly before or wholly after the result, never mixed between its name enumeration and encoded metadata rows.
-
-The table uses canonical spelling. System collection names resolve case-insensitively, remain read-only under every spelling, and represent current snapshots; `AS OF`, `IN BETWEEN`, and `LAST PER` are rejected on virtual sources.
-
-| Name | Source | Purpose |
-|------|--------|---------|
-| `[Mnemic].[Collections]` | catalog | every collection's schema and behavior, including `IsTemporal`, `SkipUnchangedUpdates` and the `BaseTypes` it extends; nested field rows include nullable `VectorDimensions`, `TypeName` and `DefaultValue` and an object field's `Checks`; `DocumentCount` reports committed rows only |
-| `[Mnemic].[Enums]` | catalog | every enum, with its `Id`, `Name`, `UnderlyingType` and `Values` |
-| `[Mnemic].[Types]` | catalog | every named composite type, with `Id`, `Name`, `FieldCount`, `BaseTypes` (ordered direct base names), its fields in the `[Mnemic].[Collections]` field-entry shape, and its `Checks` with the base type that declares each inherited one |
-| `[Mnemic].[Metrics]` | engine | runtime counters — `PageReads` counts completed page-manager copy-read observations (including checksum retries) plus successful verified zero-copy/optimistic acquisitions; `PageWrites` counts successful full-page accessor writes. Includes `LockTimeoutCount` (engine-wide `LOCK_TIMEOUT` sum), `DeadlocksDetected` (participating waits-for cycles that selected a lowest-dirty-page-count victim with the transient `DEADLOCK` error; 0 unless implicit statements cross-write each other's collections, and when `DeadlockDetectionIntervalMs = 0`; mirrors the `mnemic.deadlocks` meter), `RetriedConflicts`, `RetriedDeadlocks`, `RetriedLockTimeouts` and `RetriedOtherTransients` (attempts of server-side work the engine discarded and ran again on a caller's behalf, by the failure that ended them; mirror the `mnemic.retries` meter), and the buffer-pool residency counters `CacheHits`/`CacheMisses` (frame hit/miss), `BufferPoolEvictions` (clock-sweep victims — sustained climb = working set exceeds the pool's capacity, `BufferPoolBytes` or its share of the automatic budget), `BufferPoolWriteBacks`, `BufferPoolUnderPinWriteBacks` (all 0 under the in-memory store), the recovery-log publication counters and the page-logging counters (page-record bytes by encoding, `Checkpoints`, `WalPageImageCoverageDrops`) described under [virtual collections](#virtual-collections). |
-| `[Mnemic].[Migrations]` | real collection | migration history |
-| `[Mnemic].[Statistics]` | real collection | per-collection / per-field statistics populated by `ANALYZE`. Drives `EXPLAIN`'s `EstimatedRows` column and the cost-based planner's index-vs-scan decision. |
-| `[Mnemic].[Diagrams]` | real collection | the [database diagrams](diagrams.md) `CREATE DIAGRAM` stores, created by the first one: `Id`, `Name`, `Revision`, `Fields`, `Boxes` (each with its relation's current `Collection` name, `CollectionId` or `MaterializedViewId`, `X`, `Y`), `CreatedAt`, `LastAlteredAt`. Written only by the DIAGRAM statements and by the drop of a diagrammed relation. |
-| `[Mnemic].[Databases]` | internal | the server's registry of databases, kept in the master engine, which no MQL session reads (use `LIST DATABASE`) |
-| `[Mnemic].[ActiveQueries]` | runtime registry | in-flight queries — used by `LIST QUERIES` and `CANCEL QUERY`. `UserAdmin` sees all; other users see only their own attributed rows, with null attribution hidden. |
-| `[Mnemic].[Health]` | runtime registry | one row per faulted domain — `Domain`, `State` (`Degraded`/`Quarantined`), `Code`, `Resumable` (whether `ALTER ENGINE RESUME` can clear it), `ReadsAdmitted` (whether ordinary reads stay admitted while it stands), `Message`, `FirstObservedAtUtc`, `LastObservedAtUtc`. Empty on a healthy engine. Quarantine normally refuses every ordinary read and mutation; only a direct health query, rollback/abort/cancel/resume controls, and verified `RESTORE FROM '<backup>' VERIFY` staging remain. A lone `WAL_FLUSH_FAILED` retains bounded query/metadata/integrity reads while refusing mutation, backup, and subscription registration; any coexisting quarantine closes reads. Recovery-required `COMMIT_APPLY_FAILED_AFTER_MARKER`, `IMPLICIT_ROLLBACK_CLEANUP_FAILED`, `ROLLBACK_CLEANUP_FAILED`, `CATALOG_PUBLICATION_FAILED_AFTER_COMMIT`, `REBUILD_INCOMPLETE`, `REBUILD_REPEATED_FAILURE`, `WAL_WRITE_FAILED`, `WAL_FLUSH_FAILED`, and `PLUGIN_RECOVERY_REQUIRED` cannot be resumed and require reopen recovery; their rows read `Resumable = FALSE`. See [health.md](health.md). |
-| `[Mnemic].[ErrorCatalog]` | static registry | one row per registered stable error code — `Class` (`User`/`Transient`/`Conflict`/`Cancellation`/`Validation`/`ResourcePressure`/`StructuralCorruption`/`ContractViolation`/`PluginFault`/`Internal`), `Code`, `Description`. Every error result carries its condition's pair; only an exception no classifier branch maps reports the cataloged `Internal / UNCLASSIFIED` fallback, which must not be mistaken for a stable identity for the original condition. Never infer retry policy from message text. Integrity descriptions distinguish startup refusal from live quarantine: a live structural report normally refuses ordinary MQL even when its diagnostic domain is narrow; the lone `WAL_FLUSH_FAILED` read exception is described by `[Mnemic].[Health]`, while `PAGE0_CHECKSUM` occurs before a health row exists. `HOOK_AFTERCOMMIT_FAILED` names a callback after provider acknowledgement of a committed outcome; `HOOK_AFTERROLLBACK_FAILED` names plugin-side divergence after the non-commit outcome was already selected. `POST_COMMIT_CALLBACK_FAILED` and `HOOK_POSTCOMMITCALLBACK_FAILED` also name committed-outcome failures, but only the ordinary aggregate is held through the implicit provider-acknowledgement wait. None of these codes turns the process-memory provider into a cross-process durable store. Includes carrier codes `User / PROTOCOL_VERSION_UNSUPPORTED`, `ResourcePressure / REQUEST_QUEUE_FULL` (refused before execution), and the generic server handling fallback `Internal / INTERNAL_ERROR`; the latter carries no safe retry guarantee. Ordinary statement mistakes report `User` codes such as `SYNTAX_ERROR`, `UNKNOWN_FIELD`, `TYPE_MISMATCH`, and `INVALID_VALUE`, listed in [errors.md](errors.md). Includes health-only signals such as ResourcePressure `ADMISSION_PRESSURE`, which is not a thrown statement error. Constant for the lifetime of the engine. See [errors.md](errors.md). |
-| `[Mnemic].[Keywords]` | parser | every word MQL reads as a keyword (`Word`), reserved or contextual (`IsReserved`), loaded plugins' declared words included, for editors that highlight MQL |
-| `[Mnemic].[Functions]` | function registry, window contract | every scalar function resolvable now, plugins' included, and every window function, with `Kind`, `MinArguments` and `MaxArguments` |
-| `[Mnemic].[LockTimeoutsBySite]` | engine | per-site breakdown of the engine-wide `LOCK_TIMEOUT` counter — `SiteName`, `Count`. One row per bounded-wait lock site that has timed out at least once; empty on a healthy engine. Per-site lifetime counts and the cross-site sum saturate at `INT64` maximum. Pairs with `[Mnemic].[Metrics].[LockTimeoutCount]`. |
-| `[Mnemic].[MigrationDrains]` | engine | current migration-drain state. Empty with no active migration; otherwise one coherent row with `ActiveMigrationCount`, distinct pre-entry `BlockingActiveStatementCount` (post-entry statements excluded), and `IsDraining`. |
-| `[Mnemic].[SlowQueries]` | bounded ring buffer | recent slow-query events when host options or `ALTER ENGINE SET SLOWQUERY` enable history. Columns: `At`, `StatementType`, `ElapsedMs`, `ThresholdMs`, `ResultType`, `RowCount` (nullable), `SpilledBytes`, `Username`/`ConnectionId`/`DatabaseName`/`TransactionId` (all nullable), `SlowestStage` + `SlowestStageMs`, `SpillingStage` + `SpillingStageBytes`, `Mql` (canonical text bounded to 4,096 characters). Initially capped at `EngineOptions.SlowQueryRingCapacity` (default 1024); durable configuration overrides it. Overflow and resizing keep newest events. `Threshold = NONE` preserves history, including session-selected events; reopening clears events. Returns zero rows before history is enabled. Visibility mirrors `LIST QUERIES`: non-admin readers see only their own attributed events; null-attribution rows fail closed. Same events also emit as `LogLevel.Warning` under category `Mnemic.Mql.SlowQuery`. See [system-collections.md](system-collections.md). |
-| `[Mnemic].[StatementStats]` | per-fingerprint aggregate | running per-statement-shape execution stats (PG `pg_stat_statements`) when `EngineOptions.StatementStatsCapacity` is set. Keyed by **fingerprint** = canonical text with constant literals replaced by `?` (so `WHERE [id] = 5` / `= 9` fold into `WHERE [id] = ?`; `@param`, `NULL`, `NOW` preserved). Oversized keys keep a readable prefix plus `…sha256:<digest>` of the complete normalised text, avoiding deterministic prefix aliasing within the bounded key. Columns: `Fingerprint`, `StatementType`, `ExecutionCount`, `TotalElapsedMicros`, `MeanElapsedMicros`, `MinElapsedMicros`, `MaxElapsedMicros`, `StdDevElapsedMicros`, `P95ElapsedMicros` (µs; fixed log-bucketed histogram, exact below 10 µs and about 12.2% value error above it across INT64), `TotalRows`, `FirstSeen`, `LastSeen`. Fixed-width totals/counts saturate instead of wrapping negative; mean/stddev remain valid independently of a saturated total, while `FirstSeen`/`LastSeen` are timestamp min/max under concurrency. Tracks **every** statement (not just slow ones) so it is opt-in. At most `StatementStatsCapacity` distinct fingerprints; overflow counted on `mnemic.statement_stats.dropped`. Returns **zero rows** when unset, and is `UserAdmin`-only because the global buckets have no owner dimension. See [system-collections.md](system-collections.md). |
-| `[Mnemic].[IndexBuilds]` | runtime registry | active online CREATE/ALTER builds; admin/embedded visibility, schema-correct empty for non-admins. `BuildId` GUID, `CollectionName`, `IndexName`, `KeyFields`, `State` (`Registered`/`Backfilling`/`Publishing`/`Failed`), `RowsScanned`/`RowsIndexed` INT64, `TrackedPointers`/`TrackedPointerLimit` INT32, `OwnershipWaits`/`OwnershipWaitMs` INT64 (backfill waits for a transaction still owning an index page, and their time including a wait in progress). Scanned counts live nonempty slots before filtering; indexed counts reconciled baseline rows, not postings or concurrent writes. Rows retire on success, cancellation, or failure. Per-build coherent counters, bounded snapshots, no temporal history or exact percent/remaining-row contract. |
-| `[Mnemic].[Indexes]` | catalog | one row per ready catalog index per collection (PG `pg_indexes`). `CollectionName`, `IndexName`, `Kind` (`PrimaryKey`/`Temporal`/`Revision`/`Secondary`/`ArrayInverted`), `KeyFields` + `IncludeFields` (comma-joined dotted paths), `IsUnique`, `IsPrimaryKey`, `IsTemporal`, `IsRevision`, `FilterText` (partial-index predicate, nullable), `ExpireAfterTicks` (nullable INT64 lifetime; zero means absolute expiry), `RootPageId`. |
-| `[Mnemic].[Constraints]` | catalog | one row per constraint (PG `pg_constraint`). `CollectionName`, `ConstraintType` (`PrimaryKey`/`Check`/`Unique`/`ForeignKey`), `ConstraintName` (nullable — anonymous CHECKs), `Columns` (nullable), `Expression` (CHECK text or FK target description, nullable), `DeclaredBy` (the type an inherited CHECK belongs to, nullable). |
-| `[Mnemic].[ForeignKeys]` | catalog | one row per FK. `SourceCollection`, `SourceField`, `ReferencedCollection`, `OnRemove` (`Restrict`/`Cascade`/`SetNull`), `IsArray`, `IsPinned`. |
-| `[Mnemic].[CollectionStats]` | catalog + stats | one row per collection (PG `pg_stat_user_tables`). `Name`, `DocumentCount` (committed rows only), `IndexCount`, `FieldCount`, `SubTypeCount`, `CheckConstraintCount`, `ForeignKeyCount`, `IsTemporal`, `IsAutoIncrement`, `AnalyzedColumnCount`, `LastAnalyzedAt` (nullable), `AvgRowWidthBytes` (nullable). Analyze columns are null/0 until `ANALYZE` has run. |
-| `[Mnemic].[Capabilities]` | engine | key/value feature matrix (one row per capability). `Name`, `Value`, `Category`. Reflects effective config: isolation level, parallelism, page-store backend, slow-query / deadlock / auto-analyze toggles, admission controller, authenticated-encryption state, plugin count. |
-| `[Mnemic].[Version]` | engine | single row of build metadata (PG `version()`). `Product`, `Version`, `FormatVersion`, `PageSize`, `Runtime`, `Os`, `ProcessArchitecture`, `AppliedCommitSequenceNumber`. |
-| `[Mnemic].[Transactions]` | runtime | one row per **explicit** in-flight transaction (PG `pg_stat_activity`). `TransactionId`, `StartedAtUtc`, `IsolationLevel`, `DirtyPageCount`, `TouchedCollectionCount`. Implicit single-statement transactions are absent; empty when no explicit transaction is open. Global state: `UserAdmin`-only; other users receive zero rows. |
-| `[Mnemic].[Locks]` | runtime | participating lock view (a scoped PG `pg_locks` analogue) from the deadlock detector's hold/wait bookkeeping; it does not include every engine latch. `Resource`, `TransactionId`, `Granted`, `Cost`. Only commit-flush ownership participates — a commit's collections, and the collection whose append page an implicit statement reuses, held from before its work through its commit — so it is **empty** while no write is in flight. A granted row means active tracked ownership; only `Granted = false` demonstrates contention. Global state: `UserAdmin`-only; other users receive zero rows. |
-| `[Mnemic].[Sessions]` | runtime registry | one row per live client connection (PG `pg_stat_activity` at connection grain). `ConnectionId`, `Username`, `DatabaseName`, `RemoteEndpoint`, `ConnectedAtUtc`, `LastActivityUtc`. **Server-only** — returns zero rows on the in-process engine (no connection layer). Non-admins see only their own attributed sessions; unattributed rows fail closed. |
-| `[Mnemic].[WalArchive]` | engine | WAL archiving and point-in-time-recovery coverage, one row whether or not archiving is enabled ([WalArchive](#mnemicwalarchive)). |
-| `[Mnemic].[CreatedBy]` | catalog | the database's CreatedBy attribution policy, one row: `Mode`, `MaxSize`, `ReferencedCollection`, `PrimaryKeyField`, `PrimaryKeyType`, `Display`, `DisplayType` ([CreatedBy policy](#createdby-policy-and-collection-participation)). |
-
-All process-lifetime totals in `[Mnemic].[Metrics]`, including sums across independently owned index trees, saturate at `INT64` maximum rather than wrapping negative.
-
-DDL inside the `[Mnemic]` / `[Mnemic.*]` namespace is rejected. A separate hidden namespace `[Mnemic.Plugin.<id>.*]`, `<id>` the plugin's UUID in its lowercase hyphenated form, is reserved for plugins; userland MQL cannot read or write it. Auth tables (`[Mnemic.Plugin.Auth.Users]`, `[Mnemic.Plugin.Auth.Roles]`, `[Mnemic.Plugin.Auth.RoleAssignments]`, `[Mnemic.Plugin.Auth.RolePermissions]`, `[Mnemic.Plugin.Auth.AuthorizationAudit]`) are also engine-internal hidden collections — accessed only through the dedicated `CREATE/ALTER/DROP USER`, `CREATE/DROP ROLE`, `GRANT`/`REVOKE`, and `LIST USERS/ROLES/GRANTS/AUDIT` statements.
-
-See [`system-collections.md`](system-collections.md).
-
-<a id="syntax-meta-fields-on-every-row-backed-result"></a>
-
-### Meta fields on every row-backed result
-
-Every row of an implicit or wildcard projection, and an explicit `[Meta]` item or DML `RETURNING [Meta].[...]` projection, carries an automatically-populated `Meta` object with seven virtual sub-fields. They're queryable via the dotted path `[Meta].[<sub>]`:
-
-| Path | Type | Meaning |
-|------|------|---------|
-| `[Meta].[ValidFrom]` | `DATETIME?` | When this version became valid; `NULL` on a standard (non-temporal) collection. |
-| `[Meta].[ValidTo]` | `DATETIME?` | When the version was ended; `NULL` for the current version. |
-| `[Meta].[Revision]` | `INT64` | Monotonically-increasing version number — the optimistic-concurrency token. |
-| `[Meta].[CreatedAt]` | `DATETIME` | UTC creation time of this authored revision; non-null. |
-| `[Meta].[CreatedBy]` | `BYTES?` | Exact opaque attribution bytes in every policy; null when absent. |
-| `[Meta].[Sealed]` | `BOOL` | Reversible identity-level workflow guard; always non-null. |
-| `[Meta].[SchemaVersion]` | `INT32` | The collection schema version this version was written with; always non-null. |
-
-`Meta` is implicit — you don't declare it in `WITH SCHEMA`. Use it in `WHERE`, `ORDER BY`, `SELECT`, `EXPECTED REVISION`, grouping keys, and aggregate arguments. A JOIN exposes only its outer row's Meta; inner Meta must be projected through a CTE first. Aggregated result rows themselves have no implicit `Meta` (the row no longer corresponds to a single version). `[Meta].[Revision]` compares exactly like an `INT64` field: fractional, numeric-text, and out-of-range whole-number operands give the same rows in `WHERE`, `IN` lists, and `CASE`, and an ordered comparison with a whole number outside the `INT64` range is refused with `RANGE_LITERAL_OUT_OF_SIGNED_RANGE` in each of them.
-
-The underlying value is opaque metadata. The internal (`COLLECTION`) policy stores the actor's primary key in its binary form, so binary `INT8`, `INT16`, `INT32`, `INT64`, and `GUID` identities do not have a canonical string rendering here: an `INT64` key is its 8 little-endian bytes, so actor `7` reads back as the BYTES value whose Base64 literal is `'BwAAAAAAAAA='`. DML `CREATEDBY` supplies the actor; `Meta.CreatedBy` preserves its exact encoded bytes. For temporal reads, `Meta.Sealed` is current control metadata in the transaction snapshot, not a historical property of the selected body version.
+A query without `SELECT`, and `SELECT *`, add `Meta` after the declared fields, in this order ([Meta on the wire](../Protocol/rows.md#meta)). An explicit `SELECT` list carries it only when it names it. A bare `[Meta].[Revision]` in a `SELECT` returns the whole `Meta` object, as any nested path does, under the column name `Meta`: give it an alias, as above, to return the field as a column of its own.
 
 ```sql
-FROM [HR].[Employees] SELECT [Name], [Meta].[Revision] AS [Revision], [Meta].[ValidFrom] AS [ValidFrom];
-FROM [HR].[Employees] WHERE [Meta].[ValidFrom] > '2024-06-01';
-FROM [Archive].[Records] WHERE [Meta].[Sealed] = TRUE;
-UPDATE [App].[Items] SET (...) WHERE [Id] = @id EXPECTED REVISION @rev RETURNING [Meta].[Revision];
+FROM [Shop].[Prices] AS OF '2026-02-01T00:00:00Z'
+WHERE [Meta].[ValidTo] IS NOT NULL
+ORDER BY [Sku]
+SELECT [Sku], [Price];
 ```
 
-## Usage pitfalls
+Returns:
 
+| Sku | Price |
+|---|---|
+| 'CMP-1102' | 790 |
+| 'ELE-2001' | 2690 |
+
+### Rules
+
+- Use `Meta` in `WHERE`, `ORDER BY`, `SELECT`, `EXPECTED REVISION`, grouping keys and aggregate arguments.
+- `[Meta].[Revision]` compares as an `INT64` field does, and an ordered comparison with a whole number outside the `INT64` range fails with [`RANGE_LITERAL_OUT_OF_SIGNED_RANGE`](errors.md#range_literal_out_of_signed_range).
+- `[Meta].[CreatedBy]` keeps the bytes as they are, valid UTF-8 or not. Equality and `IN` compare them byte for byte, `ORDER BY` and ranges compare them as unsigned bytes, and text operators do not take them. Compare it with a bound byte parameter, or with a Base64 literal such as `'BwAAAAAAAAA='`. A `COLLECTION` policy stores the actor's primary key in its binary form: an `INT64` key is its 8 little-endian bytes, so actor `7` reads back as `'BwAAAAAAAAA='`.
+- `[Meta].[Sealed]` belongs to the document, not to one version: an `AS OF` read reports the seal as the snapshot of its transaction sees it, a snapshot every engine reads by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- A join carries only the outer row's `Meta`. Project an inner row's `Meta` through a `WITH` query first.
+- A row of an aggregation has no `Meta`, since it stands for no single version.
+- `SELECT * EXCLUDE ([Meta])` fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), since `Meta` is no declared field. `DESCRIBE COLLECTION` does not list it.
+- `RETURNING [Meta].[Revision]` returns the version a write made ([RETURNING](dml.md#returning)).
+
+## Common mistakes
 
 <a id="pitfall-mnemic-namespace-is-reserved"></a>
 
-### `Mnemic` namespace is reserved
-
-DDL on `[Mnemic]` or `[Mnemic.*]` collections is blocked. The virtual system collections are read-only via SELECT. The engine persists its `ALTER ENGINE SET ADMISSION`, `ALTER ENGINE SET SLOWQUERY` and `SET CREATEDBY` configuration in internal `[Mnemic.Configuration]` collections (`Admission`, `SlowQuery` and `CreatedBy`); they are storage, not a query surface: change them only through those statements, and read the effective configuration through `[Mnemic].[Capabilities]` and `[Mnemic].[CreatedBy]`.
+**Changing a setting by writing to a `[Mnemic.Configuration]` collection.** The engine keeps `ALTER ENGINE SET ADMISSION`, `ALTER ENGINE SET SLOWQUERY` and `SET CREATEDBY` there, but those collections are storage, not something to query or write. Change them only with those statements, and read what is in force from `[Mnemic].[Capabilities]` and `[Mnemic].[CreatedBy]`.
 
 <a id="pitfall-large-system-snapshots-can-use-rowsasync"></a>
 
-### Large system snapshots can use `RowsAsync`
+**Leaving a large system result unread.** A large result of `[Mnemic].[Collections]`, `LIST QUERIES` or `[Mnemic].[Sessions]` streams, as a large query's rows do. Read it to the end or close it, as any result ([what a cancelled statement returns](cancellation.md#what-a-cancelled-statement-returns)).
 
-Variable-cardinality `[Mnemic].*`, `LIST QUERIES`, and Sessions snapshots stay buffered below `MaxInMemoryStreamingState` but spill above it. Consumers must drain or dispose the returned async enumerator exactly as for ordinary streamed queries. This is an ownership detail only: capture stays eager and the logical snapshot/order is unchanged.
+**Expecting history from a virtual collection.** `AS OF` on `[Mnemic].[Health]` or any virtual collection fails with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type). A virtual collection holds only the present.
+
+## See also
+
+- [Collections and fields](ddl.md) — `DESCRIBE COLLECTION` and the schema these rows describe
+- [Engine health](health.md) — `[Mnemic].[Health]` and what a fault refuses
+- [Planner statistics](analyze.md) — `[Mnemic].[Statistics]` and `ANALYZE`
+- [Backup and maintenance](maintenance.md) — `SET CREATEDBY`, which `Meta.CreatedBy` follows
+- [Recipes](examples.md#introspect-the-schema-via-system-virtual-collections) — reading the schema from these collections

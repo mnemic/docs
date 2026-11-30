@@ -1,225 +1,309 @@
-# Common Table Expressions — WITH and WITH RECURSIVE
+# WITH queries
 
-> **In this section** — non-recursive CTEs, multiple CTEs, recursive CTEs for hierarchies and graphs, depth-guard patterns.
+Name a query with `WITH` and read it as a relation, or walk a hierarchy with `WITH RECURSIVE`.
 
-CTEs define named subqueries for use in a main query. CTE names use bracket syntax `[Name]`. One `WITH` block accepts at most 9,362 CTE definitions, the largest count representable under the statement token limit. Parsed text and direct programmatic AST execution enforce the same boundary. The bound counts written definitions only: the views a statement reads, which are expanded into definitions beside them, do not count, however long a chain of views is.
-
-## Non-recursive CTE
+A `WITH` query, a common table expression (CTE), is a named query that the main query reads as it reads a collection, so a long query reads in steps. The examples on this page run on the [sample database](sample-database.md):
 
 ```sql
-WITH [ActiveProducts] AS (
-    FROM [Shop].[Products] WHERE [Active] = TRUE
+WITH [Paid] AS (
+  FROM [Shop].[Orders]
+  WHERE [Status] >= 2
 )
-FROM [ActiveProducts] [p]
-JOIN [Shop].[Categories] [c] ON [p].[CategoryId] = [c].[Id];
+FROM [Paid] [p]
+JOIN [Shop].[Customers] [c] ON [p].[CustomerId] = [c].[Id]
+ORDER BY [p].[PlacedAt]
+SELECT [c].[Name] AS [Name], [p].[PlacedAt] AS [PlacedAt];
 ```
 
-## Multiple CTEs
+Returns:
 
-Comma-separated:
+| Name | PlacedAt |
+|---|---|
+| 'Ada Lindqvist' | '2026-03-02T09:15:00Z' |
+| 'Bruno Costa' | '2026-03-10T14:40:00Z' |
+| 'Ada Lindqvist' | '2026-03-18T08:05:00Z' |
+
+The recursive examples walk a tree of categories. This page's examples also need:
 
 ```sql
-WITH [Expensive] AS (
-    FROM [Shop].[Products] WHERE [Price] > 100
-),
-[TechCats] AS (
-    FROM [Shop].[Categories] WHERE [CatName] = 'Tech'
-)
-FROM [Expensive] [e]
-JOIN [TechCats] [t] ON [e].[CategoryId] = [t].[Id];
+BEGIN MIGRATION 1;
+CREATE COLLECTION [Shop].[Categories] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY,
+  [Name] STRING NOT NULL,
+  [ParentId] INT32 NULLABLE REFERENCES [Shop].[Categories]
+);
+COMMIT MIGRATION;
+
+INSERT INTO [Shop].[Categories] (
+  ([Id]: 1, [Name]: 'All'),
+  ([Id]: 2, [Name]: 'Electronics', [ParentId]: 1),
+  ([Id]: 3, [Name]: 'Computer accessories', [ParentId]: 2),
+  ([Id]: 4, [Name]: 'Audio', [ParentId]: 2),
+  ([Id]: 5, [Name]: 'Home', [ParentId]: 1)
+);
 ```
 
-## Recursive CTE
+<a id="syntax-ctes"></a>
+<a id="non-recursive-cte"></a>
+<a id="multiple-ctes"></a>
+<a id="cascading-ctes"></a>
 
-For tree traversal, hierarchies, and bill-of-materials:
+## WITH
 
-```sql
-WITH RECURSIVE [OrgTree] AS (
-    FROM [Org].[Employees] WHERE [ManagerId] = NULL
-    UNION ALL
-    FROM [Org].[Employees] [e]
-    JOIN [OrgTree] [t] ON [e].[ManagerId] = [t].[Id]
-)
-FROM [OrgTree] SELECT [Id], [Name], [ManagerId];
+`WITH` defines one or more named queries before the main query.
+
+```
+WITH <name> AS (<query>) [, <name> AS (<query>) ...]
+<query>
 ```
 
-The recursive member must JOIN back to the CTE name and may JOIN other relations; a member without that self-join is `INVALID_STATEMENT`, and a seed whose projection omits the field the self-join reads from the CTE is `UNKNOWN_FIELD`. Static `EXPLAIN` and schema discovery report the same errors. Every JOIN key must satisfy ordinary JOIN compatibility: matching scalar equality domains, compatible numeric types, or a STRING and a number, which join on the number's canonical text; Object and Array keys are invalid. These checks apply before expansion, including when the seed is empty or contains only NULL keys, and during static `EXPLAIN`. Additional joins consume the current frontier as a bounded relation, so they may filter or project parent fields. When the seed uses a projecting `SELECT`, the recursive rows are reshaped to that seed schema, so every field the seed projects must also be producible by the recursive member. The member's plain items are columns named by their path's leaf, as the same items spelled with `AS` are, whether the member reads only the frontier's keys or its full rows: `SELECT [n].[Id], [n].[PreviousId], [p].[Ref]` publishes `Id`, `PreviousId` and `Ref`, `[n].[Detail].[Code]` publishes `Code`, and two items with one leaf are a duplicate output name (`DUPLICATE_NAME`). The seed is an ordinary query, so a JOIN seed whose `SELECT` lists only plain fields, or that has no `SELECT` list, publishes the nested `outer`/`inner` columns ([JOIN](queries.md#join)), and so does a member with an unqualified `SELECT *` that reads its full frontier; such a seed lacks the join key (`UNKNOWN_FIELD`) and such a member the seed's columns (`TYPE_MISMATCH`), and the diagnostic names that nested shape: name the columns with `AS`. Compatible names are not enough: scalar widths, vector dimensions, nested Object/Array shape, enum/type identity, reference targets, and pinned-reference layout must also match, because every emitted row is decoded through the seed schema. A seed whose output keeps a polymorphic relation's envelope (a select-less seed over a polymorphic collection) publishes that polymorphic shape for the whole expansion, and the member must share it: the same discriminator, the same subtype names and every subtype's extension layout; otherwise the statement is `TYPE_MISMATCH`. Only a member that reads just the frontier's keys keeps its rows' envelope (one without a `SELECT`, or with `SELECT *`); a member that reads its full frontier emits flat rows (the seed's columns when it has no `SELECT`) and shares none. Such a seed keeps its subtype fields inside the envelope, not as output columns, so the self-join cannot read one from the frontier (`UNKNOWN_FIELD`; project it in the seed instead). A seed projection that keeps no envelope publishes none, and a select-less member over a polymorphic collection projects the seed's columns from its rows at every level, a subtype's extension fields included (NULL for a row of a subtype without the field), whether it reads only the frontier's keys or its full rows, while a member with its own `SELECT` produces the columns that projection emits. These output checks also apply when the seed is empty or contains only NULL join keys, without executing the recursive member, and are the checks every level's rows meet. Nullability is directional: a nullable seed output may accept a non-null recursive field. A frontier JOIN's conservative nullable metadata can be narrowed only after every emitted row is checked against the non-null seed contract; an actual NULL fails before result publication. Numeric widths are not implicitly converted; project an explicitly layout-compatible value on both sides.
-
-The recursive member is a complete query at every level. Its `WHERE`, `SELECT`, computed/window projections, `GROUP BY`, `HAVING`, `ORDER BY`, `SKIP`, and `LIMIT` remain active; the self-reference reads the current frontier (a key-only membership plan is used when sufficient). Thus an `ORDER BY … LIMIT …` in the recursive member selects that many rows independently at each level, rather than being discarded or applied once to the final expansion.
-
-The seed query (before `UNION ALL`) runs first, then the recursive member runs level by level until no new rows are found or the **maximum depth (100 levels)** is reached. Cycle detection follows normal MQL equality for the join key: strings are case-insensitive, decimal scale is insignificant, floating-point values use the engine total order, and DATETIME values compare by UTC instant. An empty `BYTES` value is a valid frontier key distinct from `NULL`. Numeric frontier matching retains each key's stored kind and exact value at every level, including spilled frontiers. For example, `FLOAT32 0.1` matches its exactly widened `FLOAT64` value `0.10000000149011612`, but does not match `FLOAT64 0.1`, regardless of whether the recursive plan retains full parent rows. Depth-tracking is not synthesised — if you need a per-row depth value (e.g. `[Level]`), the schema must carry it as a real field. If the hierarchy is deeper than 100 levels, the statement returns an error instead of exposing an incomplete prefix. Restrict the recursion with a `WHERE` clause against a stored field that bounds traversal (e.g. `[Tier] < 5`) when the graph may exceed the cap. To generate rows rather than walk stored ones (a calendar of days or months, a range of integers) use a [`SERIES`](queries.md#series) source, which needs no recursion, no join back to a collection and no depth cap.
-
-## Aliases in the main query
-
-Reference the CTE with an alias and use bracketed field paths:
+A definition may read the definitions before it, and the main query may join them with collections:
 
 ```sql
-WITH [RecentSales] AS (
-    FROM [Shop].[Orders] WHERE [PlacedAt] > '2024-01-01T00:00:00Z'
-)
-FROM [RecentSales] [r]
-WHERE [r].[Status] = 'shipped'
-ORDER BY [r].[Total] DESC
-SELECT [r].[Id], [r].[Total], [r].[CustomerId];
+WITH [Paid] AS (FROM [Shop].[Orders] WHERE [Status] >= 2),
+     [PaidLines] AS (
+       FROM [Shop].[Lines] [l]
+       JOIN [Paid] [p] ON [l].[OrderId] = [p].[Id]
+       SELECT [l].[Sku] AS [Sku], [l].[Quantity] AS [Quantity]
+     )
+FROM [PaidLines]
+GROUP BY [Sku]
+ORDER BY [Sku]
+SELECT [Sku], SUM([Quantity]) AS [Units];
 ```
 
-Without an alias, the CTE name is the reference's qualifier, exactly as if it were written as an alias: `FROM [RecentSales] WHERE [RecentSales].[Status] = 'shipped'`. This holds in JOINs too, in `ON`, `WHERE`, `SELECT` (plain, nested and `AS` items), `ORDER BY`, `GROUP BY` and aggregates, whichever join order or bushy tree the planner selects. Like an alias, it takes precedence over another relation's collection name and is never captured by a same-named Object field: in `WITH [Items] AS (FROM [Shop].[Docs]) FROM [Shop].[Orders] [o] JOIN [Items] ON [o].[Id] = [Items].[Id]`, `[Items].[Title]` reads the CTE's `Title` even if `[Shop].[Orders]` declares an Object named `Items`. When the CTE reference has an explicit alias, its CTE name remains usable like a collection name outside `ON`: it selects the latest reference of that CTE in the statement. Inside `ON` only the alias qualifies the reference, so `JOIN [D] [d2] ON [o].[Id] = [D].[Id]` is `UNKNOWN_FIELD`; write `[d2].[Id]` ([relation qualifiers](queries.md#join)).
+Returns:
 
-## Cascading CTEs
+| Sku | Units |
+|---|---|
+| 'CMP-1101' | 1 |
+| 'CMP-1102' | 3 |
+| 'ELE-2001' | 1 |
 
-One CTE references another, and the second can drive a JOIN:
+<a id="aliases-in-the-main-query"></a>
+
+Without an alias, the definition's name qualifies its fields, as an alias would:
 
 ```sql
-WITH [Active] AS (
-    FROM [Shop].[Products] WHERE [Active] = TRUE
-),
-[ActiveElectronics] AS (
-    FROM [Active] WHERE [Category] = 'Electronics'
-)
-FROM [Shop].[Orders] [o]
-JOIN [ActiveElectronics] [p] ON [o].[ProductId] = [p].[Id]
-WHERE [o].[Status] = 'pending';
+WITH [Recent] AS (FROM [Shop].[Orders] WHERE [PlacedAt] > '2026-03-15T00:00:00Z')
+FROM [Recent]
+WHERE [Recent].[CustomerId] = 1
+SELECT [Recent].[PlacedAt];
 ```
 
-## Recursive CTE with a depth guard
+Returns:
 
-Bound the recursion against a stored depth-like field on the source collection (e.g. an organisational tier persisted on each employee row) to avoid hitting the 100-level cap. Mnemic does not synthesise a per-row depth column inside the CTE, so the field must already exist on the collection's schema.
+| PlacedAt |
+|---|
+| '2026-03-18T08:05:00Z' |
 
-```sql
-WITH RECURSIVE [OrgTree] AS (
-    FROM [Org].[Employees] WHERE [ManagerId] = NULL          -- seed: the CEO
-    UNION ALL
-    FROM [Org].[Employees] [e]
-    JOIN [OrgTree] [t] ON [e].[ManagerId] = [t].[Id]
-    WHERE [e].[Tier] < 5                                     -- stored field on Employees
+### Rules
+
+- A name is written in brackets, as `[Paid]`, and may not itself begin with `[`, which the `[Namespace].[Collection]` form keeps for collections.
+- One `WITH` holds at most 9,362 definitions, the most the statement's 65,536 tokens hold. The views a statement reads, which expand into definitions beside the written ones, do not count, however long a chain of views is.
+- The name qualifies fields in joins too, in `ON`, `WHERE`, `SELECT`, `ORDER BY`, `GROUP BY` and aggregates, whatever join order the planner chooses. It takes precedence over another relation's collection name, and an `OBJECT` field of the same name never captures it.
+- With an alias, outside `ON` the definition's name still works as a collection's name does, naming its latest reference in the statement. Inside `ON` only the alias qualifies the reference, so `JOIN [D] [d2] ON [o].[Id] = [D].[Id]` fails with [`UNKNOWN_FIELD`](errors.md#unknown_field): write `[d2].[Id]` ([relation qualifiers](joins.md#join)).
+- A definition no reference reads is never checked, so `WITH [c] AS (FROM [Shop].[Products] SELECT [Nope]) FROM [Shop].[Customers]` runs.
+- A `WITH` result keeps no versions, so `AS OF`, `IN BETWEEN` and `LAST PER` on a reference to it fail with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type), also in `EXPLAIN`: put the clause inside the definition. A main query that reads a temporal collection keeps its temporal clauses beside a `WITH`.
+
+### Errors
+
+| Code | When | Fix |
+|---|---|---|
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | A field the definition does not return, or a definition's name inside `ON` where the reference has an alias. | Return the field from the definition, or qualify with the alias. |
+| [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type) | A temporal clause on a reference to a definition: `AS OF cannot be applied to a CTE reference. Place the temporal clause inside the CTE definition instead.` | Put the clause inside the definition. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | More than 9,362 definitions. | Split the statement. |
+
+### Details
+
+- A name has lexical scope. A nested `WITH` may hide a name for its own query, while a definition's body keeps reading the definitions visible where it was written.
+- A `WITH` inside a definition's body sees the definitions around it, including that definition, so a recursive member's nested query reads its own definition through a nested `WITH`. Hiding a recursive definition never reuses its rows for the new one.
+- The same scopes hold in joins, scalar subqueries, `APPLY` and `EXPLAIN`, and for a result read after its statement returns.
+- Mistakes are reported in one order: each recursive definition's, in the order the `WITH` runs them, before the main query's, including a repeated output name in its `SELECT`, and a non-recursive definition's where a reference reads it, after the reading query's repeated output names. Execution, schema discovery and `EXPLAIN` report the same first mistake.
+- So `WITH [c] AS (FROM [Shop].[Products] SELECT [Nope2]) FROM [Shop].[Categories] WHERE EXISTS (FROM [c]) AND [Nope1] = 1` reports `Nope2`, from every path.
+
+<a id="recursive-cte"></a>
+
+## WITH RECURSIVE
+
+`WITH RECURSIVE` builds a result from a seed query and a member that joins back to the result, level by level, until a level finds no new row.
+
+```
+WITH RECURSIVE <name> AS (
+  <seed query>
+  UNION ALL
+  <member query that joins <name>>
 )
-FROM [OrgTree] SELECT [Id], [Name], [Tier];
+<query>
 ```
 
-## Materialization
+```sql
+WITH RECURSIVE [Tree] AS (
+  FROM [Shop].[Categories] WHERE [ParentId] = NULL
+  UNION ALL
+  FROM [Shop].[Categories] [c]
+  JOIN [Tree] [t] ON [c].[ParentId] = [t].[Id]
+)
+FROM [Tree]
+ORDER BY [Id]
+SELECT [Id], [Name], [ParentId];
+```
 
-EXPLAIN describes the main query's consumers separately from the CTE's producer. Its typed cardinality includes consumer paging and aggregation; residual filters and joins do not inherit a seed estimate. Recursive expansion has unknown total cardinality and exposes its seed and repeated member as child boundaries. See [query introspection](queries.md#explain--query-plan-introspection).
+Returns:
 
-Non-recursive CTEs are inline-expanded — each reference executes the body (no materialization). Recursive CTEs are materialized **once per statement** via level-by-level frontier expansion, before the main query runs; every reference — the main `FROM`, a `JOIN` from a real collection, or a self-join of the CTE on both sides — resolves against the same full expansion. The main query's `WHERE`, `ORDER BY`, `SKIP`, `LIMIT`, and `SELECT` clauses apply to the CTE result like any other source. Each recursive CTE is materialized after every recursive CTE its seed or member reads, directly or through other CTEs of the WITH, and otherwise in declaration order, so a reference sees its full expansion too, whichever CTE is declared first. Recursive CTEs that read each other are materialized in declaration order, and a reference from one of them to a CTE of the cycle declared after it reads that CTE's seed rows, so the result of mutually recursive CTEs depends on their declaration order.
+| Id | Name | ParentId |
+|---|---|---|
+| 1 | 'All' | NULL |
+| 2 | 'Electronics' | 1 |
+| 3 | 'Computer accessories' | 2 |
+| 4 | 'Audio' | 2 |
+| 5 | 'Home' | 1 |
 
-Mistakes are reported in the same order: a recursive CTE's mistakes, in the order the WITH materializes them, before every mistake of the main query, a repeated output name in its `SELECT` included, and a non-recursive CTE's where a reference reads it, as a derived table's are, after the reading query's repeated output names. A non-recursive CTE no reference reads is never validated, so `WITH [c] AS (FROM [Shop].[Products] SELECT [Nope]) FROM [Shop].[Categories]` runs. Execution, schema discovery and `EXPLAIN` report alike, also where a nested query in the main query's `WHERE` reads a CTE and that `WHERE` has a mistake of its own: `WITH [c] AS (FROM [Shop].[Products] SELECT [Nope2]) FROM [Shop].[Categories] WHERE EXISTS (FROM [c]) AND [Nope1] = 1` reports `Nope2` from each.
+<a id="recursive-cte-with-a-depth-guard"></a>
 
-CTE names have lexical scope. A nested WITH may shadow a name for its own query, but an inherited CTE body keeps the definitions visible where that body was declared. A WITH nested inside a CTE's body sees the CTEs around it, that CTE included, so a recursive member's nested query reads its own CTE through a nested WITH as it does without one. Shadowing a recursive CTE never reuses its materialized rows for the new declaration. The same rules apply to JOIN, scalar subqueries, APPLY, and EXPLAIN, including results consumed after execution returns.
-
-Every CTE or system/virtual result freezes its schema and polymorphic subtype metadata before the outer query composes filters, ordering, pagination, or projection over it. This includes lazy streaming pipelines and virtual collections adapted for a JOIN. A streaming producer cannot change the layout advertised for bytes it emits; later nested execution likewise cannot change the layout used to decode replayable bytes.
-
-Accumulated rows, visited keys, and both frontier generations share the statement's `EngineOptions.MaxInMemoryStreamingState` budget. They spill to authenticated temporary storage above their slices of that budget. A spilled expansion remains replayable for multiple references in the same statement and reports its spill bytes; temporary state is released on completion, error, cancellation, or early result disposal.
-
-The seed and each recursive level freeze one private schema and polymorphic subtype generation as soon as that member returns. Later levels cannot mutate the layout used to decode rows already accumulated; malformed or cyclic result metadata fails before those rows are exposed.
-
-With engine-wide snapshot isolation enabled, collection reads in the seed, every recursive level, and the main query all reuse one statement snapshot. Rows committed after the seed starts cannot appear in a later frontier level of that same statement. Temporal segments resolve at that CSN before each level applies valid-time filtering.
-
-Temporal clauses (`AS OF`, `IN BETWEEN`, `LAST PER`) cannot be applied to a CTE reference — the produced relation has no version history. Place the temporal clause inside the CTE definition instead; the outer form is rejected by both execution and static EXPLAIN/schema binding. The restriction follows the resolved `FROM` source, not the presence of a `WITH` wrapper: a main query that reads a physical temporal collection may still use its temporal clauses even when the statement also declares CTEs.
-
-## Correlated predicates
-
-CTEs may supply either side of a correlated `EXISTS` or `NOT EXISTS`. A lazy result retains its WITH definitions and recursive expansion until it finishes or is disposed; consuming another result with the same CTE names does not replace those bindings.
+The seed may compute a level, which the member counts on, and a `WHERE` on it bounds the walk:
 
 ```sql
-WITH [customers] AS (FROM [Sales].[Customers]),
-     [orders] AS (FROM [Sales].[Orders])
-FROM [customers] [c]
-WHERE EXISTS (FROM [orders] WHERE [CustomerId] = [c].[Id])
+WITH RECURSIVE [Tree] AS (
+  FROM [Shop].[Categories] WHERE [ParentId] = NULL
+  SELECT [Id], [Name], 0 AS [Depth]
+  UNION ALL
+  FROM [Shop].[Categories] [c]
+  JOIN [Tree] [t] ON [c].[ParentId] = [t].[Id]
+  WHERE [t].[Depth] < 1
+  SELECT [c].[Id] AS [Id], [c].[Name] AS [Name], [t].[Depth] + 1 AS [Depth]
+)
+FROM [Tree]
+ORDER BY [Depth], [Id]
+SELECT [Id], [Name], [Depth];
+```
+
+Returns:
+
+| Id | Name | Depth |
+|---|---|---|
+| 1 | 'All' | 0 |
+| 2 | 'Electronics' | 1 |
+| 5 | 'Home' | 1 |
+
+To generate rows rather than walk stored ones, such as a calendar of days or a range of integers, use a [`SERIES`](series.md#series) source, which needs no recursion, no join and no depth limit.
+
+### Rules
+
+- The member must join the result's name, and may join other collections and definitions. A member without that join fails with [`INVALID_STATEMENT`](errors.md#invalid_statement), and a seed whose `SELECT` leaves out the field the join reads fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), also in `EXPLAIN` and schema discovery.
+- The member is a whole query at every level. Its `WHERE`, `SELECT`, computed and window items, `GROUP BY`, `HAVING`, `ORDER BY`, `SKIP` and `LIMIT` apply per level, so an `ORDER BY … LIMIT …` in the member picks that many rows at each level, not once over the result.
+- The walk stops at 100 levels. A hierarchy that still has new rows past them fails with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded), never returning part of the result: `Recursive CTE 'Tree' exceeded the maximum depth of 100 levels; at least 1 additional row(s) exist, so returning the accumulated prefix would be incomplete. Add a terminating predicate or shorten the hierarchy.`
+- A row the walk has already reached ends its branch, compared by the join key with MQL's equality: text without regard to case, a `DECIMAL` without its scale, floating point by the total order and a `DATETIME` by its UTC instant. An empty `BYTES` key is a value, and only NULL ends a branch.
+- The join keys meet the rules of any join: one equality domain, compatible numeric types, or a `STRING` and a number joined on the number's text, never an `OBJECT` or `ARRAY` key. They are checked before the walk, also over an empty seed and in `EXPLAIN`.
+- Where the seed has a `SELECT`, every level's rows take the seed's columns, so the member must produce each of them. The member's plain items are columns named by their last part, as with `AS`: `SELECT [c].[Id], [c].[Name], [t].[Depth]` gives `Id`, `Name` and `Depth`, and two items with one last part fail with [`DUPLICATE_NAME`](errors.md#duplicate_name).
+
+### Errors
+
+| Code | When | Fix |
+|---|---|---|
+| [`INVALID_STATEMENT`](errors.md#invalid_statement) | The member does not join the result's name. | Join the member to the result, as `JOIN [Tree] [t] ON ...`. |
+| [`UNKNOWN_FIELD`](errors.md#unknown_field) | The seed does not return the field the member's join reads. | Return the field from the seed. |
+| [`TYPE_MISMATCH`](errors.md#type_mismatch) | A member's column has another type or layout than the seed's. | `CAST` the column, or return a field of the seed's type. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | The walk has new rows past 100 levels. | Bound the walk with a `WHERE` in the member, such as a depth the seed computes. |
+
+```sql
+-- fails with INVALID_STATEMENT
+WITH RECURSIVE [Tree] AS (
+  FROM [Shop].[Categories] WHERE [ParentId] = NULL
+  UNION ALL
+  FROM [Shop].[Categories] WHERE [ParentId] = 1
+)
+FROM [Tree]
 SELECT [Id];
 ```
 
-## Explaining joins
+### Details
 
-A physical FROM may join CTEs whose bodies are derived, grouped, paged, or recursive. Static EXPLAIN retains each complete producer plan under its `CTE input:` row of a `DeferredJoin` boundary. It executes no producer to choose a physical tree; ANALYZE nests the actual tree selected after materialization under the boundary, each CTE input under the node that reads it with the rows it held; a join whose aliases execution selected more than one tree over, such as joins over the same aliases in both branches of a set operation, whether of the same relations or not, keeps its inputs unmeasured and its measurements, each CTE input's `JoinInput:` row included, as stage rows under the statement root. A recursive seed count is never the complete CTE estimate. See [queries.md](queries.md#explain--query-plan-introspection).
+- A member's column must have the seed's whole layout, since every row is read through the seed's columns: scalar widths, vector dimensions, nested `OBJECT` and `ARRAY` shapes, enum and named-type identities, reference targets and pinned-reference layouts. Matching names are not enough, numeric widths never convert, so return a value of one layout on both sides.
+- Nullability goes one way: a nullable seed column takes a member's non-null value. A member that reads the walk's rows returns its computed values and every joined relation's columns as nullable, and each value is checked against a non-null seed column, so an actual NULL fails the statement with [`TYPE_MISMATCH`](errors.md#type_mismatch) before any row is returned.
+- A member's `AS` reference to a field gives that field's declaration ([direct references](queries.md#select-projection)), so it meets a seed that selects the field plainly, as the plain item does.
+- A seed is an ordinary query. A seed that joins with only plain fields in its `SELECT`, or without one, returns the nested `outer` and `inner` columns ([joins](joins.md#join)), as does a member with an unqualified `SELECT *` over the walk's rows. Such a seed lacks the join key and fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), such a member fails with [`TYPE_MISMATCH`](errors.md#type_mismatch), and both messages name the nested shape: name the columns with `AS`.
+- A seed that keeps a polymorphic relation's subtypes, such as one without a `SELECT` over a polymorphic collection, gives the whole result that shape, and the member must share it: the discriminator, the subtype names and each subtype's fields, or the statement fails with [`TYPE_MISMATCH`](errors.md#type_mismatch).
+- Only a member that reads the walk's keys alone keeps its rows' subtypes: one without a `SELECT`, or with `SELECT *`. A member that reads the walk's rows returns flat rows, the seed's columns when it has no `SELECT`.
+- Such a seed keeps its subtype fields inside the rows' subtype data, not as columns, so the member's join cannot read one from the walk ([`UNKNOWN_FIELD`](errors.md#unknown_field)): select it in the seed instead.
+- A seed `SELECT` that keeps no subtypes gives none. A member without a `SELECT` over a polymorphic collection then returns the seed's columns from its rows at every level, including a subtype's fields, NULL for a subtype without one, while a member with its own `SELECT` returns that projection's columns.
+- These checks hold also over an empty seed or one whose join keys are all NULL, without running the member, and they are the checks every level's rows meet.
+- A number in the walk keeps its stored type and exact value at every level, also when the walk spills to disk, so a `FLOAT32` `0.1` matches the `FLOAT64` `0.10000000149011612` that holds its exact value and not the `FLOAT64` `0.1`.
 
-## See also
+<a id="materialization"></a>
 
-- [Basic queries](queries.md)
-- [Practical examples](examples.md) — hierarchical org-chart query
+## How a WITH query runs
 
-## Detailed syntax and execution
+- A definition that is not recursive runs again at each reference, as a derived table would. A recursive definition runs once per statement, before the main query, and every reference reads that one result: the main `FROM`, a join from a collection, and a join of the result with itself.
+- The main query's `WHERE`, `ORDER BY`, `SKIP`, `LIMIT` and `SELECT` apply to a definition's rows as to any source's.
+- A recursive definition runs after every recursive definition its seed or member reads, directly or through others, and otherwise in the order written, so each reference sees a whole result.
+- Recursive definitions that read each other run in the order written, and a reference to one written later reads only its seed's rows, so their result depends on that order.
+- A statement reads one snapshot, which every engine takes by default ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), so the seed, every level and the main query read the same committed state. A commit after the seed starts cannot appear in a later level, and temporal versions resolve at that snapshot before valid-time filtering.
+- A definition's columns and subtypes are fixed before the main query reads them, and a level's columns before the next level runs, also for a result read row by row. A definition that reads itself outside a recursive member's join, directly or through another definition, fails with [`INVALID_STATEMENT`](errors.md#invalid_statement), and a member whose columns differ from the seed's with [`TYPE_MISMATCH`](errors.md#type_mismatch), before any row is returned.
+- A recursive walk's rows, the keys it has reached and its two latest levels share the statement's in-memory query state limit, 64 MiB by default ([limits](../configuration.md#limits-and-background-work)), and spill to disk past their shares. A spilled result is still read by every reference, reports its spilled bytes, and frees its disk space when the statement ends, fails, is cancelled or its result is closed.
+- `EXPLAIN` shows the main query's operators apart from a definition's plan, and estimates the main query's rows through its paging and aggregation, never from a seed's estimate. A recursive walk's rows are unknown, and its seed and member show as children ([EXPLAIN](explain.md)).
 
+<a id="correlated-predicates"></a>
 
-<a id="syntax-ctes"></a>
+## Correlated conditions
 
-### CTEs
-
-One `WITH` block accepts at most 9,362 CTE definitions, the largest count representable under the statement token limit. Parsed text and direct programmatic AST execution enforce the same boundary. The bound counts written definitions only: the views a statement reads, which are expanded into definitions beside them, do not count, however long a chain of views is. The payload of a CTE's bracketed name cannot itself begin with `[`, because that prefix is reserved for the canonical `[Namespace].[Collection]` form.
+A definition may be either side of a correlated `EXISTS` or `NOT EXISTS`:
 
 ```sql
-WITH [ActiveProducts] AS (
-    FROM [Shop].[Products] WHERE [Active] = TRUE
-)
-FROM [ActiveProducts] [p]
-JOIN [Shop].[Categories] [c] ON [p].[CategoryId] = [c].[Id]
-SELECT [p].[Name], [c].[CatName];
+WITH [customers] AS (FROM [Shop].[Customers]),
+     [orders] AS (FROM [Shop].[Orders])
+FROM [customers] [c]
+WHERE EXISTS (FROM [orders] WHERE [CustomerId] = [c].[Id] AND [Status] = 1)
+SELECT [Name];
 ```
 
-Recursive form:
+Returns:
 
-```sql
-WITH RECURSIVE [OrgTree] AS (
-    FROM [Org].[Employees] WHERE [ManagerId] = NULL
-    UNION ALL
-    FROM [Org].[Employees] [e]
-    JOIN [OrgTree] [t] ON [e].[ManagerId] = [t].[Id]
-)
-FROM [OrgTree] WHERE [Level] = 3;
-```
+| Name |
+|---|
+| 'Chen Wei' |
 
-Recursion cap: 100 emitted levels. The executor probes one additional non-emitting level; if new rows remain, the statement errors rather than returning an incomplete prefix. Recursive cycle detection uses normal MQL typed equality for the join key (including case-insensitive strings, scale-insensitive decimals, canonical floating-point identity, and UTC DATETIME identity). A present empty BYTES value is a valid frontier key, distinct from NULL. A recursive CTE is materialized once per statement; the main query may reference it in FROM, in a JOIN from a real collection, or self-joined on both sides — every reference sees the same full expansion. Under engine-wide snapshot isolation, collection reads in the seed, every recursive level, and the main query share one statement snapshot; a concurrent commit cannot appear only in a later level. Temporal segments resolve at that CSN before valid-time filtering.
+A result read row by row keeps its definitions and its recursive walk until it is read to the end or closed, and reading another result with the same definitions' names does not change them.
 
-At each level the recursive member retains its complete query algebra (`WHERE`, `SELECT`, computed/window projections, grouping/HAVING, `ORDER BY`, `SKIP`, and `LIMIT`); the self-reference reads the current frontier, using a key-only membership plan when sufficient. Recursive rows must be binary-layout compatible with the seed, including exact scalar widths, nested Object/Array shape, enum/type identity, reference targets, and pinned-reference layout. A nullable seed output may accept non-null recursive input, and a member's `AS` reference to a field publishes that field's declaration; a member's plain item is a column named by its leaf, as its `AS` spelling is, whichever algebra a level runs. Frontier JOIN nullability can narrow only after checking every emitted value against non-null seed fields; an actual NULL rejects the result before publication. Numeric widths are never implicitly converted. Accumulated rows, cycle keys, and frontier generations are bounded by `EngineOptions.MaxInMemoryStreamingState`, spill to authenticated temporary storage above the cap, and remain replayable for every reference in the statement. The seed and every recursive level freeze one private schema and polymorphic subtype generation immediately on return; later levels cannot rewrite the layout used to decode already-accumulated bytes, and malformed or cyclic result metadata fails before rows are exposed. Every CTE/system virtual result obeys the same rule before the outer query composes even a lazy filter/order/page/projection pipeline; virtual JOIN adapters capture before buffered rows are borrowed or streaming rows are drained. A producer's row iterator therefore cannot retarget the schema advertised for bytes it emits.
+<a id="explaining-joins"></a>
 
-See [`cte.md`](cte.md).
+## EXPLAIN over joins of WITH queries
 
-## Usage pitfalls
+A collection may join definitions that are derived, grouped, paged or recursive. `EXPLAIN` shows each definition's whole plan under its `CTE input:` row of a `DeferredJoin`, without running any definition to choose a join tree, and a recursive seed's count is never the definition's estimate ([EXPLAIN](explain.md)).
 
+`EXPLAIN ANALYZE` shows the join tree the run chose under that row, each definition under the node that reads it with the rows it held. Where a run chose more than one tree over the same aliases, as in both branches of a set operation, the inputs stay unmeasured and their measurements, including each input's `JoinInput:` row, show as stage rows under the statement.
+
+## Common mistakes
 
 <a id="pitfall-set-op-equality-follows-the-engine-doctrine"></a>
-
-### Set-op equality follows the engine doctrine
-
-`UNION` / `INTERSECT` / `EXCEPT` dedup and probe with the SAME equality every other seam uses: case-insensitive strings and the float total order. `'Cafe' UNION 'cafe'` is ONE row (first spelling wins), `INTERSECT` matches case-differing spellings, and NaN payloads count as one value. Decimal scale variants and DATETIME values naming the same UTC instant also match. NULL and present empty BYTES do not. Dedup-bearing parallel forms partition the complete canonical row with XXH3, so low-bit patterns in valid binary values cannot strand half the workers. `UNION ALL` keeps everything, as always.
-
-Set-op compatibility is recursive, not just the outer type keyword. Two projected `OBJECT` columns with different nested fields, or two `ARRAY` columns with different element schemas, are a layout mismatch even though their top-level types agree. Nested nullability, enum/named-type identity, reference targets, pinned-reference width, and polymorphic subtype layouts must also match. The statement errors before yielding rows instead of decoding the right branch through the left branch's schema. Top-level scalar column names, source roles and nullability may differ; the left name is the output name, and a column is nullable when either branch's is.
-
 <a id="pitfall-set-expressions-preserve-scope-and-precedence"></a>
-
-### Set expressions preserve scope and precedence
-
-Set operators can be chained and used in CTE definitions, WITH main queries, derived sources, and view bodies. INTERSECT binds more tightly than UNION and EXCEPT; operators at the same precedence associate left to right. Use `FROM (<query-expression>) alias` for explicit grouping or branch-local paging. The nesting bound applies to the complete tree. Unconsumed trailing tokens still fail rather than truncating a statement.
-
 <a id="pitfall-set-op-trailing-clauses-are-global-not-right-branch-local"></a>
 
-### Set-op trailing clauses are global, not right-branch-local
+### A set operation in a WITH query keeps its own rules
 
-Combined ORDER BY binds the left branch's output names and accepts only scalar sort keys. Missing fields and Object/Array keys fail before combined row enumeration. Static EXPLAIN and nested schema discovery share this validation; empty outer inputs do not bypass nested set ordering or paging-parameter checks. Stored-view dependency checks validate ordering while keeping paging values as runtime inputs.
-
-Set-operation plans own their combination strategy: `Concatenation` for UNION ALL and `HashSetOperation` for deduplicating or multiset operators. Both branch access plans remain children, with a separate `Sort` above the combination for trailing ORDER BY. Combined rows inherit no source index or source early-exit claim. A UNION estimate is unknown when either branch estimate is unknown; ANALYZE executes the complete operator to report actual rows.
-
-In `A UNION ALL B ORDER BY ... SKIP ... LIMIT ...`, the clauses apply after combination. The older MQL position before B's `SELECT` has the same global meaning and prints back after the second `SELECT`; it cannot be used to page only B. Without `ORDER BY`, combined paging streams and can stop at LIMIT. With `ORDER BY`, the full combined set is externally sorted under `MaxInMemoryStreamingState` and spills checksummed runs. If spill replay and reader cleanup both fail, the replay, cancellation, or corruption cause remains first in the aggregate; cleanup diagnostics follow it rather than replacing it.
-
-Snapshot isolation applies to the composite statement, not independently to each arm: both set-op branches see one CSN. Likewise a recursive CTE's seed, frontier levels, and main query cannot mix commits from different instants. Snapshot ownership is flow-local: a concurrent nested helper cannot publish or clear its child CSN in the parent flow while the parent still owns its lease.
+A definition or a main query that is a `UNION`, `INTERSECT` or `EXCEPT` follows [set operations](queries.md#set-operations): rows compare with the equality of `GROUP BY`, so `'Cafe'` and `'cafe'` are one row, `INTERSECT` binds more tightly than `UNION` and `EXCEPT`, and a trailing `ORDER BY`, `SKIP` and `LIMIT` apply to the combined rows, never to the last branch. Both branches, like a recursive walk's levels, read one snapshot, as every engine reads a statement by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 
 <a id="pitfall-recursive-cte-member-frontier-joins-and-the-seed-schema"></a>
 
-### Recursive CTE member: frontier joins and the seed schema
+### A recursive member must return the seed's columns
 
-The recursive member JOINs the CTE and may JOIN other collections or CTEs. Those joins consume the current frontier, including its projected parent fields. If the seed uses a projecting `SELECT`, the recursive rows are reshaped to that seed schema, so every seed-projected field must be producible by the recursive member with a compatible complete binary layout (exact scalar width, nested Object/Array shape, enum/type identity, reference targets, and pinned-reference layout included), and a seed that keeps a polymorphic envelope requires the member to share its discriminator and subtype extension layouts, as set-operation branches must (only a member that reads just the frontier's keys, without a `SELECT` or with `SELECT *`, keeps one; a seed projection without the envelope publishes none, and a select-less member then projects the seed's columns, subtype fields included, from its rows); static `EXPLAIN` and schema discovery check this too, also over an empty seed, against the layouts the seed and member emit. A nullable seed output may accept non-null recursive input. A member's `AS` reference to a field (`SELECT [c].[Id] AS [Id]`) publishes that field's declaration ([direct references](queries.md#select-projection)), so it meets a seed that selects the field plainly, and so does the plain item `[c].[Id]`, which a member names by its leaf whether it reads the frontier's keys or its rows. A member that reads the frontier's rows publishes its computed values and the columns of every relation it joins as nullable; every actual value is checked before narrowing to a non-null seed field, and an actual NULL rejects the complete result. Numeric widths are not implicitly converted. The recursive member's remaining clauses are not decoration: `WHERE`, `SELECT`, computed/window projections, grouping/HAVING, `ORDER BY`, `SKIP`, and `LIMIT` execute independently at every frontier level. Cycle detection compares the join key with normal MQL equality, not its display spelling: case variants, decimal scale variants, canonical float values, and DATETIME offsets naming one UTC instant close the same cycle. Present empty BYTES values also remain valid frontier keys; only NULL ends that branch.
-
-The same rule is plan-independent for ordinary joins: `''` on a `BYTES` join field is a real key in both left-deep and bushy execution. Do not use it as a NULL sentinel.
-
-Inside `ARRAY OBJECT ... WITH SUBTYPE`, `MATCH ([Payload] = '')` matches a present empty BYTES field; `MATCH ([Payload] = NULL)` does not. Element subtype resolution does not change the NULL-versus-empty rule. If new unique rows still exist beyond 100 emitted levels, the statement errors rather than returning a partial hierarchy. Accumulated rows, visited keys, and both frontier generations are spill-bounded under `MaxInMemoryStreamingState`; a spilled recursive CTE is still replayable when the main statement references it more than once.
+Every level's rows take the seed's columns, so where the seed has a `SELECT`, the member returns each of its columns with the seed's layout, and its other clauses run per level ([WITH RECURSIVE](#recursive-cte)). The walk's join key compares values, not spellings: case variants, `DECIMAL` scale variants and `DATETIME` offsets that name one instant close the same branch, and an empty `BYTES` key is a key, never a NULL, also in an ordinary join on every plan.
 
 <a id="pitfall-a-producers-plan-does-not-describe-its-cte-or-derived-consumer"></a>
 
-### A producer's plan does not describe its CTE or derived consumer
+### A definition's plan does not describe the query that reads it
 
-EXPLAIN preserves the producer as a child and reports consumer operators separately. An input primary-key seek is not an index on the resulting CTE. Filtering, grouping, HAVING, DISTINCT, and joins can make the consumer estimate unknown; scalar aggregation still emits one row before HAVING on empty input. Sort and window operators preserve cardinality, and final SKIP/LIMIT applies to the consumer estimate. Recursive expansion is not bounded by its seed count. Static binding also rejects temporal clauses on CTE results, as execution does; place those clauses inside the definition where a physical version store exists.
+`EXPLAIN` shows a definition as a child and the reading query's operators apart. A primary-key seek in the definition is no index on its result, and filtering, grouping, `HAVING`, `DISTINCT` and joins can make the reading query's estimate unknown, while a scalar aggregate still returns one row. A recursive walk's rows are not bounded by its seed's count.
 
 <a id="pitfall-a-cte-join-plan-cannot-substitute-its-seed-collection-for-its-complete-input"></a>
 
-### A CTE join plan cannot substitute its seed collection for its complete input
+### A join over a WITH query chooses its order after the definitions run
 
-For queries joining CTEs or plain views, on either side of the join, static EXPLAIN retains complete producer plans under their inputs of a `DeferredJoin`. `RelationInput` rows describe physical inputs without asserting selected scan access. Equality join output is unknown unless a known-empty input empties the join, and a `LEFT JOIN` on a physical relation's primary key keeps the estimate before it ([deferred join estimates](queries.md#explain--query-plan-introspection)), and runtime may reorder joins once CTE rows are materialized. ANALYZE nests the actual `JoinPlan:` tree under the boundary, each CTE or view input under the node that reads it, when execution selected exactly one tree over that join's aliases; it does not force written join order.
+For a query that joins definitions or plain views, on either side, `EXPLAIN` keeps each one's whole plan under its input of a `DeferredJoin`, and a `RelationInput` row describes a collection without claiming how it is read. An equality join's estimate is unknown unless an input known to be empty empties it, and a `LEFT JOIN` on a collection's primary key keeps the estimate before it. The run may reorder the joins once the definitions' rows are known, and never forces the written order.
+
+## See also
+
+- [Queries](queries.md) — `FROM`, `JOIN` and set operations
+- [Aggregation](aggregation.md) — grouping a definition's rows
+- [Generated series](series.md) — generated rows without recursion
+- [Recipes](examples.md#walk-a-tree) — walking a tree of categories

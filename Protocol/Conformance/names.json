@@ -1,0 +1,618 @@
+{
+  "written": [
+    {
+      "case": "a plain name",
+      "name": "Price",
+      "text": "[Price]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "an apostrophe, ordinary inside brackets",
+      "name": "O'Brien",
+      "text": "[O'Brien]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "a doubled apostrophe, kept as written",
+      "name": "it''s",
+      "text": "[it''s]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "a closing bracket, doubled",
+      "name": "a]b",
+      "text": "[a]]b]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "a closing bracket alone",
+      "name": "]",
+      "text": "[]]]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "two closing brackets",
+      "name": "]]",
+      "text": "[]]]]]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "a closing bracket last",
+      "name": "end]",
+      "text": "[end]]]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "an opening bracket, ordinary inside brackets",
+      "name": "a[b",
+      "text": "[a[b]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "an opening bracket alone",
+      "name": "[",
+      "text": "[[]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "a bracketed text as a name",
+      "name": "[x]",
+      "text": "[[x]]]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "an element marker's text as a name",
+      "name": "[]",
+      "text": "[[]]]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "a qualified name's text as one name",
+      "name": "x].[y",
+      "text": "[x]].[y]",
+      "field": false,
+      "subtype": false
+    },
+    {
+      "case": "a dot, which a field never holds",
+      "name": "Core.Billing",
+      "text": "[Core.Billing]",
+      "field": false,
+      "subtype": true
+    },
+    {
+      "case": "a leading space, kept",
+      "name": " lead",
+      "text": "[ lead]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "inner white space",
+      "name": "first name",
+      "text": "[first name]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "a semicolon and comment openers",
+      "name": "a;b--c/*d*/",
+      "text": "[a;b--c/*d*/]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "a name starting like a number",
+      "name": "1st",
+      "text": "[1st]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "a keyword's letters",
+      "name": "True",
+      "text": "[True]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "non-ASCII letters",
+      "name": "åäö",
+      "text": "[åäö]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "a character outside the Basic Multilingual Plane",
+      "name": "\uD83D\uDE00",
+      "text": "[\uD83D\uDE00]",
+      "field": true,
+      "subtype": true
+    },
+    {
+      "case": "a zero-width space, which is no white space",
+      "name": "​",
+      "text": "[​]",
+      "field": true,
+      "subtype": true
+    }
+  ],
+  "refused": [
+    {
+      "case": "the empty name",
+      "name": "",
+      "rule": "empty"
+    },
+    {
+      "case": "a space alone",
+      "name": " ",
+      "rule": "white-space"
+    },
+    {
+      "case": "tab and line feed alone",
+      "name": "\t\n",
+      "rule": "white-space"
+    },
+    {
+      "case": "an ideographic space alone",
+      "name": "\u3000",
+      "rule": "white-space"
+    },
+    {
+      "case": "a NUL",
+      "name": "a\u0000b",
+      "rule": "nul"
+    }
+  ],
+  "read": [
+    {
+      "case": "a plain name",
+      "text": "[Price]",
+      "name": "Price"
+    },
+    {
+      "case": "a doubled closing bracket reads as one",
+      "text": "[a]]b]",
+      "name": "a]b"
+    },
+    {
+      "case": "three doubled closing brackets",
+      "text": "[a]]]]]]b]",
+      "name": "a]]]b"
+    },
+    {
+      "case": "a doubled closing bracket last",
+      "text": "[end]]]",
+      "name": "end]"
+    },
+    {
+      "case": "an opening bracket and a doubled closing one",
+      "text": "[x[y]]z]",
+      "name": "x[y]z"
+    },
+    {
+      "case": "an apostrophe, which opens no string",
+      "text": "[O'Brien]",
+      "name": "O'Brien"
+    },
+    {
+      "case": "a closing bracket first",
+      "text": "[]]x]",
+      "name": "]x"
+    },
+    {
+      "case": "a dot and brackets inside one name",
+      "text": "[x]].[y]",
+      "name": "x].[y"
+    }
+  ],
+  "unread": [
+    {
+      "case": "a doubled closing bracket ends no name",
+      "text": "[a]]",
+      "rule": "unclosed"
+    },
+    {
+      "case": "no closing bracket",
+      "text": "[open",
+      "rule": "unclosed"
+    },
+    {
+      "case": "an opening bracket opens no pair",
+      "text": "[x[y]z]",
+      "rule": "trailing"
+    },
+    {
+      "case": "an apostrophe opens no quoted run",
+      "text": "[a'b]c']",
+      "rule": "trailing"
+    },
+    {
+      "case": "a single closing bracket ends the name",
+      "text": "[a]b]",
+      "rule": "trailing"
+    },
+    {
+      "case": "white space alone",
+      "text": "[   ]",
+      "rule": "white-space"
+    },
+    {
+      "case": "empty brackets, the element marker, which is no name",
+      "text": "[]",
+      "rule": "empty"
+    },
+    {
+      "case": "a NUL",
+      "text": "[a\u0000b]",
+      "rule": "nul"
+    }
+  ],
+  "brackets": [
+    {
+      "case": "names holding an opening and a doubled closing bracket and an apostrophe, and element markers",
+      "text": "FROM [Sales [EU]]].[a]]b] [O'B] WHERE [Groups][][] = 1 SELECT [O'B].[Id] AS [Total]",
+      "opens": [
+        {
+          "at": 5,
+          "end": 18,
+          "kind": "name"
+        },
+        {
+          "at": 19,
+          "end": 25,
+          "kind": "name"
+        },
+        {
+          "at": 26,
+          "end": 31,
+          "kind": "name"
+        },
+        {
+          "at": 38,
+          "end": 46,
+          "kind": "name"
+        },
+        {
+          "at": 46,
+          "end": 48,
+          "kind": "element"
+        },
+        {
+          "at": 48,
+          "end": 50,
+          "kind": "element"
+        },
+        {
+          "at": 62,
+          "end": 67,
+          "kind": "name"
+        },
+        {
+          "at": 68,
+          "end": 72,
+          "kind": "name"
+        },
+        {
+          "at": 76,
+          "end": 83,
+          "kind": "name"
+        }
+      ]
+    },
+    {
+      "case": "arrays after a colon, nested and empty, beside a field copy",
+      "text": "UPDATE [App].[Items] SET ([Tags]: [1, [2], []], [Copy]: ([1st])) WHERE [Tags][] = 1",
+      "opens": [
+        {
+          "at": 7,
+          "end": 12,
+          "kind": "name"
+        },
+        {
+          "at": 13,
+          "end": 20,
+          "kind": "name"
+        },
+        {
+          "at": 26,
+          "end": 32,
+          "kind": "name"
+        },
+        {
+          "at": 34,
+          "end": 46,
+          "kind": "array"
+        },
+        {
+          "at": 38,
+          "end": 41,
+          "kind": "array"
+        },
+        {
+          "at": 43,
+          "end": 45,
+          "kind": "array"
+        },
+        {
+          "at": 48,
+          "end": 54,
+          "kind": "name"
+        },
+        {
+          "at": 57,
+          "end": 62,
+          "kind": "name"
+        },
+        {
+          "at": 71,
+          "end": 77,
+          "kind": "name"
+        },
+        {
+          "at": 77,
+          "end": 79,
+          "kind": "element"
+        }
+      ]
+    },
+    {
+      "case": "a name after a colon that begins as no value does",
+      "text": "UPDATE [App].[Items] SET ([Copy]: [Source]) WHERE [Id] = 1",
+      "opens": [
+        {
+          "at": 7,
+          "end": 12,
+          "kind": "name"
+        },
+        {
+          "at": 13,
+          "end": 20,
+          "kind": "name"
+        },
+        {
+          "at": 26,
+          "end": 32,
+          "kind": "name"
+        },
+        {
+          "at": 34,
+          "end": 42,
+          "kind": "name"
+        },
+        {
+          "at": 50,
+          "end": 54,
+          "kind": "name"
+        }
+      ]
+    },
+    {
+      "case": "an array that begins with a comment",
+      "text": "INSERT INTO [App].[Items] ([Note]: [ -- a note\n 'x'])",
+      "opens": [
+        {
+          "at": 12,
+          "end": 17,
+          "kind": "name"
+        },
+        {
+          "at": 18,
+          "end": 25,
+          "kind": "name"
+        },
+        {
+          "at": 27,
+          "end": 33,
+          "kind": "name"
+        },
+        {
+          "at": 35,
+          "end": 52,
+          "kind": "array"
+        }
+      ]
+    },
+    {
+      "case": "documents, a subtype and names inside an array",
+      "text": "INSERT INTO [App].[Items] ([F]: [TRUE, NULL, @p, -1, ([K]: [x]), SUBTYPE [s] ([K]: 1)])",
+      "opens": [
+        {
+          "at": 12,
+          "end": 17,
+          "kind": "name"
+        },
+        {
+          "at": 18,
+          "end": 25,
+          "kind": "name"
+        },
+        {
+          "at": 27,
+          "end": 30,
+          "kind": "name"
+        },
+        {
+          "at": 32,
+          "end": 86,
+          "kind": "array"
+        },
+        {
+          "at": 54,
+          "end": 57,
+          "kind": "name"
+        },
+        {
+          "at": 59,
+          "end": 62,
+          "kind": "name"
+        },
+        {
+          "at": 73,
+          "end": 76,
+          "kind": "name"
+        },
+        {
+          "at": 78,
+          "end": 81,
+          "kind": "name"
+        }
+      ]
+    },
+    {
+      "case": "the arrays of array edits",
+      "text": "UPDATE [App].[Items] SET (ALTER [Tags] (APPEND ['a'], INSERT ['b'] AT 0, REPLACE ['c'] AT [Count])) WHERE [Id] = 1",
+      "opens": [
+        {
+          "at": 7,
+          "end": 12,
+          "kind": "name"
+        },
+        {
+          "at": 13,
+          "end": 20,
+          "kind": "name"
+        },
+        {
+          "at": 32,
+          "end": 38,
+          "kind": "name"
+        },
+        {
+          "at": 47,
+          "end": 52,
+          "kind": "array"
+        },
+        {
+          "at": 61,
+          "end": 66,
+          "kind": "array"
+        },
+        {
+          "at": 81,
+          "end": 86,
+          "kind": "array"
+        },
+        {
+          "at": 90,
+          "end": 97,
+          "kind": "name"
+        },
+        {
+          "at": 106,
+          "end": 110,
+          "kind": "name"
+        }
+      ]
+    },
+    {
+      "case": "arrays after DEFAULT and VECTOR",
+      "text": "CREATE COLLECTION [App].[Items] WITH SCHEMA ([Id] INT32 PRIMARY KEY, [Tags] ARRAY STRING DEFAULT [], [V] VECTOR(2) DEFAULT VECTOR[1, 0])",
+      "opens": [
+        {
+          "at": 18,
+          "end": 23,
+          "kind": "name"
+        },
+        {
+          "at": 24,
+          "end": 31,
+          "kind": "name"
+        },
+        {
+          "at": 45,
+          "end": 49,
+          "kind": "name"
+        },
+        {
+          "at": 69,
+          "end": 75,
+          "kind": "name"
+        },
+        {
+          "at": 97,
+          "end": 99,
+          "kind": "array"
+        },
+        {
+          "at": 101,
+          "end": 104,
+          "kind": "name"
+        },
+        {
+          "at": 129,
+          "end": 135,
+          "kind": "array"
+        }
+      ]
+    },
+    {
+      "case": "a statement verb before a name",
+      "text": "REPLACE [App].[Items] SET ([Note]: 'x') WHERE [Id] = 1",
+      "opens": [
+        {
+          "at": 8,
+          "end": 13,
+          "kind": "name"
+        },
+        {
+          "at": 14,
+          "end": 21,
+          "kind": "name"
+        },
+        {
+          "at": 27,
+          "end": 33,
+          "kind": "name"
+        },
+        {
+          "at": 46,
+          "end": 50,
+          "kind": "name"
+        }
+      ]
+    },
+    {
+      "case": "a no-break space after a colon, which MQL skips as no white space",
+      "text": "UPDATE [App].[Items] SET ([Copy]: [\u00A0'b']) WHERE [Id] = 1",
+      "opens": [
+        {
+          "at": 7,
+          "end": 12,
+          "kind": "name"
+        },
+        {
+          "at": 13,
+          "end": 20,
+          "kind": "name"
+        },
+        {
+          "at": 26,
+          "end": 32,
+          "kind": "name"
+        },
+        {
+          "at": 34,
+          "end": 40,
+          "kind": "name"
+        },
+        {
+          "at": 48,
+          "end": 52,
+          "kind": "name"
+        }
+      ]
+    }
+  ]
+}

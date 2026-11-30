@@ -1,94 +1,172 @@
 # Enums
 
-> **In this section** — `CREATE ENUM`, using enum values in INSERT / UPDATE / WHERE, `ALTER ENUM` (members, values, underlying type), renaming/moving enums, `DROP ENUM`.
+Give a field a fixed set of named values with an enum, and read each stored value as its label.
 
-> **Migration-only DDL.** `CREATE`, `ALTER`, and `DROP ENUM` are structural changes — they must appear between `BEGIN MIGRATION` and `COMMIT MIGRATION` (see [Migrations](migrations.md)). The examples below elide the wrapper for brevity; the executor rejects each form with `"<Action>Enum requires a migration context. Use BEGIN MIGRATION / COMMIT MIGRATION."` outside one.
+An enum names each of its members' values with a label, and a field of the enum's type stores the value. The sample database's `[Shop].[OrderStatus]` is an `INT32` enum, from `1 = 'Placed'` to `5 = 'Cancelled'`, and `[Shop].[Orders].[Status]` is a field of it.
+
+> [!IMPORTANT]
+> Run `CREATE ENUM`, `ALTER ENUM` and `DROP ENUM` inside a migration, between `BEGIN MIGRATION` and `COMMIT MIGRATION` ([migrations](migrations.md)). Outside one, the server refuses them with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) (`CREATE ENUM requires a migration context. Use BEGIN MIGRATION / COMMIT MIGRATION.`).
+
+The examples run in order on the [sample database](sample-database.md), at schema level 1, and each `COMMIT MIGRATION` raises the level by one. A `-- fails with` block ends its migration without changing the level, so the next example opens that level again ([a failed statement ends the migration](migrations.md#a-failed-statement-ends-the-migration)).
+
+Each client's way to read an enum field as its own type: [TypeScript](../Clients/TypeScript/types.md#enums), [Python](../Clients/Python/types.md#enums), [Go](../Clients/Go/types.md#enums), [Java](../Clients/Java/types.md#enums), [Rust](../Clients/Rust/types.md#enums) and [PHP](../Clients/PHP/types.md#enums). The .NET client maps a CLR enum to the integer field of its underlying type ([.NET types](../Clients/DotNet/types.md)).
+
+<a id="syntax-create--alter--drop-enum"></a>
 
 ## CREATE ENUM
 
-```sql
-CREATE ENUM [Billing].[ChargeStatus] (INT32)
-VALUES (1 = 'Pending', 2 = 'Authorized', 3 = 'Completed');
+`CREATE ENUM` creates an enum of an integer or `GUID` type, with its members:
 
-CREATE ENUM [Priority] (INT16)
+```
+CREATE ENUM <enum> ( { INT8 | INT16 | INT32 | INT64 | GUID } )
+    VALUES ( <value> = '<label>' [, ...] )
+```
+
+```sql
+BEGIN MIGRATION 1;
+
+CREATE ENUM [Shop].[Priority] (INT16)
 VALUES (1 = 'Low', 2 = 'Medium', 3 = 'High');
 
-CREATE ENUM [Category] (GUID)
+CREATE ENUM [Shop].[Category] (GUID)
 VALUES (
   '550e8400-e29b-41d4-a716-446655440000' = 'Electronics',
   '6ba7b810-9dad-11d1-80b4-00c04fd430c8' = 'Books'
 );
+
+COMMIT MIGRATION;
 ```
 
-Supported underlying types: `INT8`, `INT16`, `INT32`, `INT64`, `GUID`. Anything else (e.g. `STRING`) is rejected — at parse time for MQL text, and again at the executor's DDL boundary for programmatically-built statements, so an unsupported type can never reach the enum catalog. The `VALUES` list must contain at least one member. Canonical printing rejects an empty programmatic AST instead of emitting `VALUES ()`, which is not valid MQL and could not be replayed. The persisted registry stores each enum's member count as a signed 16-bit integer, so one definition accepts at most 32,767 members. Programmatic ASTs above that limit are rejected before canonical printing or value canonicalization; dense textual statements may reach the statement-wide token limit first.
-
-Member values are parsed into their underlying type and persisted in one canonical form: invariant decimal for integer types and lowercase `D` format for GUIDs. Lexical aliases such as `1` and `01`, or two GUID spellings for the same GUID, are therefore the same member and are rejected as duplicates. Parsing, validation, and stored-value rewriting all use that canonical form; the host's current culture cannot reinterpret a leading ASCII `-` or emit a different negative-sign spelling. Descriptions are `ENUM_VALUE` labels, so they must also be unique under case-insensitive (`OrdinalIgnoreCase`) comparison. `CREATE ENUM` and `ALTER ENUM ... ADD VALUE` reject a duplicate value or label before publishing the definition. Programmatic AST member entries, underlying values, and descriptions must be non-null; both strings must be well-formed UTF-16. Canonical printing and direct execution reject an invalid member before traversal or registry mutation, so printer output is replayable and strict UTF-8 persistence cannot change an identity. Non-canonical member values are accepted and stored canonically.
-
-Enum names require brackets in CREATE / ALTER / DROP ENUM and field declarations: `[Namespace].[EnumName]`, or `[EnumName]` for a top-level enum. Bare names and partially bracketed qualified names are rejected. Built-in underlying type keywords such as `INT32` remain unbracketed.
-
-Enum value descriptions support escaped quotes: `1 = 'It''s active'`.
-
-## Using enum values in INSERT / UPDATE / WHERE
-
-Enum fields in document literals and filter predicates must use the underlying **value** (integer or GUID), not the description string. `INSERT INTO [Items] ([Pri]: 3)` works on a `Priority INT32` enum; `INSERT INTO [Items] ([Pri]: 'High')` is rejected at conversion time because the description is not resolved to the underlying value. Walk the nested `Values` array on `[Mnemic].[Enums]` to look up the underlying value for a given description.
+A field takes the enum as its type, and the field's values are the members' values ([field types](ddl.md#field-types)):
 
 ```sql
--- Declare the enum and a column that uses it
-CREATE ENUM [Priority] (INT32)
-VALUES (1 = 'Low', 2 = 'Medium', 3 = 'High');
+BEGIN MIGRATION 2;
 
-ALTER COLLECTION [App].[Tickets] ADD FIELD [Pri] [Priority] DEFAULT 1;
+ALTER COLLECTION [Shop].[Reviews] ADD FIELD [Priority] [Shop].[Priority] DEFAULT 1;
 
--- INSERT: underlying value
-INSERT INTO [App].[Tickets] ([Id]: '...', [Title]: 'Urgent outage', [Pri]: 3);
-
--- UPDATE: underlying value
-UPDATE [App].[Tickets] SET ([Pri]: 2) WHERE [Id] = '...';
-
--- WHERE: underlying value
-FROM [App].[Tickets] WHERE [Pri] >= 2;
-FROM [App].[Tickets] WHERE [Pri] IN (2, 3);
-
--- Look up descriptions via the virtual collection
-FROM [Mnemic].[Enums] WHERE [Name] = '[Priority]' SELECT [Values];
+COMMIT MIGRATION;
 ```
 
-## ENUM_LABEL — value → description scalar function
+### Rules
 
-`ENUM_LABEL([Field])` returns the description string declared by the field's enum type's `CREATE ENUM … VALUES (1 = 'Low', …)` for the field's stored underlying value. Saves the `FROM [Mnemic].[Enums] … WHERE … walk [Values]` join every consumer would otherwise re-implement.
+- The underlying type is `INT8`, `INT16`, `INT32`, `INT64` or `GUID`.
+- `VALUES` holds at least one member and at most 32,767.
+- An enum's name is bracketed in `CREATE`, `ALTER` and `DROP ENUM` and in a field's type: `[Namespace].[Enum]`, or `[Enum]` for a top-level enum. An enum may take a type keyword's letters, `[Int64]`, while a bare `INT64` names the built-in type ([identifiers](syntax.md#identifiers)).
+- Each value is read as a value of the underlying type and stored in one form: invariant decimal for an integer and lowercase `D` format for a `GUID`. So `1` and `01`, or two spellings of one `GUID`, are the same member, and the server's culture never changes how a leading `-` reads.
+- A label is the name [`ENUM_VALUE`](#enum_value) looks a member up by, so the labels of one enum differ without regard to case, as names compare ([names](../Protocol/result-schema.md#names)).
+- A label doubles a quote to hold one: `1 = 'It''s active'`.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | The statement runs outside a migration. | Run it between `BEGIN MIGRATION` and `COMMIT MIGRATION`. |
+| [`SYNTAX_ERROR`](errors.md#syntax_error) | The underlying type is another type, such as `STRING`, `VALUES` is empty, or the name is not bracketed. | Use one of the five underlying types, list a member, and bracket the name. |
+| [`DUPLICATE_NAME`](errors.md#duplicate_name) | Two members share a value or a label, compared as the rules above say, or an enum or a type already has the name. | Give each member its own value and label, and the enum its own name. |
+| [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | `VALUES` holds more than 32,767 members. | Split the enum. |
+
+### Details
+
+- An enum built by a program, not parsed from text, is held to the same rules: its type, its members, which must be present and well-formed UTF-16, and its member count are checked before it is printed or stored, so its printed form parses again.
+- A dense statement with many members may reach the statement-wide token limit before 32,767.
+
+<a id="using-enum-values-in-insert--update--where"></a>
+
+## Write and filter enum values
+
+An enum field takes its member's value, never its label, in an insert, an update and a filter:
 
 ```sql
--- Humanise enum values in projection
-FROM [App].[Tickets]
-SELECT [Title], ENUM_LABEL([Pri]) AS [Priority];
+UPDATE [Shop].[Reviews] SET ([Priority]: 3) WHERE [Stars] <= 3;
 
--- Combined with other scalar functions
-FROM [App].[Tickets]
-SELECT CONCAT([Title], ' (', ENUM_LABEL([Pri]), ')') AS [Display];
-
--- UPDATE expressions read the pre-update row and may persist its label
-UPDATE [App].[Tickets]
-SET ([PriorityLabel]: ENUM_LABEL([Pri]))
-WHERE [Id] = '...';
-
--- In a computed column — every read materialises the label
-CREATE COLLECTION [App].[Tasks] WITH SCHEMA (
-  [Id] INT32 PRIMARY KEY,
-  [Pri] [Priority],
-  [Label] STRING AS (ENUM_LABEL([Pri]))
-);
+FROM [Shop].[Reviews] WHERE [Priority] >= 2 SELECT [Sku], [Stars], [Priority];
 ```
 
-Semantics:
+Returns:
 
-- **NULL → NULL** (three-valued logic; matches `COALESCE` / `NULLIF`).
-- **Value not enrolled in the enum → NULL**.
-- **Argument must be a bracketed field reference** — `ENUM_LABEL(1)` / `ENUM_LABEL('Low')` are rejected when the call is first evaluated for a row.
-- **Argument's field must be enum-typed** — `ENUM_LABEL([Title])` on a `STRING` field is rejected (typed error, not silent NULL), also when the call is first evaluated.
-- **A call evaluated for no row reports no mistake** — over an empty input or a `WHERE` that matches nothing, a statement holding either mistake succeeds with zero rows and a `STRING` column; test a new projection against data.
-- **No index hook** — `ENUM_LABEL` is a function-on-field expression and can only appear in expression-aware surfaces (SELECT projection, computed columns, CHECK constraints, and an UPDATE assignment's RHS). An INSERT value cannot call it because INSERT has no existing row from which its required field reference could be read; it is refused with `INVALID_STATEMENT`, as every field reference in an INSERT value is. Scalar WHERE predicates accept `WHERE ENUM_LABEL([Pri]) = 'High'`. Filtering the underlying value (`WHERE [Pri] = 3`) can use the ordinary enum-key index.
+| Sku | Stars | Priority |
+|---|---|---|
+| 'CMP-1101' | 3 | 3 |
 
-Supported surfaces:
+A label where a value belongs fails with [`INVALID_VALUE`](errors.md#invalid_value), in a write and in a filter:
+
+```sql
+-- fails with INVALID_VALUE
+UPDATE [Shop].[Reviews] SET ([Priority]: 'High') WHERE [Stars] <= 3;
+```
+
+```sql
+-- fails with INVALID_VALUE
+FROM [Shop].[Reviews] WHERE [Priority] = 'High' SELECT [Sku];
+```
+
+The message names the enum, the value and the member whose label it is: `Value 'High' is not a valid member of enum '[Shop].[Priority]' for field 'Priority' in WHERE. 'High' is the label of member 3: use its value 3, or ENUM_VALUE('High', '[Shop].[Priority]'). Valid values: 1 (Low), 2 (Medium), 3 (High).`
+
+`[Mnemic].[Enums]` lists each enum with its members in `Values` ([system collections](system-collections.md)), and [`ENUM_VALUE`](#enum_value) converts a label in a statement:
+
+```sql
+FROM [Mnemic].[Enums] WHERE [Name] = '[Shop].[Priority]' SELECT [Name], [Values];
+```
+
+Returns:
+
+| Name | Values |
+|---|---|
+| '[Shop].[Priority]' | [([Value]: '1', [Description]: 'Low'), ([Value]: '2', [Description]: 'Medium'), ([Value]: '3', [Description]: 'High')] |
+
+### Rules
+
+- A value compared with an enum field must be one of its members' values, as a value written to it must. This holds for `=`, `!=`, an ordering, `BETWEEN`, `IN`, the simple `CASE` form, `NULLIF`, an [element predicate](arrays.md#element-predicates) and a [`MATCH`](arrays.md#match) body.
+- A statement follows the rule in every clause: a query's `WHERE`, `HAVING`, `ON`, `CASE` and an aggregate's or a window's `FILTER`, an `UPDATE`'s or a `DELETE`'s `WHERE`, the expressions of a `SET` list, an array edit's conditions and a subscription's `WHERE`.
+- A stored definition follows it when it is declared: a view, a materialized view, a CHECK, a computed field, a partial index's filter, the `CreatedBy` display and a trigger's `WHEN` and body, which compare the `OLD` and `NEW` images by the same rule.
+- Any other value fails with [`INVALID_VALUE`](errors.md#invalid_value) before a document is read: a label, a number no member has, such as `[Priority] = 9`, a BOOL, or text that names neither.
+- A bound parameter is held to the same rule on every execution, so `[Priority] = @p` fails when `@p` is `'High'` or `9`.
+- Where a collection's subtypes declare the field differently, such as an enum in one and `STRING` in another, a value one subtype's declaration admits is admitted, in a query and in a write's `WHERE`, and matches only that subtype's rows. A value no subtype's declaration admits fails ([same name in more than one subtype](polymorphism.md#same-extension-name-in-more-than-one-subtype)).
+- An integer enum reads a whole number or text that names one, such as `'3'`. A `GUID` enum reads the text of a `GUID` in any case.
+- An expression over the field is compared by its own type: `ENUM_LABEL([Priority]) = 'High'` compares the label, and `[Priority] = ENUM_VALUE('High', '[Shop].[Priority]')` the value the label names.
+
+<a id="enum_label--value--description-scalar-function"></a>
+
+## ENUM_LABEL
+
+`ENUM_LABEL` returns the label of the member whose value an enum field holds:
+
+```
+ENUM_LABEL( <field> )
+```
+
+```sql
+FROM [Shop].[Orders]
+ORDER BY [PlacedAt]
+SELECT [CustomerId], [Status], ENUM_LABEL([Status]) AS [StatusLabel];
+```
+
+Returns:
+
+| CustomerId | Status | StatusLabel |
+|---|---|---|
+| 1 | 4 | 'Delivered' |
+| 2 | 3 | 'Shipped' |
+| 1 | 2 | 'Paid' |
+| 3 | 1 | 'Placed' |
+
+A computed field can hold the label, and an UPDATE can store it, reading the document before the update:
+
+```sql
+BEGIN MIGRATION 3;
+
+ALTER COLLECTION [Shop].[Orders] ADD FIELD [StatusText] STRING AS (ENUM_LABEL([Status]));
+
+COMMIT MIGRATION;
+
+FROM [Shop].[Orders] WHERE ENUM_LABEL([Status]) = 'Shipped' SELECT [CustomerId], [StatusText];
+```
+
+Returns:
+
+| CustomerId | StatusText |
+|---|---|
+| 2 | 'Shipped' |
 
 | Surface | Supported |
 |---|---|
@@ -96,42 +174,50 @@ Supported surfaces:
 | Virtual computed column (`STRING AS (ENUM_LABEL([F]))`) | ✅ |
 | `CHECK` constraint | ✅ |
 | `UPDATE` value expression | ✅ (reads the pre-update row) |
-| `INSERT` value expression | ❌ (`ENUM_LABEL` requires an existing-row field reference) |
+| `INSERT` value expression | ❌ ([`INVALID_STATEMENT`](errors.md#invalid_statement)) |
 | `WHERE` / `HAVING` | ✅ (scalar predicate evaluation) |
 
-## ENUM_VALUE — label → value scalar function
+### Rules
 
-`ENUM_VALUE('label', 'EnumName')` is the inverse of `ENUM_LABEL`: it returns the declared underlying numeric or `GUID` value for a label string in a named enum. Useful when the application carries a human-readable string (form input, OCPI extension code) that needs to land in the catalog's underlying-typed enum field.
+- A NULL value gives NULL, and so does a value that is no member of the enum.
+- The argument is a bracketed field reference of an enum type. `ENUM_LABEL(1)`, `ENUM_LABEL('Low')` and `ENUM_LABEL([Name])` over a `STRING` field fail with [`TYPE_MISMATCH`](errors.md#type_mismatch) when the call is first evaluated for a row, and never read as NULL.
+- A call evaluated for no row reports no mistake: over an empty input, or a `WHERE` that matches nothing, a statement holding one succeeds with no rows and a `STRING` column. Test a new projection against data.
+- An INSERT value cannot call it, since an insert has no existing document for its field reference to read. It is refused with [`INVALID_STATEMENT`](errors.md#invalid_statement), as every field reference in an INSERT value is.
+- `ENUM_LABEL` is an expression over a field, so `WHERE ENUM_LABEL([Status]) = 'Shipped'` evaluates it for each document, while `WHERE [Status] = 3` can use an index ([`ENUM_LABEL` can filter](#pitfall-enum_label-can-filter-an-enum-field)).
+- A label projected under its field's own name is [`AMBIGUOUS_FIELD`](errors.md#ambiguous_field) ([label under its own name](#pitfall-label-an-enum-field-under-its-own-name-through-a-qualified-input)).
 
-```sql
--- Resolve a label to its stored value
-FROM [App].[Tasks]
-SELECT [Id], ENUM_VALUE('High', 'Priority') AS [Pri];
+<a id="enum_value--label--value-scalar-function"></a>
 
--- Project an INSERT column from a label string
-INSERT INTO [App].[Tasks] ([Id]: 1, [Pri]: ENUM_VALUE('High', 'Priority'));
+## ENUM_VALUE
 
--- In a computed column — the inverse of the ENUM_LABEL example above
-CREATE COLLECTION [App].[Tasks] WITH SCHEMA (
-  [Id] INT32 PRIMARY KEY,
-  [LabelStr] STRING,
-  [Pri] INT64 AS (ENUM_VALUE([LabelStr], 'Priority'))
-);
+`ENUM_VALUE` is the inverse of `ENUM_LABEL`: it returns the value of the member a label names, in a named enum. It lands a label an application carries, such as form input, in an enum field:
+
+```
+ENUM_VALUE( <label>, <enum> )
 ```
 
-Semantics:
+```sql
+FROM [Shop].[Orders]
+WHERE [Status] = ENUM_VALUE('Paid', '[Shop].[OrderStatus]')
+SELECT [CustomerId];
+```
 
-- **Two arguments**: `(label, enumName)`. Label can be any expression evaluating to `STRING`; enumName must be a string-typed expression (literal in 99 % of calls).
-- **Label comparison is case-insensitive** (`OrdinalIgnoreCase`, consistent with engine-wide string-comparison policy).
-- **Labels are unambiguous**: enum DDL rejects case-insensitive duplicate descriptions, so lookup never depends on declaration order.
-- **NULL label → NULL** (three-valued logic; matches `ENUM_LABEL`'s value-not-in-enum NULL).
-- **NULL enum name → typed error** (the enum name is structural — a NULL is treated as a mistake, not a missing-data case).
-- **Label not enrolled → NULL** (mirrors `ENUM_LABEL`'s value-not-in-enum semantic).
-- **Unknown enum name → typed error** so a typo (`ENUM_VALUE('High', 'Priroty')`) is caught when the call is first evaluated for a row; like `ENUM_LABEL`'s argument mistakes, it passes unreported when no row is evaluated.
-- **Enum-name spelling**: the name as `[Mnemic].[Enums]` publishes it — `'[Priority]'` at the top level, `'[Core.Facility].[ChargeState]'` in a namespace — and the same name with unbracketed segments (`'Priority'`, `'[Core.Facility].ChargeState'`, `'Core.Facility.ChargeState'`, where an unbracketed qualified name splits at its last dot) resolve to the same registered enum. A stored definition prints the call with the published spelling.
-- **Return type**: `INT64` for `INT8` / `INT16` / `INT32` / `INT64` enums; `GUID` for `GUID` enums. In a projection, a literal enum name or a bound string parameter is resolved before rows are packed, so the wire schema carries that exact type. The same catalog-aware check lets a computed column declare the matching type directly. If the enum-name expression varies by row, an enclosing row's field a nested query reads included, the projection uses `STRING` as one stable, lossless schema across numeric and `GUID` enums.
+Returns:
 
-Supported surfaces:
+| CustomerId |
+|---|
+| 1 |
+
+```sql
+INSERT INTO [Shop].[Orders] ([CustomerId]: 2, [Status]: ENUM_VALUE('Placed', 'Shop.OrderStatus'))
+RETURNING [CustomerId], [Status];
+```
+
+Returns:
+
+| CustomerId | Status |
+|---|---|
+| 2 | 1 |
 
 | Surface | Supported |
 |---|---|
@@ -141,134 +227,328 @@ Supported surfaces:
 | `INSERT` / `UPDATE` value expression | ✅ |
 | `WHERE` / `HAVING` | ✅ (scalar predicate evaluation) |
 
+### Rules
+
+- The first argument is any expression of type `STRING`, and the second a `STRING` expression, nearly always a literal.
+- A label compares without regard to case, so a lookup never depends on the order of the members ([labels](#create-enum)).
+- A NULL label gives NULL, and so does a label the enum does not have.
+- A NULL enum name is [`INVALID_VALUE`](errors.md#invalid_value), since the name is part of the statement's structure. An unknown name is [`UNKNOWN_OBJECT`](errors.md#unknown_object), so a misspelling (`ENUM_VALUE('High', 'Priroty')`) is caught when the call is first evaluated for a row. Like `ENUM_LABEL`'s mistakes, it passes unreported when no row is evaluated.
+- The enum is named as `[Mnemic].[Enums]` names it, `'[Priority]'` at the top level and `'[Core.Facility].[ChargeState]'` in a namespace, or with unbracketed segments: `'Priority'`, `'[Core.Facility].ChargeState'` or `'Core.Facility.ChargeState'`, where an unbracketed qualified name splits at its last dot. A stored definition prints the call with the bracketed name.
+- The result is an `INT64` for an `INT8`, `INT16`, `INT32` or `INT64` enum, and a `GUID` for a `GUID` enum. In a projection, a literal enum name or a bound string parameter is resolved before rows are packed, so the result schema carries that type, and a computed field can declare it.
+- An enum name that varies by row, including an enclosing row's field a nested query reads, makes the projection a `STRING`, one schema that holds numeric and `GUID` values ([a row-varying enum name](#pitfall-a-row-varying-enum_value-enum-name-projects-as-string)).
+
+### Stored `ENUM_VALUE` calls
+
+A computed field, CHECK, view, materialized view or trigger stores its `ENUM_VALUE` calls with the definition:
+
+- A stored `ENUM_VALUE('<label>', '<enum>')` binds the enum's identity when its definition is declared, and a literal label binds the member it names. The call keeps giving that member's value after `RENAME VALUE` changes its label, and prints with the current label.
+- A literal label the enum does not have is [`UNKNOWN_OBJECT`](errors.md#unknown_object) when the definition is declared, since it would give NULL when the call runs and a CHECK comparing with it would pass every row.
+- The binding holds through a rename of the enum and a reopened database, in nested schemas and named types too. The stored text is unchanged by a rename, and a different enum that takes the former name never redirects it, including in a stored scalar subquery whose arguments an outer row gives. A materialized view keeps its rows without an implicit refresh.
+- An enum name the statement computes, such as `ENUM_VALUE('Ready', [EnumName])`, is looked up each time it runs, and neither blocks a rename nor binds the enum. After a rename an expression that still computes the old name finds no enum, until another enum takes that name.
+- A definition binds the enum as its migration sees it, and keeps that identity. When structural work that committed meanwhile, such as an online index build, changed the enum, a definition it depends on or a rename's destination, `COMMIT MIGRATION` rolls the migration back with the transient [`MIGRATION_CONFLICT`](errors.md#migration_conflict). Run it again ([concurrent migrations](migrations.md#concurrent-migrations)).
+
 ## ALTER ENUM
 
+`ALTER ENUM` changes an enum's members, their values, its underlying type or its name. Each statement takes one action:
+
+```
+ALTER ENUM <enum> ADD VALUE <value> = '<label>'
+ALTER ENUM <enum> REMOVE VALUE <value> [REPLACE <value>]
+ALTER ENUM <enum> RENAME VALUE <value> TO '<label>'
+ALTER ENUM <enum> SET VALUE <value> TO <value>
+ALTER ENUM <enum> SET TYPE { INT8 | INT16 | INT32 | INT64 }
+ALTER ENUM <enum> RENAME TO <enum>
+```
+
+There is no `REPLACE VALUE x = 'label'` form.
+
+### Rules
+
+- A change reaches every collection and named type that stores the enum in the same migration, and other sessions see it after commit ([named types](composite-types.md#change-a-fields-type)). An abort restores every value, field type, named type and the enum's definition.
+- `REMOVE VALUE`, `SET VALUE` and `SET TYPE` close and drain writes to every collection whose schema stores the enum before they read it, and keep them closed until the migration commits or rolls back. A write to one of them that arrives meanwhile waits, and fails with the transient [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable) when writes reopen or its lock timeout runs out. An explicit transaction counts as a write until it commits or rolls back.
+- A migration that already wrote one of those collections refuses the three with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state), so commit that DML in an earlier migration ([REMOVE VALUE after a write](#pitfall-remove-value-after-a-write-in-the-same-migration)).
+- A computed field, CHECK, view, materialized view or trigger that names a member through a stored `ENUM_VALUE` refuses `REMOVE VALUE` and `SET VALUE` of it with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) ([stored calls](#stored-enum_value-calls)). Change that definition first, for example with `DROP CHECK` and `ADD CHECK`, in the same migration.
+- Subtypes of one polymorphic object that declare a field of one name, one with the enum and one with another type, refuse `REMOVE VALUE` and `SET VALUE` with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), with or without `REPLACE`. The check and the rewrite reach the field by its path, which holds the other subtype's values too.
+- The statistics of every rewritten collection are dropped, and a materialized view over one holds the new values: an incremental one is rebuilt from its sources, and a manual one's stored values are rewritten with the collections.
+
+### Errors
+
+| Code | When it happens | How to fix it |
+|---|---|---|
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | The statement runs outside a migration, or `REMOVE VALUE`, `SET VALUE` or `SET TYPE` follows a write to a collection that stores the enum. | Run it in a migration, and commit the write in an earlier one. |
+| [`UNKNOWN_OBJECT`](errors.md#unknown_object) | The enum does not exist. | Check its name in `[Mnemic].[Enums]`. |
+| [`DUPLICATE_NAME`](errors.md#duplicate_name) | A new value or label is another member's, or another enum or type holds the name `RENAME TO` gives. | Choose another value, label or name. |
+| [`INVALID_VALUE`](errors.md#invalid_value) | A value the enum lacks, a new value that is no value of the underlying type, a member `SET TYPE`'s type cannot hold, or a stored definition that compares a field with the member `REMOVE VALUE` or `SET VALUE` takes away: a view, a materialized view, a trigger, a CHECK, a computed field or a partial index's filter. | Name a member the enum has, or a value that fits, and drop or change the definition first. |
+| [`OBJECT_IN_USE`](errors.md#object_in_use) | `REMOVE VALUE` without `REPLACE` names a member a document holds. | Add `REPLACE`, or change the documents first. |
+| [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) | A stored `ENUM_VALUE`, a partial-index filter, a stored computed field or the `CreatedBy` display depends on the value the change removes or rewrites. | Change that definition first, in the same migration. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | A primary key or a reference stores the enum, `SET TYPE` changes to or from `GUID`, or subtypes declare the field with the enum and with another type. | Change those fields first. |
+| [`CHECK_VIOLATION`](errors.md#check_violation) | A rewritten value fails a CHECK. | Replace the member with one the CHECK accepts. |
+| [`INVALID_DEFINITION`](errors.md#invalid_definition) | After `SET TYPE`, a computed field's declared type would not fit its expression. | Change the computed field first. |
+| [`RESERVED_NAMESPACE`](errors.md#reserved_namespace) | `RENAME TO` names a destination in `[Mnemic]` or a `[Mnemic.*]` namespace. | Use a namespace of your own. |
+| [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable) | A write meets a collection whose writes a running `REMOVE VALUE`, `SET VALUE` or `SET TYPE` closed. Transient. | Retry the write after the migration settles. |
+
+### ADD VALUE
+
+`ADD VALUE` adds a member:
+
+```
+ALTER ENUM <enum> ADD VALUE <value> = '<label>'
+```
+
 ```sql
--- Add a value
-ALTER ENUM [Billing].[ChargeStatus] ADD VALUE 4 = 'Refunded';
+BEGIN MIGRATION 4;
 
--- Remove a value (fails if in use without REPLACE)
-ALTER ENUM [Billing].[ChargeStatus] REMOVE VALUE 2;
+ALTER ENUM [Shop].[OrderStatus] ADD VALUE 6 = 'Returned';
 
--- Remove a value with replacement for existing data
-ALTER ENUM [Billing].[ChargeStatus] REMOVE VALUE 2 REPLACE 1;
-
--- Give a member another label; its stored value stays
-ALTER ENUM [Billing].[ChargeStatus] RENAME VALUE 3 TO 'Settled';
-
--- Give a member another value; its label stays and every stored value follows
-ALTER ENUM [Billing].[ChargeStatus] SET VALUE 3 TO 30;
-
--- Change the underlying integer type; every stored value keeps its number
-ALTER ENUM [Billing].[ChargeStatus] SET TYPE INT64;
+COMMIT MIGRATION;
 ```
 
-`RENAME VALUE value TO 'label'` changes one member's label. Documents store the value, so none is rewritten, and a stored `ENUM_VALUE` that named the member keeps naming it (see below). The new label must not be another member's, compared ignoring case as `ENUM_VALUE` compares labels (`DUPLICATE_NAME`); a value the enum lacks is `INVALID_VALUE`. Changing only the label's case is allowed, and naming the label the member already has changes nothing. The rename rides the migration: an abort keeps the old label, and `[Mnemic].[Enums]`, `ENUM_LABEL` and printed definitions show the new one after commit.
+A value or a label another member has is [`DUPLICATE_NAME`](errors.md#duplicate_name), compared as at creation.
 
-`SET VALUE value TO value` gives a member another value and keeps its label. Both values are literals as `ADD VALUE` takes them. The new value must be a value of the enum's underlying type (`INVALID_VALUE`) and no other member's, compared in canonical form, so `03` is `3` (`DUPLICATE_NAME`); a value the enum lacks is `INVALID_VALUE`, and naming the member's own value changes nothing. Every retained version that stores the old value stores the new one — history, expired and scheduled versions included, so `AS OF` reads it too — wherever the enum is stored: at the top level, inside objects, in the elements of an array of objects, in a collection-level or field-level subtype's extension, in a plain enum array, in the elements of an array of arrays at any depth, and in every use of a named type. Indexes over those fields are rebuilt. A default that names the member names the new value: a field's own default and a value inside an object or array default, in collections and named types alike. A CHECK, view or trigger that compares a field with the old value as a literal keeps the literal; change it in the same migration.
+### REMOVE VALUE
 
-`SET VALUE` is refused:
+`REMOVE VALUE` removes a member that no stored document holds, and with `REPLACE` first gives the documents that hold it another member:
 
-- with `DEPENDENT_OBJECTS_EXIST` while a computed field, CHECK, view, materialized view or trigger names the member through a stored `ENUM_VALUE`, as `REMOVE VALUE` is (see below);
-- with `FEATURE_NOT_SUPPORTED` while a primary key, or a reference, which holds a primary key's value, stores the enum, since those values identify documents;
-- with `DEPENDENT_OBJECTS_EXIST` while a partial-index filter, including an expiry index's, reads a field of the enum, whose meaning the change would alter, and while a stored computed field reads one, whose stored values would no longer follow from its expression (make it virtual with `DROP STORED`, or drop it, first);
-- with `CHECK_VIOLATION` when a converted version fails a CHECK that reads a field of the enum;
-- with `FEATURE_NOT_SUPPORTED` when subtypes of one polymorphic object declare a field of the same name, one with the enum and one with another type.
-
-`SET TYPE type` changes an integer enum's underlying type among `INT8`, `INT16`, `INT32` and `INT64`. Every field of the enum, in every collection and named type, takes the new width, and every retained version keeps its values in it, history included; indexes over those fields are rebuilt. Integer member values read the same in every width, so labels, `ENUM_LABEL`, stored `ENUM_VALUE` calls and CHECKs keep meaning the same members. Each member must fit the new type (`INVALID_VALUE`, naming the member); a change to or from `GUID` is refused with `FEATURE_NOT_SUPPORTED`, since no member's value would carry over; naming the type the enum has changes nothing. A primary key, a reference or a partial-index filter over the enum refuses `SET TYPE` as it refuses `SET VALUE`, and a computed field whose declared type no longer fits its expression refuses it with `INVALID_DEFINITION`.
-
-`SET VALUE` and `SET TYPE` ride the migration: an abort restores every value, field type, named type and the enum definition, and other sessions see the change after commit. Statistics of every rewritten collection are dropped. A materialized view over a rewritten collection holds the new values: an incremental one is rebuilt from its sources, and a manual one's own stored values are rewritten with the collections. Like `REMOVE VALUE`, each closes writes on every collection that stores the enum until the migration settles, and is refused with `INVALID_TRANSACTION_STATE` when the same migration already wrote one of them.
-
-`REMOVE VALUE` is also refused with `DEPENDENT_OBJECTS_EXIST` while a computed field, CHECK, view, materialized view or trigger names the member through a stored `ENUM_VALUE`; change that definition first, for example with `DROP CHECK` and `ADD CHECK`, in the same migration. With or without `REPLACE`, it is refused with `FEATURE_NOT_SUPPORTED`, as `SET VALUE` is, when subtypes of one polymorphic object declare a field of the same name, one with the enum and one with another type: its usage probe and its rewrite reach that field by its path, which holds the other subtype's values too.
-
-`REMOVE VALUE` **fails closed**. The in-use probe and the `REPLACE` document rewrite must both succeed before the value is removed from the enum definition:
-
-- If the usage probe errors on any collection, the ALTER errors — usage is unknown, and removing a value whose usage can't be proven would strand stored documents on a retired member.
-- Temporal usage checks include every retained version, including expired history, scheduled rows, and a version starting on the final UTC tick. `REPLACE` must eliminate the member from that complete population. If an ordinary rewrite leaves it in history or a scheduled version, removal errors and rolls back; creating a new current version alone does not erase history.
-- If the document rewrite fails anywhere — for example a `CHECK` constraint on a referencing field rejects the `REPLACE` target, or an `AFTER UPDATE` trigger body throws — the ALTER errors and the enum definition is not changed. Inside the migration (the required wrapper for `ALTER ENUM`), the auto-rollback also unwinds whatever part of the document rewrite had already applied.
-- After the rewrite, a **post-condition re-probe** re-checks that the old value is gone from every collection. Rewrites cover top-level, nested `OBJECT` at any depth (each ancestor object is reassembled on the way back up), plain enum arrays, `ARRAY OBJECT`, field-level polymorphic object and polymorphic `ARRAY OBJECT` elements (both base-resident and extension-resident enum fields), arrays of arrays and arrays inside an array's objects at any depth (`ARRAY ARRAY [Priority]`, the fields of `ARRAY ARRAY OBJECT` elements, each enclosing array rebuilt on the way back up), and collection-level polymorphic storage. Wherever a `[base_len][base][extension]` envelope is involved — a collection-level row, a polymorphic sub-document, or a polymorphic array element — the rewriter patches only the half that declares the field and preserves the other half byte-identical. If a malformed or unsupported row cannot be rewritten, the re-probe prevents the enum member from being retired and the ALTER errors naming the collection.
-- Array storage is validated before replacement. A truncated count or element, trailing bytes, an invalid object offset table, or a malformed polymorphic envelope/discriminator fails with `ARRAY_PAYLOAD_CORRUPT`; the migration and enum definition remain unchanged. Corrupt elements are never silently skipped.
-- Before the first probe, Mnemic closes and drains writes on every collection whose schema references the enum. Those barriers remain closed through the optional rewrite, final re-probe, and `COMMIT MIGRATION` enum-definition publication (or completed rollback); returning from `ALTER ENUM` does not open them. The migration's own replacement writes use its private transaction bypass; concurrent external DML cannot land in the scan-to-publish window and is safe to retry after the migration commits or aborts. Explicit transactions remain counted until commit or rollback, not merely until their DML statement returns. `REMOVE VALUE` is rejected if the same migration already wrote a referencing collection; commit that DML in an earlier migration and retry the enum change.
-
-## Rename or move an enum
-
-```mql
-ALTER ENUM [Core.Billing].[TariffType]
-    RENAME TO [Core.Pricing].[TariffKind];
-ALTER ENUM [Core.Pricing].[TariffKind] RENAME TO [TariffKind];
+```
+ALTER ENUM <enum> REMOVE VALUE <value> [REPLACE <value>]
 ```
 
-The destination is the complete identity: `[TariffKind]` means the top level. A namespace requires no separate creation. Names remain bracketed. The source must exist; the destination cannot be occupied by another enum or a type, or use the reserved `[Mnemic]` / `[Mnemic.*]` namespaces. An identical source and destination is a no-op; casing-only changes update spelling.
+```sql
+BEGIN MIGRATION 5;
 
-The ID, underlying values, labels, field references and defaults are preserved. No document rewrite is needed for ID-based consumers such as enum fields or `ENUM_LABEL`. The owner sees the new name inside the migration; other sessions see it after commit. Abort and failed migrations restore the original name. `[Mnemic].[Enums]` and generated schemas report the new name.
+ALTER ENUM [Shop].[OrderStatus] REMOVE VALUE 5;
+ALTER ENUM [Shop].[OrderStatus] REMOVE VALUE 6 REPLACE 4;
 
-Stored `ENUM_VALUE(label, 'EnumName')` calls bind the enum ID when their owning definition is accepted, and a literal label binds the member it names: the call keeps yielding that member's value after `RENAME VALUE` changes its label, and prints with the current label. A literal label the enum does not have is refused when the definition is declared (`UNKNOWN_OBJECT`), since at run time it would evaluate to NULL and a CHECK comparing with it would pass every row. Computed fields, CHECKs, views, materialized views and trigger bodies/conditions retain that binding through rename and reopen, including nested schemas and named types. Their persisted text and bindings are unchanged by rename. Reusing the former name for a different enum never redirects an existing static reference. This includes stored scalar subqueries: correlating their arguments with an outer row preserves the original enum binding. Materialized rows are retained without an implicit refresh. Unrelated string literals remain ordinary data.
+COMMIT MIGRATION;
+```
 
-Calculated names such as `ENUM_VALUE('Ready', [EnumName])` remain runtime name lookups. They neither prevent rename nor acquire a static dependency. After rename, an expression that still calculates the old name follows the normal missing-name behavior; it can resolve again if a new enum acquires that name. Dependency creation in a later migration binds the committed identity; references admitted against the earlier snapshot keep the same enum ID. Dropped dependencies, incompatible definition changes and destination collisions require retry. Destination claims are checked against the merged type and enum registries at commit.
+A member a document holds stays without `REPLACE`, and the statement fails with [`OBJECT_IN_USE`](errors.md#object_in_use):
 
-External application queries must use the new name after commit. Historical migration text is unchanged. See [migrations](migrations.md) and [type renames](composite-types.md#rename-or-move-a-type).
+```sql
+-- fails with OBJECT_IN_USE
+BEGIN MIGRATION 6;
+ALTER ENUM [Shop].[OrderStatus] REMOVE VALUE 4;
+```
+
+#### Rules
+
+- The check for documents that hold the member and the `REPLACE` rewrite must both succeed before the member leaves the enum. If the check fails on any collection, the statement fails with the check's error, since removing a member whose use cannot be proven would strand documents.
+- A stored definition that compares a field of the enum with the member refuses the removal with [`INVALID_VALUE`](errors.md#invalid_value), since a value no member has fails wherever it is compared ([write and filter enum values](#write-and-filter-enum-values)). This holds for a view, a materialized view, a trigger, a CHECK, a computed field and a partial index's filter, and the message names the definition. Drop or change it first, in the same migration.
+- The `CreatedBy` display refuses the removal with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) when it compares a field of the enum with the member. Restate `SET CREATEDBY` without `DISPLAY` first, in the same migration.
+- The check reads every retained version, including expired history, scheduled versions and a version starting on the final UTC tick. `REPLACE` must take the member out of all of them. A rewrite that leaves it in history or a scheduled version fails the final check below and rolls back, since a new current version does not change history.
+- If the rewrite fails anywhere, for example because a CHECK refuses the replacement with [`CHECK_VIOLATION`](errors.md#check_violation) or an `AFTER UPDATE` trigger fails, the statement fails with that error, the enum stays as it was, and the migration's rollback undoes the part of the rewrite that ran.
+- The rewrite reaches every place the enum is stored: top-level fields, nested objects at any depth, plain enum arrays, `ARRAY OBJECT` elements, polymorphic objects and elements, arrays of arrays and arrays inside an array's objects at any depth, and collection subtypes. Each subtype's part of a document is changed only where the field is declared, and the other parts keep their bytes. A final check proves the value is gone from every collection, or the statement fails with [`OBJECT_IN_USE`](errors.md#object_in_use), naming the collection.
+- A malformed stored array, such as a truncated count or element, trailing bytes or a bad subtype, fails with `ARRAY_PAYLOAD_CORRUPT`, a structural corruption ([engine health](health.md)), and the migration and the enum stay as they were. A corrupt element is never skipped.
+
+### RENAME VALUE
+
+`RENAME VALUE` gives a member another label, and keeps its value:
+
+```
+ALTER ENUM <enum> RENAME VALUE <value> TO '<label>'
+```
+
+```sql
+BEGIN MIGRATION 6;
+
+ALTER ENUM [Shop].[OrderStatus] RENAME VALUE 3 TO 'Dispatched';
+
+COMMIT MIGRATION;
+
+FROM [Shop].[Orders] WHERE [Status] = 3 SELECT [CustomerId], ENUM_LABEL([Status]) AS [StatusLabel];
+```
+
+Returns:
+
+| CustomerId | StatusLabel |
+|---|---|
+| 2 | 'Dispatched' |
+
+#### Rules
+
+- Documents store the value, so none is rewritten, and a stored `ENUM_VALUE` that named the member keeps naming it ([stored calls](#stored-enum_value-calls)).
+- The new label must be no other member's, compared without regard to case ([`DUPLICATE_NAME`](errors.md#duplicate_name)), and a value the enum lacks is [`INVALID_VALUE`](errors.md#invalid_value).
+- A change of the label's case alone is allowed, and renaming a member to the label it has changes nothing.
+- An abort keeps the old label, and `[Mnemic].[Enums]`, `ENUM_LABEL` and printed definitions show the new one after commit.
+
+### SET VALUE
+
+`SET VALUE` gives a member another value and keeps its label. Every retained version that stores the old value then stores the new one:
+
+```
+ALTER ENUM <enum> SET VALUE <value> TO <value>
+```
+
+```sql
+BEGIN MIGRATION 7;
+
+ALTER ENUM [Shop].[OrderStatus] SET VALUE 3 TO 30;
+
+COMMIT MIGRATION;
+
+FROM [Shop].[Orders] WHERE ENUM_LABEL([Status]) = 'Dispatched' SELECT [CustomerId], [Status];
+```
+
+Returns:
+
+| CustomerId | Status |
+|---|---|
+| 2 | 30 |
+
+#### Rules
+
+- Both values are literals, as `ADD VALUE` takes them. The new value must be a value of the underlying type ([`INVALID_VALUE`](errors.md#invalid_value)) and no other member's, compared in its stored form, so `03` is `3` ([`DUPLICATE_NAME`](errors.md#duplicate_name)). A value the enum lacks is [`INVALID_VALUE`](errors.md#invalid_value), and setting a member to the value it has changes nothing.
+- The rewrite reaches every retained version, including history and expired and scheduled versions, so `AS OF` reads the new value too. It reaches the enum wherever it is stored, as `REMOVE VALUE`'s does, and in every use of a named type, and indexes over those fields are rebuilt.
+- A default that names the member names the new value: a field's own default and a value inside an object or array default, in collections and named types.
+- A stored definition that compares a field with the old value refuses the change with [`INVALID_VALUE`](errors.md#invalid_value), naming the definition, as it refuses `REMOVE VALUE`. This holds for a view, a materialized view, a trigger, a CHECK, a computed field and a partial index's filter. Drop it first and declare it again with the new value after the change, in the same migration. The `CreatedBy` display that compares a field with the old value refuses the change with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist).
+- A primary key that stores the enum, or a reference, which holds a key's value, refuses it with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), since those values identify documents.
+- Any other partial-index filter, including an expiry index's, that reads a field of the enum refuses it with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), whose meaning the change would alter. So does a stored computed field that reads one, whose stored values would stop following from its expression: make it virtual with `DROP STORED`, or drop it, first.
+- A converted version that fails a CHECK reading a field of the enum refuses it with [`CHECK_VIOLATION`](errors.md#check_violation).
+
+### SET TYPE
+
+`SET TYPE` changes an integer enum's underlying type among `INT8`, `INT16`, `INT32` and `INT64`. Every field of the enum, in every collection and named type, takes the new width, and every retained version keeps its values in it:
+
+```
+ALTER ENUM <enum> SET TYPE { INT8 | INT16 | INT32 | INT64 }
+```
+
+```sql
+BEGIN MIGRATION 8;
+
+ALTER ENUM [Shop].[OrderStatus] SET TYPE INT64;
+
+COMMIT MIGRATION;
+```
+
+#### Rules
+
+- An integer member's value reads the same in every width, so labels, `ENUM_LABEL`, stored `ENUM_VALUE` calls and CHECKs keep meaning the same members. Indexes over the fields are rebuilt.
+- Each member must fit the new type ([`INVALID_VALUE`](errors.md#invalid_value), naming the member).
+- A change to or from `GUID` is [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported), since no member's value would carry over, and setting the type the enum has changes nothing.
+- A primary key, a reference or a partial-index filter over the enum refuses `SET TYPE` as it refuses `SET VALUE`, and a computed field whose declared type would not fit its expression afterwards refuses it with [`INVALID_DEFINITION`](errors.md#invalid_definition).
+
+<a id="rename-or-move-an-enum"></a>
+
+### RENAME TO
+
+`RENAME TO` gives the enum a complete new name, and a name in another namespace moves it there:
+
+```
+ALTER ENUM <enum> RENAME TO <enum>
+```
+
+```sql
+BEGIN MIGRATION 9;
+
+ALTER ENUM [Shop].[Priority] RENAME TO [Support].[Priority];
+ALTER ENUM [Support].[Priority] RENAME TO [Priority];
+
+COMMIT MIGRATION;
+```
+
+#### Rules
+
+- The destination is the complete name: `[Priority]` means the top level. A namespace needs no creation, and names stay bracketed.
+- An enum that does not exist is [`UNKNOWN_OBJECT`](errors.md#unknown_object), a destination another enum or type holds [`DUPLICATE_NAME`](errors.md#duplicate_name), and a destination in `[Mnemic]` or a `[Mnemic.*]` namespace [`RESERVED_NAMESPACE`](errors.md#reserved_namespace). The same name changes nothing, and a change of letter case alone respells the enum.
+- The enum keeps its identity, values, labels, field references and defaults, and no document is rewritten. The migration sees the new name at once, other sessions after commit, and an abort or a failed migration restores the old one. `[Mnemic].[Enums]` and generated schemas report the new name.
+- An application's queries use the new name after commit. Migration history keeps its text ([migrations](migrations.md), [type renames](composite-types.md#rename-or-move-a-type)).
 
 ## DROP ENUM
 
-```sql
-DROP ENUM [Billing].[ChargeStatus];
+`DROP ENUM` removes an enum that no field and no stored definition uses:
+
+```
+DROP ENUM <enum>
 ```
 
-`DROP ENUM` is rejected with `"Cannot drop enum '<full-name>': field '<field-path>' in collection '<collection>' uses it."` when any collection has a field declared against the enum. Drop or alter the referencing field first (or pick a `REPLACE` target via `ALTER ENUM REMOVE VALUE` instead, when the goal is just to retire specific members). A view, materialized view, trigger, CHECK constraint or computed column that names the enum through a static `ENUM_VALUE` blocks it too, with `DEPENDENT_OBJECTS_EXIST` `"Cannot drop enum '<full-name>': '<definition>' names it. Change that definition first."`.
-
-## See also
-
-- [Schema definition (DDL)](ddl.md) — using enum types as field types
-- [System virtual collections](system-collections.md) — `[Mnemic].[Enums]`
-- [Migrations](migrations.md) — required wrapper for ALTER ENUM
-
-## Detailed syntax and execution
-
-
-<a id="syntax-create--alter--drop-enum"></a>
-
-### CREATE / ALTER / DROP ENUM
-
-Enum members are **underlying-type literals** (INT8 / INT16 / INT32 / INT64 / GUID) with a description string — never bare words. Those five are the only underlying types; `CREATE ENUM [X] (STRING)` (or any other type) is rejected at parse time, and the executor's DDL boundary fail-closes the same whitelist for programmatically-built statements. The `VALUES` list must contain at least one member. Canonical printing rejects an empty programmatic AST instead of emitting the invalid, unreplayable `VALUES ()` form. One definition accepts at most 32,767 members, matching the signed 16-bit count in the persisted registry. Programmatic ASTs above that limit fail before canonical printing or value canonicalization; dense textual statements may reach the statement-wide token limit first. Values are canonicalized to invariant decimal or lowercase GUID `D` form before persistence and deduplication, so aliases such as `1` / `01` cannot name two physical members. Description strings are the case-insensitive labels consumed by `ENUM_VALUE`; descriptions must therefore be unique under `OrdinalIgnoreCase`. `CREATE ENUM` and `ALTER ENUM ... ADD VALUE` reject either kind of duplicate before publication. Programmatic AST member entries, underlying values, and descriptions must be non-null; both strings must be well-formed UTF-16. Canonical printing and direct execution reject an invalid member before traversal or registry mutation, so printer output is replayable and strict UTF-8 persistence cannot change an identity. Enum parsing, validation, and stored-value rewriting use that same invariant form; host culture cannot reinterpret an ASCII `-` or emit another negative sign spelling. There is no `REPLACE VALUE x = 'desc'` form; the only ALTER actions are `ADD VALUE`, `REMOVE VALUE [REPLACE n]`, `RENAME VALUE n TO 'description'`, `SET VALUE n TO m`, `SET TYPE INT8 | INT16 | INT32 | INT64`, and `RENAME TO [destination]`.
-
 ```sql
-CREATE ENUM [App].[OrderStatus] (INT16) VALUES (
-  1 = 'Awaiting payment',
-  2 = 'Paid',
-  3 = 'Shipped'
-);
-ALTER ENUM [App].[OrderStatus] ADD VALUE 4 = 'Cancelled';
-ALTER ENUM [App].[OrderStatus] REMOVE VALUE 3;            -- errors if any document carries 3
-ALTER ENUM [App].[OrderStatus] REMOVE VALUE 3 REPLACE 2;  -- rewrites stored documents first
-ALTER ENUM [App].[OrderStatus] RENAME VALUE 2 TO 'Shipped'; -- relabels a member; values and stored ENUM_VALUE keep it
-ALTER ENUM [App].[OrderStatus] SET VALUE 2 TO 20;         -- revalues a member; every retained version and default follows
-ALTER ENUM [App].[OrderStatus] SET TYPE INT32;            -- widens every field of the enum; values keep their numbers
-DROP ENUM  [App].[OrderStatus];                           -- errors while any field uses the enum
+BEGIN MIGRATION 10;
+
+DROP ENUM [Shop].[Category];
+
+COMMIT MIGRATION;
 ```
 
-## Usage pitfalls
+An enum a field uses cannot be dropped:
 
+```sql
+-- fails with DEPENDENT_OBJECTS_EXIST
+BEGIN MIGRATION 11;
+DROP ENUM [Shop].[OrderStatus];
+```
+
+### Rules
+
+- While a field uses the enum, `DROP ENUM` fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), naming the field (`Cannot drop enum '<full-name>': field '<field-path>' in collection '<collection>' uses it.`). Drop or change the field first, or retire single members with [`REMOVE VALUE`](#remove-value).
+- A view, materialized view, trigger, CHECK or computed field that names the enum through a stored `ENUM_VALUE` refuses the drop the same way (`Cannot drop enum '<full-name>': '<definition>' names it. Change that definition first.`).
+
+## Common mistakes
+
+<a id="pitfall-filter-an-enum-field-by-its-label"></a>
+
+### Filter an enum field by its label
+
+An enum field holds its member's value, so a filter that compares it with a label fails with [`INVALID_VALUE`](errors.md#invalid_value):
+
+```sql
+-- fails with INVALID_VALUE
+FROM [Shop].[Orders] WHERE [Status] = 'Paid' SELECT [CustomerId];
+```
+
+Compare with the value, `[Status] = 2`, which an index can serve, convert the label with `ENUM_VALUE('Paid', '[Shop].[OrderStatus]')`, or compare the label itself, `ENUM_LABEL([Status]) = 'Paid'` ([write and filter enum values](#write-and-filter-enum-values)).
+
+A definition that compares a label fails when it is declared, so a CHECK, a computed field, a partial index or a trigger never holds one:
+
+```sql
+-- fails with INVALID_VALUE
+BEGIN MIGRATION 11;
+ALTER COLLECTION [Shop].[Orders] ADD CHECK ([Status] != 'Paid');
+```
 
 <a id="pitfall-enum_label-can-filter-an-enum-field"></a>
 
 ### `ENUM_LABEL` can filter an enum field
 
-`WHERE ENUM_LABEL([Pri]) = 'High'` and `WHERE UPPER([Name]) = 'X'` use the scalar predicate evaluator. Filtering an enum's underlying value (`WHERE [Pri] = 3`) can use its ordinary index. ENUM_LABEL still requires an enum-typed field reference; INSERT values have no current row.
+`WHERE ENUM_LABEL([Status]) = 'Shipped'` computes the label for each document, so filter on the value, `WHERE [Status] = 3`, where the field's index should serve the filter ([ENUM_LABEL](#enum_label)).
 
 <a id="pitfall-label-an-enum-field-under-its-own-name-through-a-qualified-input"></a>
 
 ### Label an enum field under its own name through a qualified input
 
-`FROM [App].[Tasks] SELECT [Id], ENUM_LABEL([Pri]) AS [Pri]` is `AMBIGUOUS_FIELD`, because `[Pri]` inside the projection names both the stored field and the new alias. Qualify the field — `ENUM_LABEL([Tasks].[Pri]) AS [Pri]` — or keep its slot with `SELECT * REPLACE (ENUM_LABEL([Pri]) AS [Pri])`, or choose another alias such as `[PriLabel]` ([alias rules](queries.md#alias-repeating-an-input-field)). An enum field also takes its member's underlying value, never its label, in INSERT and UPDATE documents (`[Pri]: 3`, not `[Pri]: 'High'`); [`ENUM_VALUE`](#enum_value--label--value-scalar-function) converts a label where one is needed.
+`FROM [Shop].[Orders] SELECT [Id], ENUM_LABEL([Status]) AS [Status]` is [`AMBIGUOUS_FIELD`](errors.md#ambiguous_field), since `[Status]` inside the projection names both the stored field and the new alias. Qualify the field, `ENUM_LABEL([Orders].[Status]) AS [Status]`, keep its slot with `SELECT * REPLACE (ENUM_LABEL([Status]) AS [Status])`, or choose another alias such as `[StatusLabel]` ([alias rules](queries.md#alias-repeating-an-input-field)).
 
 <a id="pitfall-a-row-varying-enum_value-enum-name-projects-as-string"></a>
 
 ### A row-varying `ENUM_VALUE` enum name projects as `STRING`
 
-`ENUM_VALUE('label', 'EnumName')` with a literal enum name, or a bound string parameter in a query, exposes the enum's exact underlying wire type: `INT64` for `INT*`, `GUID` for `GUID`. A schema-owned computed column can likewise declare the matching type directly. If the enum name comes from a row expression, different rows could select enums with different underlying types, so the result schema is `STRING`; compare or cast explicitly when a downstream consumer requires one underlying type.
+An enum name that comes from a row expression makes `ENUM_VALUE` a `STRING`, since rows could name enums of different types ([ENUM_VALUE](#enum_value)). Compare or `CAST` explicitly where a consumer needs one type.
 
 <a id="pitfall-enum-descriptions-are-case-insensitive-identifiers"></a>
+<a id="enum-descriptions-are-case-insensitive-identifiers"></a>
 
-### Enum descriptions are case-insensitive identifiers
+### Two labels that differ only in case are one label
 
-Descriptions are not merely display text: `ENUM_VALUE` resolves them with `OrdinalIgnoreCase`. Two members therefore cannot use descriptions that differ only by case; both `CREATE ENUM` and `ALTER ENUM ... ADD VALUE` reject the second label. Underlying values are canonicalized before the same uniqueness check, so integer or GUID spelling aliases cannot create duplicate physical members either.
+A label is more than display text: `ENUM_VALUE` finds a member by it, so `CREATE ENUM` and `ADD VALUE` refuse a second label that differs only in case, as they refuse a second spelling of one value, with [`DUPLICATE_NAME`](errors.md#duplicate_name) ([CREATE ENUM](#create-enum)).
+
+<a id="pitfall-remove-value-after-a-write-in-the-same-migration"></a>
+
+### `REMOVE VALUE` after a write in the same migration
+
+A migration that wrote a collection that stores the enum cannot then change the enum's values ([ALTER ENUM](#alter-enum)):
+
+```sql
+-- fails with INVALID_TRANSACTION_STATE
+BEGIN MIGRATION 11;
+UPDATE [Shop].[Orders] SET ([DeliverOn]: '2026-04-01') WHERE [CustomerId] = 3;
+ALTER ENUM [Shop].[OrderStatus] REMOVE VALUE 4 REPLACE 2;
+```
+
+Commit the DML in an earlier migration, then change the enum.
+
+## See also
+
+- [Collections and fields](ddl.md) — an enum as a field's type, and `ALTER FIELD ... SET TYPE` into or out of one
+- [System collections](system-collections.md) — `[Mnemic].[Enums]`
+- [Migrations](migrations.md) — the wrapper every enum change runs in
+- [Composite types](composite-types.md) — named types, whose fields may be enums

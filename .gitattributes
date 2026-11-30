@@ -1,0 +1,3 @@
+# The style lint writes each page's baseline byte for byte, and its fixture test checks that a rewrite changes none,
+# so every checkout keeps the line feeds the script writes, on Windows too.
+**/style-baseline/** text eol=lf

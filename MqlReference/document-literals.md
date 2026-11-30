@@ -1,152 +1,286 @@
 # Document literals
 
-> **In this section** — the `(...)` / `[...]` value syntax used by INSERT / UPDATE / REPLACE document literals.
+Write a document's values in MQL's own literal syntax: fields in brackets, objects in parentheses and arrays in square brackets.
 
-MQL uses its own document literal syntax (not JSON):
+A document literal is the `(...)` an `INSERT`, `UPDATE`, `REPLACE` or `ON CONFLICT DO UPDATE` writes. It is no JSON: each field is `[Field]: value`, an object is another `(...)` and an array is `[...]`.
 
-| Value Type | Syntax | Example |
+This page's examples also need:
+
+```sql
+BEGIN MIGRATION 1;
+
+CREATE COLLECTION [Shop].[Bundles] WITH SCHEMA (
+  [Id] INT32 PRIMARY KEY,
+  [Name] STRING NOT NULL,
+  [Parts] ARRAY OBJECT ([Sku] STRING NOT NULL, [Quantity] INT32 NOT NULL)
+    WITH SUBTYPE [standard] ()
+    WITH SUBTYPE [cable] ([LengthCm] INT32),
+  [Offer] OBJECT ([Label] STRING)
+    WITH SUBTYPE [discount] ([Percent] INT32)
+    WITH SUBTYPE [gift] ([Sku] STRING),
+  [Price] STRING PINNED REFERENCES [Shop].[Prices],
+  [Alternatives] ARRAY STRING PINNED REFERENCES [Shop].[Prices]
+);
+
+COMMIT MIGRATION;
+```
+
+## Write a document
+
+<a id="syntax-2-document-literals"></a>
+<a id="detailed-syntax-and-execution"></a>
+<a id="document-literals-1"></a>
+
+Name each field in brackets, then a colon and its value, and separate the fields with commas:
+
+```sql
+INSERT INTO [Shop].[Products] (
+  [Sku]: 'HOM-3003',
+  [Name]: 'Tea towel set',
+  [Price]: 190.50,
+  [Stock]: 25,
+  [Tags]: ['cotton', 'kitchen'],
+  [Dimensions]: ([Width]: 500, [Height]: 700, [Depth]: 5)
+);
+
+FROM [Shop].[Products]
+WHERE [Sku] = 'HOM-3003'
+SELECT [Sku], [Price], [Tags], [Dimensions], [Embedding];
+```
+
+Returns:
+
+| Sku | Price | Tags | Dimensions | Embedding |
+|---|---|---|---|---|
+| 'HOM-3003' | 190.50 | ['cotton', 'kitchen'] | ([Width]: 500, [Height]: 700, [Depth]: 5) | NULL |
+
+- A field the literal leaves out takes its default, or NULL when it declares none, so `[Embedding]` reads NULL here.
+- A literal names each field once, compared without regard to case, at every level and in a `SUBTYPE` literal. A field named twice is [`DUPLICATE_NAME`](errors.md#duplicate_name), and so is an `UPDATE` or `ON CONFLICT DO UPDATE` SET list that assigns one field twice.
+- One literal holds at most 1,024 fields, as a stored schema does, and each nested object holds at most 1,024 more. The parser refuses the next field before it reads it.
+
+## Values
+
+| Type | Written as | Example |
 |------------|--------|---------|
-| String | Single quotes | `'text'`, `'O''Brien'` |
-| Number | Bare literal | `123`, `-45`, `3.14` |
-| Decimal | Bare number or numeric string; the scale is kept | `12.50`, `'12.50'` |
-| Boolean | Bare keyword, or the string `'true'`, `'false'`, `'1'` or `'0'` in any case; the numbers `1` and `0` are rejected | `TRUE`, `FALSE`, `'true'` |
-| Guid | String: hyphenated, 32 bare hex digits, or wrapped in braces or parentheses | `'550e8400-e29b-41d4-a716-446655440000'` |
-| Bytes | Base64 string only; hex text is never read as hex (`'0x0102'` is Base64-decoded or rejected). ASCII whitespace is ignored, and the bits of the last character that no byte holds must be zero (`'AQ=='`, never `'AR=='`) | `'AQID'` (bytes 01 02 03) |
-| Vector | `VECTOR[...]` of numbers; a plain `[...]` is an array, which a `VECTOR(n)` field rejects with `TYPE_MISMATCH` | `VECTOR[0.1, 0.2, 0.3]` |
-| Enum value | The member's underlying value, as a number or its string, never its label | `2`, `'2'` |
-| Null | Bare keyword | `NULL` |
-| Field default | Bare keyword, a field's whole value only: the field's declared default, or NULL when it declares none ([DEFAULT](dml.md#default)) | `[Qty]: DEFAULT` |
-| DateTime | ISO 8601 timestamp string or `NOW`; no offset means UTC | `'2024-01-15T10:30:00Z'`, `'2024-01-15 10:30:00+02:00'`, `NOW` |
-| DateOnly | `'yyyy-MM-dd'`, an ISO 8601 timestamp (its written date), or `NOW` | `'2025-01-02'` |
-| TimeOnly | `'HH:mm'`, `'HH:mm:ss'`, `'HH:mm:ss.fffffff'` (one to seven fraction digits), an ISO 8601 timestamp (its written time), or `NOW` | `'10:30'`, `'10:30:15.25'` |
-| Parameter | `@name` | `@userId` |
-| Nested object | Parentheses | `([City]: 'Boston', [Zip]: '02101')` |
-| Array | Square brackets | `['red', 'blue', 'green']` |
-| Array of objects | Square brackets with nested parens | `[([Type]: 'A'), ([Type]: 'B')]` |
-| Polymorphic sub-doc | `SUBTYPE` keyword | `SUBTYPE [Solar] ([Power]: 100)` |
-| Pinned FK (scalar) | `PIN(id, revision)` | `PIN('a1b2-...', 7)` |
-| Pinned FK (array) | `[PIN(id, rev), …]` | `[PIN('t1', 3), PIN('t2', 7)]` |
+| `STRING` | Single quotes, with a quote doubled ([strings](syntax.md#strings)) | `'text'`, `'O''Brien'` |
+| A number | Decimal digits ([numbers](syntax.md#numbers)) | `123`, `-45`, `3.14` |
+| `DECIMAL` | A number or [numeric text](#numeric-text). Its scale is kept. | `12.50`, `'12.50'` |
+| `BOOL` | `TRUE` or `FALSE`, or the text `'true'`, `'false'`, `'1'` or `'0'` in any case. The numbers `1` and `0` are refused. | `TRUE`, `'true'` |
+| `GUID` | Text: hyphenated, 32 hexadecimal digits, or in braces or parentheses | `'550e8400-e29b-41d4-a716-446655440000'` |
+| `BYTES` | Base64 text only, never hexadecimal: `'0x0102'` is read as Base64 or refused. ASCII white space is ignored, and the bits of the last character that no byte holds are zero (`'AQ=='`, never `'AR=='`). | `'AQID'`, the bytes 01 02 03 |
+| `VECTOR` | `VECTOR[...]` of numbers. A plain `[...]` is an array, which a `VECTOR(n)` field refuses with [`TYPE_MISMATCH`](errors.md#type_mismatch). | `VECTOR[0.1, 0.2, 0.3]` |
+| An enum value | The member's value as a number or its text, never its label ([enums](enums.md)) | `2`, `'2'` |
+| `NULL` | The keyword | `NULL` |
+| The field's default | `DEFAULT`, as a field's whole value only: its declared default, or NULL when it declares none ([DEFAULT](dml.md#default)) | `[Stock]: DEFAULT` |
+| `DATETIME` | ISO 8601 [temporal text](#temporal-text) or `NOW`. Text without an offset is UTC. | `'2024-01-15T10:30:00Z'`, `'2024-01-15 10:30:00+02:00'`, `NOW` |
+| `DATEONLY` | `'yyyy-MM-dd'`, the date a timestamp writes, or `NOW` | `'2025-01-02'` |
+| `TIMEONLY` | `'HH:mm'`, `'HH:mm:ss'`, `'HH:mm:ss.fffffff'` with one to seven fraction digits, the time a timestamp writes, or `NOW` | `'10:30'`, `'10:30:15.25'` |
+| A parameter | `@name` ([parameters](parameters.md)) | `@sku` |
+| An object | Parentheses ([objects](#objects)) | `([Width]: 500, [Height]: 700)` |
+| `ARRAY` | Square brackets ([arrays](#arrays)) | `['red', 'blue']` |
+| `ARRAY OBJECT` | Square brackets around objects | `[([Sku]: 'A'), ([Sku]: 'B')]` |
+| A subtype's object | `SUBTYPE [name]` before the object ([subtypes](#subtypes)) | `SUBTYPE [discount] ([Percent]: 10)` |
+| A pinned reference | `PIN(key, revision)`, and an array of them in brackets ([pinned references](#pinned-references)) | `PIN('CMP-1101', 1)` |
 
-Field names within document literals use bracket syntax: `[FieldName]: value`. Each individual document literal accepts at most 1,024 field assignments, matching the maximum number of fields in a stored schema. A literal names each field once, compared without regard to case, at every nesting level and in a `SUBTYPE` literal; a repeated field is `DUPLICATE_NAME`, as is an UPDATE or `ON CONFLICT DO UPDATE` SET list that assigns one field twice. The parser rejects an additional assignment before constructing it; programmatically supplied ASTs enforce the same limit before printing or execution.
-
-Bare numeric literals follow the [exact Decimal literal rules](syntax.md#numbers) before conversion to the field type. A value that requires Decimal rounding or underflow is rejected during parsing, including inside nested objects and arrays.
+A number follows the [exact `DECIMAL` literal rules](syntax.md#numbers) before it converts to the field's type. A value that `DECIMAL` would round or lose is refused while the statement is parsed, also inside nested objects and arrays.
 
 <a id="numeric-text"></a>
 
-Numeric text — a string read as a number, whether it is written to a numeric field, element or key, compared with a number, or converted by `CAST` / `TRY_CAST` — has one grammar: optional surrounding whitespace, an optional leading `+` or `-`, decimal digits with an optional decimal point, and an optional exponent (`e` or `E`, an optional sign, digits), with `NaN` and `Infinity` also read by a `FLOAT32` or `FLOAT64` destination. A group separator (`'1,000'`), a currency symbol (`'¤8'`), parentheses for a negative (`'(5)'`), a trailing sign (`'5-'`) and hexadecimal (`'0x10'`) name no number: written to a numeric field or key they are `INVALID_VALUE`, compared with a number they match nothing, and `TRY_CAST` reads them as NULL.
+### Numeric text
 
-Numeric strings assigned to `FLOAT32` or `FLOAT64` parse invariantly in the destination type, including array elements and string parameters. Representable small values such as `'1e-40'` for `FLOAT32` and `'1e-300'` for `FLOAT64` retain their floating-point value rather than rounding through Decimal to zero.
+Numeric text is a string read as a number: one written to a numeric field, element or key, compared with a number, or converted by `CAST` or `TRY_CAST`. It has one grammar:
 
-A number assigned to a `STRING` field or array element — a literal, a parameter or an assignment expression — stores its canonical text, the text `CAST(... AS STRING)` renders and a comparison with a STRING reads ([comparison value notes](queries.md#comparison-value-notes)): a `FLOAT64` negative zero stores `'0'`, a DECIMAL keeps its scale (`1.0`) and a `FLOAT32` reads as the `FLOAT64` holding its exact value. NaN and the infinities have no text and are `INVALID_VALUE`. Every other scalar stores its cast text too: a BOOL `'true'` or `'false'`, a DATETIME, DATEONLY or TIMEONLY its ISO 8601 round-trip text (`'2024-06-15T10:00:00.0000000+02:00'`, `'2024-06-15'`, `'10:30:00.0000000'`), a GUID its hyphenated text and BYTES their Base64 text.
+- optional white space around it, an optional leading `+` or `-`, decimal digits with an optional decimal point, and an optional exponent of `e` or `E`, an optional sign and digits;
+- `NaN` and `Infinity` too, for a `FLOAT32` or `FLOAT64` destination.
 
-A `FLOAT64` assigned to a `DECIMAL` field or array element — a parameter or an assignment expression — stores the DECIMAL its canonical text names, the same number `CAST(... AS DECIMAL)` gives ([computed projections](queries.md#computed-projections)): a `double` parameter `0.1` stores `0.1`. A `FLOAT32` stores the DECIMAL of the `FLOAT64` holding its exact value, so a `float` parameter `0.1` stores `0.10000000149011612`. NaN, the infinities and a magnitude from 2^96 up have no DECIMAL and are `INVALID_VALUE`.
+A group separator (`'1,000'`), a currency symbol (`'¤8'`), parentheses for a negative (`'(5)'`), a trailing sign (`'5-'`) and hexadecimal (`'0x10'`) name no number. Written to a numeric field or key they are [`INVALID_VALUE`](errors.md#invalid_value), compared with a number they match nothing, and `TRY_CAST` reads them as NULL.
 
-Integer fields and primary keys reject fractional numeric strings, including primitive-array elements and UPSERT conflict probes. Text such as `'1e-40'` or `'1.00000000000000000000000000001'` cannot become an integer through Decimal rounding. Exact integral text such as `'100e-2'` or `'1.0'` is accepted when it fits the declared integer width.
+Numeric text written to `FLOAT32` or `FLOAT64` is read in the destination type, including array elements and string parameters. A small value such as `'1e-40'` for `FLOAT32` or `'1e-300'` for `FLOAT64` keeps its floating-point value instead of rounding through `DECIMAL` to zero.
 
-## Arrays
+### Integer fields
 
-```sql
--- Scalar array
-[Tags]: ['red', 'blue', 'green']
+An integer field or key refuses fractional numeric text, including a primitive array's elements and an `ON CONFLICT` probe. Text such as `'1e-40'` or `'1.00000000000000000000000000001'` cannot become an integer by rounding through `DECIMAL`. Whole-number text such as `'100e-2'` or `'1.0'` is accepted when it fits the field's width.
 
--- Array of objects
-[Connectors]: [
-  ([Type]: 'CCS', [Power]: 150),
-  ([Type]: 'CHAdeMO', [Power]: 50)
-]
+### A value written to a field of another type
 
--- Array with polymorphic elements
-[Components]: [
-  SUBTYPE [battery] ([Capacity]: 5000),
-  SUBTYPE [motor] ([Torque]: 300)
-]
+- **A number written to a `STRING` field or element**, as a literal, a parameter or an assignment expression, stores its canonical text: the text `CAST(... AS STRING)` renders and a comparison with a `STRING` reads ([comparison value notes](queries.md#comparison-value-notes)). A `FLOAT64` negative zero stores `'0'`, a `DECIMAL` keeps its scale (`1.0`), and a `FLOAT32` reads as the `FLOAT64` that holds its exact value. NaN and the infinities have no text and are [`INVALID_VALUE`](errors.md#invalid_value).
+- **Every other scalar written to a `STRING` field** stores its cast text: a `BOOL` `'true'` or `'false'`, a `DATETIME`, `DATEONLY` or `TIMEONLY` its ISO 8601 round-trip text (`'2024-06-15T10:00:00.0000000+02:00'`, `'2024-06-15'`, `'10:30:00.0000000'`), a `GUID` its hyphenated text and `BYTES` their Base64 text.
+- **A `FLOAT64` written to a `DECIMAL` field or element**, as a parameter or an assignment expression, stores the `DECIMAL` its canonical text names, the number `CAST(... AS DECIMAL)` gives ([computed projections](functions.md#computed-projections)). A `FLOAT64` parameter `0.1` stores `0.1`.
+- **A `FLOAT32` written to a `DECIMAL` field** stores the `DECIMAL` of the `FLOAT64` that holds its exact value, so a 32-bit float parameter `0.1` stores `0.10000000149011612`. NaN, the infinities and a magnitude of 2^96 or more have no `DECIMAL` and are `INVALID_VALUE`.
 
--- Array of pinned FK references — every element is PIN(id, revision)
--- and the field's parent must be declared as `ARRAY <type> PINNED REFERENCES …`
-[TariffRefs]: [PIN('t1-...-...', 3), PIN('t2-...-...', 7)]
+### Temporal text
 
--- PIN(...) literals are allowed in extension positions on polymorphic
--- collections and field-level polymorphic sub-documents — write the
--- pinned value alongside the rest of the subtype's extension fields:
-INSERT INTO [App].[Invoices] SUBTYPE [Paid] (
-  [Id]: '...', [Kind]: 'Paid',
-  [TariffRef]: PIN('a1b2-...-...', 1), [PaidAmount]: 500
-)
-```
-
-## Nested objects
-
-```sql
-[Address]: ([Street]: '123 Main', [City]: 'Stockholm')
-[Details]: ([Priority]: 1, [Tags]: ['urgent', 'review'])
-```
-
-## Polymorphic sub-documents
-
-When a field is declared as polymorphic, use `SUBTYPE` within the document literal:
-
-```sql
--- Single polymorphic field
-[Component]: SUBTYPE [Solar] ([Power]: 100, [Efficiency]: 0.22)
-
--- Polymorphic elements in an array
-[Components]: [
-  SUBTYPE [battery] ([Capacity]: 5000),
-  SUBTYPE [motor] ([Torque]: 300)
-]
-```
-
-## Temporal text
-
-A temporal string — in a document literal, a parameter, a comparison, `CAST`, `TO_TIMESTAMP`, or a field default — is read only in its ISO 8601 forms, the same on every host and in every culture:
+A temporal string is read only in its ISO 8601 forms, the same on every host and in every culture. That holds in a document literal, a parameter, a comparison, `CAST`, `TO_TIMESTAMP` and a field default:
 
 - a date is `yyyy-MM-dd`: a four-digit year and a two-digit month and day;
 - a time of day is `HH:mm`, `HH:mm:ss`, or `HH:mm:ss` followed by `.` and one to seven fraction digits, on a 24-hour clock;
-- a timestamp is a date alone, which names its midnight, or a date and a time of day joined by `T` or one space, optionally followed by `Z` or a `±HH:mm` offset of two-digit hours and minutes. A timestamp without an offset is UTC, never the server's local time. Other offset spellings (`+0200`, `-0530`, `+2:00`, `+02`) name no timestamp.
+- a timestamp is a date alone, which names its midnight, or a date and a time of day joined by `T` or one space. It may end with `Z` or a `±HH:mm` offset of two-digit hours and minutes. A timestamp without an offset is UTC, never the server's local time. Other offset spellings (`+0200`, `-0530`, `+2:00`, `+02`) name no timestamp.
 
-Culture-shaped text such as `'01/02/2025'`, `'2024-06-15T10:00:00+0200'`, `'2025-1-2'`, `'June 15, 2024'`, `'Sat, 15 Jun 2024 10:00:00 GMT'`, or `'10:00 PM'` names no value: such a literal is `INVALID_VALUE`, and a parameter is refused as [parameters](parameters.md) describes. A DATEONLY reads a timestamp's date and a TIMEONLY its time of day as written, never shifted to UTC or the server's zone: `'2025-01-02T23:30:00-05:00'` stores 2025-01-02 and 23:30. A time of day alone is no DATEONLY or DATETIME, and a date alone is no TIMEONLY.
+Culture-shaped text names no value: `'01/02/2025'`, `'2024-06-15T10:00:00+0200'`, `'2025-1-2'`, `'June 15, 2024'`, `'Sat, 15 Jun 2024 10:00:00 GMT'` and `'10:00 PM'`. Such a literal is [`INVALID_VALUE`](errors.md#invalid_value), and a parameter is refused as [parameters](parameters.md#dates-and-times) says.
+
+A `DATEONLY` reads a timestamp's date and a `TIMEONLY` its time of day as written, never shifted to UTC or the server's zone: `'2025-01-02T23:30:00-05:00'` stores 2025-01-02 and 23:30. A time of day alone is no `DATEONLY` or `DATETIME`, and a date alone is no `TIMEONLY`.
+
+## Objects
+
+<a id="nested-objects"></a>
+
+An object is a `(...)` of its own fields, nested as deep as the schema nests:
+
+```sql
+UPDATE [Shop].[Products]
+SET ([Dimensions]: ([Width]: 120, [Height]: 90, [Depth]: 110))
+WHERE [Sku] = 'HOM-3002';
+
+FROM [Shop].[Products] WHERE [Sku] = 'HOM-3002' SELECT [Sku], [Dimensions];
+```
+
+Returns:
+
+| Sku | Dimensions |
+|---|---|
+| 'HOM-3002' | ([Width]: 120, [Height]: 90, [Depth]: 110) |
+
+`()` is an object with no fields. A path reads one field of an object, `[Dimensions].[Width]` ([nested field access](queries.md#nested-field-access)).
+
+## Arrays
+
+An array is a `[...]` of its elements, and an `ARRAY OBJECT` is an array of objects:
+
+```sql
+INSERT INTO [Shop].[Bundles] (
+  [Id]: 1,
+  [Name]: 'Desk set',
+  [Parts]: [
+    SUBTYPE [standard] ([Sku]: 'CMP-1101', [Quantity]: 1),
+    SUBTYPE [standard] ([Sku]: 'CMP-1102', [Quantity]: 2)
+  ]
+);
+
+UPDATE [Shop].[Products] SET ([Tags]: ['wireless', 'bluetooth']) WHERE [Sku] = 'ELE-2001';
+
+FROM [Shop].[Products] WHERE [Sku] = 'ELE-2001' SELECT [Sku], [Tags];
+```
+
+Returns:
+
+| Sku | Tags |
+|---|---|
+| 'ELE-2001' | ['wireless', 'bluetooth'] |
+
+- `[]` is an empty array, which differs from NULL.
+- An array's element is never NULL: `['a', NULL]` is [`INVALID_VALUE`](errors.md#invalid_value).
+- `ALTER [Tags] (APPEND ['new'])` in a SET list changes an array in place instead of replacing it ([editing arrays](arrays.md#editing-arrays)).
+- A filter tests each element with `[]`, `WHERE [Tags][] = 'wireless'` ([array queries](arrays.md)).
+
+## Subtypes
+
+<a id="polymorphic-sub-documents"></a>
+
+A field whose object has subtypes takes `SUBTYPE [name]` before each object, and so does each element of an `ARRAY OBJECT` with subtypes ([objects with subtypes](polymorphism.md#objects-with-subtypes)):
+
+```sql
+INSERT INTO [Shop].[Bundles] (
+  [Id]: 2,
+  [Name]: 'Cable kit',
+  [Parts]: [
+    SUBTYPE [standard] ([Sku]: 'CMP-1101', [Quantity]: 1),
+    SUBTYPE [cable] ([Sku]: 'CMP-1102', [Quantity]: 1, [LengthCm]: 150)
+  ],
+  [Offer]: SUBTYPE [discount] ([Label]: 'Spring', [Percent]: 10)
+);
+
+FROM [Shop].[Bundles]
+WHERE [Id] = 2
+SELECT [Name], [Offer].[Label] AS [Label], [Offer].[Percent] AS [Percent];
+```
+
+Returns:
+
+| Name | Label | Percent |
+|---|---|---|
+| 'Cable kit' | 'Spring' | 10 |
+
+A document of a collection with subtypes names its subtype in the statement instead, `INSERT INTO [Shop].[Payments] SUBTYPE [card] (...)` ([insert a document of a subtype](polymorphism.md#insert-a-document-of-a-subtype)).
+
+## Pinned references
+
+A field declared `PINNED REFERENCES` holds `PIN(key, revision)`: the key of a document of a temporal collection and the revision of it that the field keeps. An array of pins takes a `PIN` for every element ([pinned references](ddl.md#pinned-references-pinned-references)):
+
+```sql
+UPDATE [Shop].[Bundles]
+SET ([Price]: PIN('CMP-1101', 1), [Alternatives]: [PIN('ELE-2001', 1), PIN('ELE-2001', 2)])
+WHERE [Id] = 1;
+
+FROM [Shop].[Bundles]
+WHERE [Id] = 1
+SELECT [Price].[Id] AS [Sku], [Price].[Revision] AS [Revision];
+```
+
+Returns:
+
+| Sku | Revision |
+|---|---|
+| 'CMP-1101' | 1 |
+
+A `PIN` may stand in a subtype's field too, beside the subtype's other fields.
 
 ## Assignment expressions
 
-UPDATE SET accepts a field copy such as `[Target]: [Source]` or `[Target]: [Address].[City]`, and parenthesized expressions such as `[Total]: ([Price] * [Qty])`. Expressions read the original row.
+<a id="syntax-assignment-expressions"></a>
+<a id="assignment-expressions-1"></a>
 
-Square brackets whose contents start an array value keep their literal meaning: `[1]`, `[TRUE]`, `[NULL]`, `[DEFAULT]`, `[@value]`, and `['text']` are arrays, and an array holding `DEFAULT` is refused, since DEFAULT is a field's whole value and never an element ([DEFAULT](dml.md#default)). To copy a field with such a name, use parentheses: `[Target]: ([TRUE])`. The canonical printer uses parentheses for standalone field copies. `()` and `([Field]: value)` remain nested documents; other parenthesized assignment values are expressions. INSERT still rejects expressions that require an existing row.
+An `UPDATE` SET list also takes a copy of a field, such as `[Target]: [Source]` or `[Target]: [Address].[City]`, and an expression in parentheses, such as `[Total]: ([Price] * [Qty])`. An expression reads the row as it was before the statement:
 
-UPDATE SET and ON CONFLICT DO UPDATE SET additionally accept `ALTER [Tags] (APPEND ['new'])` alongside value assignments. An ALTER entry mutates an existing array; it is not a value literal. See [Editing arrays](arrays.md#editing-arrays) for nested operations and restrictions on INSERT, REPLACE, and defaults.
+```sql
+UPDATE [Shop].[Products] SET ([Stock]: ([Stock] + 5)) WHERE [Sku] = 'HOM-3002';
+
+FROM [Shop].[Products] WHERE [Sku] = 'HOM-3002' SELECT [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'HOM-3002' | 5 |
+
+- After `:` a `[` whose text begins as a value does opens an array ([square brackets](syntax.md#square-brackets-names-and-arrays)). `[1]`, `[TRUE]`, `[NULL]`, `[DEFAULT]`, `[@value]`, `['text']`, `[]` and an array that begins with a comment are arrays.
+- An array that holds `DEFAULT` is refused, since `DEFAULT` is a field's whole value and never an element ([DEFAULT](dml.md#default)).
+- To copy a field whose name begins as a value does, use parentheses: `[Target]: ([TRUE])`, `[Total]: ([1st]) + 1`. An array that the statement goes on with `.` or an operator is refused with that advice.
+- The canonical printer writes parentheses around a copy of a field alone and around every expression whose first name begins as a value does.
+- `()` and `([Field]: value)` are objects, and every other value in parentheses is an expression. `INSERT` refuses an expression that reads an existing row.
+- A SET list also takes `ALTER [Tags] (APPEND ['new'])` beside value assignments. It changes an existing array and is no value ([editing arrays](arrays.md#editing-arrays)), with its own rules for `INSERT`, `REPLACE` and defaults.
+
+## Common mistakes
+
+### A JSON object is no document literal
+
+A JSON object is a [`SYNTAX_ERROR`](errors.md#syntax_error):
+
+```sql
+-- fails with SYNTAX_ERROR
+INSERT INTO [Shop].[Customers] {"Id": 4, "Name": "Dana Ruiz", "Country": "ES", "Since": "2026-01-05"};
+```
+
+Write each field in brackets and each text in single quotes:
+
+```sql
+INSERT INTO [Shop].[Customers] ([Id]: 4, [Name]: 'Dana Ruiz', [Country]: 'ES', [Since]: '2026-01-05');
+```
+
+### An enum field takes the value, not the label
+
+An enum field takes the member's value, `[Status]: 2`, and its label is [`INVALID_VALUE`](errors.md#invalid_value):
+
+```sql
+-- fails with INVALID_VALUE
+UPDATE [Shop].[Orders] SET ([Status]: 'Paid') WHERE [CustomerId] = 3;
+```
+
+A filter `WHERE [Status] = 'Paid'` fails with [`INVALID_VALUE`](errors.md#invalid_value) too, because the label is no member's value. `ENUM_VALUE` converts a label to its value ([enums](enums.md#write-and-filter-enum-values)).
 
 ## See also
 
-- [DML](dml.md) — INSERT / UPDATE / REPLACE statements
-- [Polymorphism](polymorphism.md)
-- [Schema definition (DDL)](ddl.md) — declaring `OBJECT` and `ARRAY` fields
-
-## Detailed syntax and execution
-
-
-<a id="syntax-2-document-literals"></a>
-
-### Document literals
-
-Used by `INSERT`, `UPDATE SET`, `REPLACE SET`. Form: `(Field: value, ...)`. Each individual literal accepts at most 1,024 field assignments, matching the stored-schema field limit. The same bound applies to nested objects and programmatically constructed ASTs.
-
-```sql
-([Id]: 1, [Name]: 'A', [Tags]: ['x', 'y'], [Address]: ([City]: 'Boston'))
-```
-
-- Bracketed field names; `:` separator; comma between assignments.
-- Nested objects: nested `(...)` literal.
-- Arrays: `[elem, elem, …]`. Element-of-object: `[(field: v), …]`.
-- Polymorphic field: `SUBTYPE [discriminator] (...)` prefix on the literal.
-- Pinned FK (scalar): `PIN(id, revision)`.
-- Pinned FK (array): `[PIN(id, revision), PIN(id, revision), …]` — every element of an `ARRAY <type> PINNED REFERENCES …` field must use `PIN(...)`.
-- Pinned FK in a polymorphic-extension subtype: declare and write the same way, just inside the subtype's field list — `WITH SUBTYPE [X] ([Ref] GUID PINNED REFERENCES [...]…)` and `INSERT … SUBTYPE [X] (..., [Ref]: PIN(id, rev))`.
-
-<a id="syntax-assignment-expressions"></a>
-
-### Assignment expressions
-
-UPDATE SET accepts a field copy such as `[Target]: [Source]` or `[Target]: [Address].[City]`, and parenthesized expressions such as `[Total]: ([Price] * [Qty])`. Expressions read the original row.
-
-Square brackets whose contents start an array value keep their literal meaning: `[1]`, `[TRUE]`, `[NULL]`, `[@value]`, and `['text']` are arrays. To copy a field with such a name, use parentheses: `[Target]: ([TRUE])`. The canonical printer uses parentheses for standalone field copies. `()` and `([Field]: value)` remain nested documents; other parenthesized assignment values are expressions. INSERT still rejects expressions that require an existing row.
-
-See [`document-literals.md`](document-literals.md).
+- [Insert, update and delete](dml.md) — the statements that write documents
+- [Subtypes](polymorphism.md) — collections and objects with subtypes
+- [Collections and fields](ddl.md) — declaring `OBJECT` and `ARRAY` fields
+- [Parameters](parameters.md) — values sent beside a statement's text

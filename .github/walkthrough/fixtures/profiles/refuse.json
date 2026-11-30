@@ -1,0 +1,6 @@
+{
+  "description": "Refuses a block that publishes the host's port 5150.",
+  "refuse": [
+    { "pattern": "(?<!\\d)5150:\\d", "reason": "publishes the host's port 5150, where a reader's own server listens" }
+  ]
+}

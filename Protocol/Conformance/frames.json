@@ -1,0 +1,764 @@
+{
+  "frames": [
+    {
+      "name": "Connect to a database",
+      "direction": "client",
+      "opcode": 96,
+      "payload": "010000000100040073686f7003006170700600733363726574",
+      "frame": "1a00000060010000000100040073686f7003006170700600733363726574",
+      "fields": {
+        "requestId": 1,
+        "protocolVersion": 1,
+        "dbName": "shop",
+        "user": "app",
+        "password": "s3cret"
+      }
+    },
+    {
+      "name": "Connect to the server, with no database",
+      "direction": "client",
+      "opcode": 96,
+      "payload": "0200000001000000020073610600733363726574",
+      "frame": "15000000600200000001000000020073610600733363726574",
+      "fields": {
+        "requestId": 2,
+        "protocolVersion": 1,
+        "dbName": "",
+        "user": "sa",
+        "password": "s3cret"
+      }
+    },
+    {
+      "name": "ExecuteMql without options or parameters",
+      "direction": "client",
+      "opcode": 160,
+      "payload": "03000000001400000046524f4d205b53686f705d2e5b4f72646572735d0000",
+      "frame": "20000000a003000000001400000046524f4d205b53686f705d2e5b4f72646572735d0000",
+      "fields": {
+        "requestId": 3,
+        "flags": 0,
+        "includeTotalCount": false,
+        "readSources": false,
+        "mql": "FROM [Shop].[Orders]",
+        "parameters": []
+      }
+    },
+    {
+      "name": "ExecuteMql with every option and parameters",
+      "direction": "client",
+      "opcode": 160,
+      "payload": "0400000007140000000a0000004200000046524f4d205b53686f705d2e5b4f72646572735d205748455245205b546f74616c5d203e20406d696e20414e44205b506c6163656441745d203e3d204073696e63650200036d696e0b422700000000000000000000000002000573696e63650700b49858158ddc080000",
+      "frame": "7c000000a00400000007140000000a0000004200000046524f4d205b53686f705d2e5b4f72646572735d205748455245205b546f74616c5d203e20406d696e20414e44205b506c6163656441745d203e3d204073696e63650200036d696e0b422700000000000000000000000002000573696e63650700b49858158ddc080000",
+      "fields": {
+        "requestId": 4,
+        "flags": 7,
+        "includeTotalCount": true,
+        "readSources": true,
+        "pageOffset": 20,
+        "pageLimit": 10,
+        "mql": "FROM [Shop].[Orders] WHERE [Total] > @min AND [PlacedAt] >= @since",
+        "parameters": [
+          {
+            "name": "min",
+            "type": "DECIMAL",
+            "value": "100.50"
+          },
+          {
+            "name": "since",
+            "type": "DATETIME",
+            "value": "2024-06-15T08:30:00.0000000+00:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CancelRequest",
+      "direction": "client",
+      "opcode": 98,
+      "payload": "04000000",
+      "frame": "050000006204000000",
+      "fields": {
+        "targetRequestId": 4
+      }
+    },
+    {
+      "name": "ResetSession",
+      "direction": "client",
+      "opcode": 97,
+      "payload": "05000000",
+      "frame": "050000006105000000",
+      "fields": {
+        "requestId": 5
+      }
+    },
+    {
+      "name": "Ping with an opaque payload",
+      "direction": "client",
+      "opcode": 112,
+      "payload": "0102030405060708",
+      "frame": "09000000700102030405060708",
+      "fields": {
+        "payload": "0102030405060708"
+      }
+    },
+    {
+      "name": "Connect-Ok",
+      "direction": "server",
+      "opcode": 128,
+      "payload": "010000000300000001000500312e302e30",
+      "frame": "1200000080010000000300000001000500312e302e30",
+      "fields": {
+        "requestId": 1,
+        "schemaLevel": 3,
+        "protocolVersion": 1,
+        "serverVersion": "1.0.0"
+      }
+    },
+    {
+      "name": "Reset-Ok",
+      "direction": "server",
+      "opcode": 128,
+      "payload": "0500000003000000",
+      "frame": "09000000800500000003000000",
+      "fields": {
+        "requestId": 5,
+        "schemaLevel": 3
+      }
+    },
+    {
+      "name": "MqlOk of a statement with no count",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "030000000002000000000000000014004d6967726174696f6e20636f6d6d69747465642e0000",
+      "frame": "27000000a3030000000002000000000000000014004d6967726174696f6e20636f6d6d69747465642e0000",
+      "fields": {
+        "requestId": 3,
+        "sessionState": 0,
+        "resultKind": 2,
+        "affectedCount": "0",
+        "message": "Migration committed.",
+        "txId": null,
+        "subscriptionId": null,
+        "subscriptionKind": null
+      }
+    },
+    {
+      "name": "MqlOk with an affected count",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "040000000001050000000000000017003520646f63756d656e742873292061666665637465642e0000",
+      "frame": "2a000000a3040000000001050000000000000017003520646f63756d656e742873292061666665637465642e0000",
+      "fields": {
+        "requestId": 4,
+        "sessionState": 0,
+        "resultKind": 1,
+        "affectedCount": "5",
+        "message": "5 document(s) affected.",
+        "txId": null,
+        "subscriptionId": null,
+        "subscriptionKind": null
+      }
+    },
+    {
+      "name": "MqlOk of a write that matched nothing",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "040000000001000000000000000017003020646f63756d656e742873292061666665637465642e0000",
+      "frame": "2a000000a3040000000001000000000000000017003020646f63756d656e742873292061666665637465642e0000",
+      "fields": {
+        "requestId": 4,
+        "sessionState": 0,
+        "resultKind": 1,
+        "affectedCount": "0",
+        "message": "0 document(s) affected.",
+        "txId": null,
+        "subscriptionId": null,
+        "subscriptionKind": null
+      }
+    },
+    {
+      "name": "MqlOk of BEGIN TRANSACTION",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "060000000102000000000000000014005472616e73616374696f6e20737461727465642e010193f2a17b5c7d118e2a91b7c4d05f1300",
+      "frame": "37000000a3060000000102000000000000000014005472616e73616374696f6e20737461727465642e010193f2a17b5c7d118e2a91b7c4d05f1300",
+      "fields": {
+        "requestId": 6,
+        "sessionState": 1,
+        "resultKind": 2,
+        "affectedCount": "0",
+        "message": "Transaction started.",
+        "txId": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+        "subscriptionId": null,
+        "subscriptionKind": null
+      }
+    },
+    {
+      "name": "MqlOk of SUBSCRIBE",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "07000000100200000000000000001500537562736372697074696f6e20637265617465642e000114007375625f3030303030303030303030303030303101",
+      "frame": "3f000000a307000000100200000000000000001500537562736372697074696f6e20637265617465642e000114007375625f3030303030303030303030303030303101",
+      "fields": {
+        "requestId": 7,
+        "sessionState": 16,
+        "resultKind": 2,
+        "affectedCount": "0",
+        "message": "Subscription created.",
+        "txId": null,
+        "subscriptionId": "sub_0000000000000001",
+        "subscriptionKind": 1
+      }
+    },
+    {
+      "name": "MqlOk of SUBSCRIBE TO DEPENDENCY",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "07000000100200000000000000001500537562736372697074696f6e20637265617465642e000114007375625f3030303030303030303030303030303402",
+      "frame": "3f000000a307000000100200000000000000001500537562736372697074696f6e20637265617465642e000114007375625f3030303030303030303030303030303402",
+      "fields": {
+        "requestId": 7,
+        "sessionState": 16,
+        "resultKind": 2,
+        "affectedCount": "0",
+        "message": "Subscription created.",
+        "txId": null,
+        "subscriptionId": "sub_0000000000000004",
+        "subscriptionKind": 2
+      }
+    },
+    {
+      "name": "MqlOk of SUBSCRIBE TO PLUGIN",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "07000000100200000000000000001c00506c7567696e20737562736372697074696f6e20637265617465642e000114007375625f3030303030303030303030303030303503",
+      "frame": "46000000a307000000100200000000000000001c00506c7567696e20737562736372697074696f6e20637265617465642e000114007375625f3030303030303030303030303030303503",
+      "fields": {
+        "requestId": 7,
+        "sessionState": 16,
+        "resultKind": 2,
+        "affectedCount": "0",
+        "message": "Plugin subscription created.",
+        "txId": null,
+        "subscriptionId": "sub_0000000000000005",
+        "subscriptionKind": 3
+      }
+    },
+    {
+      "name": "MqlOk inside a migration with settings",
+      "direction": "server",
+      "opcode": 163,
+      "payload": "080000000c02000000000000000000000000",
+      "frame": "13000000a3080000000c02000000000000000000000000",
+      "fields": {
+        "requestId": 8,
+        "sessionState": 12,
+        "resultKind": 2,
+        "affectedCount": "0",
+        "message": "",
+        "txId": null,
+        "subscriptionId": null,
+        "subscriptionKind": null
+      }
+    },
+    {
+      "name": "ResultEnd of a query",
+      "direction": "server",
+      "opcode": 162,
+      "payload": "090000000000ffffffffffffffff",
+      "frame": "0f000000a2090000000000ffffffffffffffff",
+      "fields": {
+        "requestId": 9,
+        "sessionState": 0,
+        "statementOutcome": false,
+        "totalCount": "-1"
+      }
+    },
+    {
+      "name": "ResultEnd of a query with its total count",
+      "direction": "server",
+      "opcode": 162,
+      "payload": "0a0000000000d204000000000000",
+      "frame": "0f000000a20a0000000000d204000000000000",
+      "fields": {
+        "requestId": 10,
+        "sessionState": 0,
+        "statementOutcome": false,
+        "totalCount": "1234"
+      }
+    },
+    {
+      "name": "ResultEnd of a write's RETURNING inside a transaction",
+      "direction": "server",
+      "opcode": 162,
+      "payload": "0b0000000101ffffffffffffffff",
+      "frame": "0f000000a20b0000000101ffffffffffffffff",
+      "fields": {
+        "requestId": 11,
+        "sessionState": 1,
+        "statementOutcome": true,
+        "totalCount": "-1"
+      }
+    },
+    {
+      "name": "Error of a missing collection",
+      "direction": "server",
+      "opcode": 129,
+      "payload": "0c000000002d00436f6c6c656374696f6e20275b53686f705d2e5b4d697373696e675d2720646f6573206e6f742065786973742e0014434f4c4c454354494f4e5f4e4f545f464f554e44",
+      "frame": "4b000000810c000000002d00436f6c6c656374696f6e20275b53686f705d2e5b4d697373696e675d2720646f6573206e6f742065786973742e0014434f4c4c454354494f4e5f4e4f545f464f554e44",
+      "fields": {
+        "requestId": 12,
+        "sessionState": 0,
+        "message": "Collection '[Shop].[Missing]' does not exist.",
+        "errorClass": 0,
+        "code": "COLLECTION_NOT_FOUND"
+      }
+    },
+    {
+      "name": "Error of a write conflict in a transaction",
+      "direction": "server",
+      "opcode": 129,
+      "payload": "0d000000012d00416e6f74686572207472616e73616374696f6e2077726f74652074686520646f63756d656e742066697273742e020f54585f434f4e464c4943545f465757",
+      "frame": "46000000810d000000012d00416e6f74686572207472616e73616374696f6e2077726f74652074686520646f63756d656e742066697273742e020f54585f434f4e464c4943545f465757",
+      "fields": {
+        "requestId": 13,
+        "sessionState": 1,
+        "message": "Another transaction wrote the document first.",
+        "errorClass": 2,
+        "code": "TX_CONFLICT_FWW"
+      }
+    },
+    {
+      "name": "Pong echoing a Ping's payload",
+      "direction": "server",
+      "opcode": 113,
+      "payload": "0102030405060708",
+      "frame": "09000000710102030405060708",
+      "fields": {
+        "echo": "0102030405060708"
+      }
+    },
+    {
+      "name": "ChangeNotification with an INT32 key",
+      "direction": "server",
+      "opcode": 114,
+      "payload": "14007375625f303030303030303030303030303030310f005b53686f705d2e5b4f72646572735d022a0000000600496e7365727400b49858158ddc0800",
+      "frame": "3e0000007214007375625f303030303030303030303030303030310f005b53686f705d2e5b4f72646572735d022a0000000600496e7365727400b49858158ddc0800",
+      "fields": {
+        "subscriptionId": "sub_0000000000000001",
+        "collection": "[Shop].[Orders]",
+        "key": {
+          "type": "INT32",
+          "value": 42
+        },
+        "changeType": "Insert",
+        "timestamp": "638540370000000000",
+        "sourceCollection": null,
+        "sourceKey": null
+      }
+    },
+    {
+      "name": "ChangeNotification with a GUID key",
+      "direction": "server",
+      "opcode": 114,
+      "payload": "14007375625f303030303030303030303030303030310f005b53686f705d2e5b4f72646572735d060193f2a17b5c7d118e2a91b7c4d05f13060055706461746500b49858158ddc0800",
+      "frame": "4a0000007214007375625f303030303030303030303030303030310f005b53686f705d2e5b4f72646572735d060193f2a17b5c7d118e2a91b7c4d05f13060055706461746500b49858158ddc0800",
+      "fields": {
+        "subscriptionId": "sub_0000000000000001",
+        "collection": "[Shop].[Orders]",
+        "key": {
+          "type": "GUID",
+          "value": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13"
+        },
+        "changeType": "Update",
+        "timestamp": "638540370000000000",
+        "sourceCollection": null,
+        "sourceKey": null
+      }
+    },
+    {
+      "name": "ChangeNotification with a STRING key",
+      "direction": "server",
+      "opcode": 114,
+      "payload": "14007375625f3030303030303030303030303030303211005b53686f705d2e5b50726f64756374735d0106000000536b752d3432060044656c65746500b49858158ddc0800",
+      "frame": "460000007214007375625f3030303030303030303030303030303211005b53686f705d2e5b50726f64756374735d0106000000536b752d3432060044656c65746500b49858158ddc0800",
+      "fields": {
+        "subscriptionId": "sub_0000000000000002",
+        "collection": "[Shop].[Products]",
+        "key": {
+          "type": "STRING",
+          "value": "Sku-42"
+        },
+        "changeType": "Delete",
+        "timestamp": "638540370000000000",
+        "sourceCollection": null,
+        "sourceKey": null
+      }
+    },
+    {
+      "name": "ChangeNotification with an empty BYTES key",
+      "direction": "server",
+      "opcode": 114,
+      "payload": "14007375625f303030303030303030303030303030330e005b53686f705d2e5b426c6f62735d080000000004005365616c00b49858158ddc0800",
+      "frame": "3b0000007214007375625f303030303030303030303030303030330e005b53686f705d2e5b426c6f62735d080000000004005365616c00b49858158ddc0800",
+      "fields": {
+        "subscriptionId": "sub_0000000000000003",
+        "collection": "[Shop].[Blobs]",
+        "key": {
+          "type": "BYTES",
+          "value": ""
+        },
+        "changeType": "Seal",
+        "timestamp": "638540370000000000",
+        "sourceCollection": null,
+        "sourceKey": null
+      }
+    },
+    {
+      "name": "Dependency ChangeNotification",
+      "direction": "server",
+      "opcode": 114,
+      "payload": "14007375625f3030303030303030303030303030303413005b53686f705d2e5b4f726465724c696e65735d030700000000000000060055706461746500b49858158ddc080111005b53686f705d2e5b50726f64756374735d060193f2a17b5c7d118e2a91b7c4d05f13",
+      "frame": "6a0000007214007375625f3030303030303030303030303030303413005b53686f705d2e5b4f726465724c696e65735d030700000000000000060055706461746500b49858158ddc080111005b53686f705d2e5b50726f64756374735d060193f2a17b5c7d118e2a91b7c4d05f13",
+      "fields": {
+        "subscriptionId": "sub_0000000000000004",
+        "collection": "[Shop].[OrderLines]",
+        "key": {
+          "type": "INT64",
+          "value": "7"
+        },
+        "changeType": "Update",
+        "timestamp": "638540370000000000",
+        "sourceCollection": "[Shop].[Products]",
+        "sourceKey": {
+          "type": "GUID",
+          "value": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13"
+        }
+      }
+    },
+    {
+      "name": "SchemaChanged",
+      "direction": "server",
+      "opcode": 115,
+      "payload": "04000000",
+      "frame": "050000007304000000",
+      "fields": {
+        "schemaLevel": 4
+      }
+    },
+    {
+      "name": "PluginNotification",
+      "direction": "server",
+      "opcode": 116,
+      "payload": "14007375625f303030303030303030303030303030353d9a6e215c474f0b8e2a91b7c4d05f1306006576656e74730400000001030307",
+      "frame": "370000007414007375625f303030303030303030303030303030353d9a6e215c474f0b8e2a91b7c4d05f1306006576656e74730400000001030307",
+      "fields": {
+        "subscriptionId": "sub_0000000000000005",
+        "pluginId": "3d9a6e21-5c47-4f0b-8e2a-91b7c4d05f13",
+        "channel": "events",
+        "payload": "01030307"
+      }
+    },
+    {
+      "name": "SubscriptionEnded",
+      "direction": "server",
+      "opcode": 118,
+      "payload": "14007375625f303030303030303030303030303030312900436f6c6c656374696f6e20275b53686f705d2e5b4f72646572735d27207761732064726f707065642e0014434f4c4c454354494f4e5f4e4f545f464f554e44",
+      "frame": "580000007614007375625f303030303030303030303030303030312900436f6c6c656374696f6e20275b53686f705d2e5b4f72646572735d27207761732064726f707065642e0014434f4c4c454354494f4e5f4e4f545f464f554e44",
+      "fields": {
+        "subscriptionId": "sub_0000000000000001",
+        "message": "Collection '[Shop].[Orders]' was dropped.",
+        "errorClass": 0,
+        "code": "COLLECTION_NOT_FOUND"
+      }
+    },
+    {
+      "name": "SessionTerminated",
+      "direction": "server",
+      "opcode": 117,
+      "payload": "1c0054686520736572766572206973207368757474696e6720646f776e2e031253455353494f4e5f5445524d494e41544544",
+      "frame": "33000000751c0054686520736572766572206973207368757474696e6720646f776e2e031253455353494f4e5f5445524d494e41544544",
+      "fields": {
+        "message": "The server is shutting down.",
+        "errorClass": 3,
+        "code": "SESSION_TERMINATED"
+      }
+    }
+  ],
+  "malformed": [
+    {
+      "name": "Connect-Ok with an empty server version",
+      "opcode": 128,
+      "answers": "Connect",
+      "payload": "010000000300000001000000"
+    },
+    {
+      "name": "Connect-Ok whose server version is only white space",
+      "opcode": 128,
+      "answers": "Connect",
+      "payload": "0100000003000000010002002009"
+    },
+    {
+      "name": "Connect-Ok whose server version is not UTF-8",
+      "opcode": 128,
+      "answers": "Connect",
+      "payload": "010000000300000001000500ff2e302e30"
+    },
+    {
+      "name": "Connect-Ok with a negative schema level",
+      "opcode": 128,
+      "answers": "Connect",
+      "payload": "01000000ffffffff01000500312e302e30"
+    },
+    {
+      "name": "Connect-Ok cut short in its server version",
+      "opcode": 128,
+      "answers": "Connect",
+      "payload": "010000000300000001000500312e302e"
+    },
+    {
+      "name": "Connect-Ok with a trailing byte",
+      "opcode": 128,
+      "answers": "Connect",
+      "payload": "010000000300000001000500312e302e3000"
+    },
+    {
+      "name": "Reset-Ok with a negative schema level",
+      "opcode": 128,
+      "answers": "ResetSession",
+      "payload": "05000000ffffffff"
+    },
+    {
+      "name": "Reset-Ok of 7 bytes",
+      "opcode": 128,
+      "answers": "ResetSession",
+      "payload": "05000000030000"
+    },
+    {
+      "name": "Reset-Ok of 9 bytes",
+      "opcode": 128,
+      "answers": "ResetSession",
+      "payload": "050000000300000000"
+    },
+    {
+      "name": "SchemaChanged with a negative level",
+      "opcode": 115,
+      "payload": "ffffffff"
+    },
+    {
+      "name": "SchemaChanged of 3 bytes",
+      "opcode": 115,
+      "payload": "040000"
+    },
+    {
+      "name": "SchemaChanged of 5 bytes",
+      "opcode": 115,
+      "payload": "0400000000"
+    },
+    {
+      "name": "Pong of 65 bytes",
+      "opcode": 113,
+      "payload": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+    },
+    {
+      "name": "MqlOk with a trailing byte",
+      "opcode": 163,
+      "payload": "030000000001050000000000000002006f6b000000"
+    },
+    {
+      "name": "MqlOk cut short before its subscription marker",
+      "opcode": 163,
+      "payload": "030000000001050000000000000002006f6b00"
+    },
+    {
+      "name": "MqlOk with a session-state bit no part names",
+      "opcode": 163,
+      "payload": "030000002001050000000000000002006f6b0000"
+    },
+    {
+      "name": "MqlOk holding a transaction and a migration at once",
+      "opcode": 163,
+      "payload": "030000000501050000000000000002006f6b0000"
+    },
+    {
+      "name": "MqlOk with result kind 0",
+      "opcode": 163,
+      "payload": "030000000000050000000000000002006f6b0000"
+    },
+    {
+      "name": "MqlOk of kind Ok with a non-zero count",
+      "opcode": 163,
+      "payload": "030000000002050000000000000002006f6b0000"
+    },
+    {
+      "name": "MqlOk with a negative affected count",
+      "opcode": 163,
+      "payload": "030000000001ffffffffffffffff02006f6b0000"
+    },
+    {
+      "name": "MqlOk whose message is not UTF-8",
+      "opcode": 163,
+      "payload": "03000000000105000000000000000200ff6b0000"
+    },
+    {
+      "name": "MqlOk with a transaction marker of 2",
+      "opcode": 163,
+      "payload": "030000000001050000000000000002006f6b0200"
+    },
+    {
+      "name": "MqlOk with a subscription marker of 2",
+      "opcode": 163,
+      "payload": "030000000001050000000000000002006f6b0002"
+    },
+    {
+      "name": "MqlOk with an empty subscription id",
+      "opcode": 163,
+      "payload": "030000000001050000000000000002006f6b0001000001"
+    },
+    {
+      "name": "MqlOk with a subscription id of 256 bytes",
+      "opcode": 163,
+      "payload": "070000001002000000000000000002006f6b000100017373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737301"
+    },
+    {
+      "name": "MqlOk cut short before its subscription kind",
+      "opcode": 163,
+      "payload": "070000001002000000000000000002006f6b0001010073"
+    },
+    {
+      "name": "MqlOk with a subscription kind of 0",
+      "opcode": 163,
+      "payload": "070000001002000000000000000002006f6b000101007300"
+    },
+    {
+      "name": "MqlOk with a subscription kind of 4",
+      "opcode": 163,
+      "payload": "070000001002000000000000000002006f6b000101007304"
+    },
+    {
+      "name": "MqlOk with a subscription kind but no subscription id",
+      "opcode": 163,
+      "payload": "030000000001050000000000000002006f6b000001"
+    },
+    {
+      "name": "ResultEnd with an outcome byte of 2",
+      "opcode": 162,
+      "payload": "090000000002ffffffffffffffff"
+    },
+    {
+      "name": "ResultEnd with a total count of -2",
+      "opcode": 162,
+      "payload": "090000000000feffffffffffffff"
+    },
+    {
+      "name": "ResultEnd with a trailing byte",
+      "opcode": 162,
+      "payload": "090000000000ffffffffffffffff00"
+    },
+    {
+      "name": "Error with an unknown class",
+      "opcode": 129,
+      "payload": "0c0000000002006e6f0a0145"
+    },
+    {
+      "name": "Error with an empty code",
+      "opcode": 129,
+      "payload": "0c0000000002006e6f0000"
+    },
+    {
+      "name": "Error with a trailing byte",
+      "opcode": 129,
+      "payload": "0c0000000002006e6f00014500"
+    },
+    {
+      "name": "ChangeNotification whose key tag names no primary-key type",
+      "opcode": 114,
+      "payload": "010073010063042a0000000600496e7365727400b49858158ddc0800"
+    },
+    {
+      "name": "ChangeNotification whose key is cut short",
+      "opcode": 114,
+      "payload": "010073010063022a00"
+    },
+    {
+      "name": "ChangeNotification with a source marker of 2",
+      "opcode": 114,
+      "payload": "010073010063022a0000000600496e7365727400b49858158ddc0802"
+    },
+    {
+      "name": "ChangeNotification with a trailing byte",
+      "opcode": 114,
+      "payload": "010073010063022a0000000600496e7365727400b49858158ddc080000"
+    },
+    {
+      "name": "ChangeNotification with an empty subscription id",
+      "opcode": 114,
+      "payload": "0000010063022a0000000600496e7365727400b49858158ddc0800"
+    },
+    {
+      "name": "ChangeNotification whose STRING key is not UTF-8",
+      "opcode": 114,
+      "payload": "0100730100630101000000ff0600496e7365727400b49858158ddc0800"
+    },
+    {
+      "name": "ChangeNotification with a subscription id of 256 bytes",
+      "opcode": 114,
+      "payload": "000173737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373010063022a0000000600496e7365727400b49858158ddc0800"
+    },
+    {
+      "name": "PluginNotification with an empty subscription id",
+      "opcode": 116,
+      "payload": "00003d9a6e215c474f0b8e2a91b7c4d05f1306006576656e74730100000001"
+    },
+    {
+      "name": "PluginNotification with a subscription id of 256 bytes",
+      "opcode": 116,
+      "payload": "0001737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373733d9a6e215c474f0b8e2a91b7c4d05f1306006576656e74730100000001"
+    },
+    {
+      "name": "PluginNotification with a trailing byte",
+      "opcode": 116,
+      "payload": "0100733d9a6e215c474f0b8e2a91b7c4d05f1306006576656e7473010000000100"
+    },
+    {
+      "name": "SubscriptionEnded with an empty subscription id",
+      "opcode": 118,
+      "payload": "00000400676f6e650014434f4c4c454354494f4e5f4e4f545f464f554e44"
+    },
+    {
+      "name": "SubscriptionEnded with a subscription id of 256 bytes",
+      "opcode": 118,
+      "payload": "0001737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373737373730400676f6e650014434f4c4c454354494f4e5f4e4f545f464f554e44"
+    },
+    {
+      "name": "SubscriptionEnded with a class other than User",
+      "opcode": 118,
+      "payload": "0100730400676f6e650314434f4c4c454354494f4e5f4e4f545f464f554e44"
+    },
+    {
+      "name": "SubscriptionEnded with a code other than COLLECTION_NOT_FOUND",
+      "opcode": 118,
+      "payload": "0100730400676f6e65000e554e4b4e4f574e5f4f424a454354"
+    },
+    {
+      "name": "SubscriptionEnded with a trailing byte",
+      "opcode": 118,
+      "payload": "0100730400676f6e650014434f4c4c454354494f4e5f4e4f545f464f554e4400"
+    },
+    {
+      "name": "SessionTerminated with a class other than Cancellation",
+      "opcode": 117,
+      "payload": "0300627965001253455353494f4e5f5445524d494e41544544"
+    },
+    {
+      "name": "SessionTerminated with a code other than SESSION_TERMINATED",
+      "opcode": 117,
+      "payload": "0300627965030943414e43454c4c4544"
+    },
+    {
+      "name": "SessionTerminated with a trailing byte",
+      "opcode": 117,
+      "payload": "0300627965031253455353494f4e5f5445524d494e4154454400"
+    }
+  ]
+}

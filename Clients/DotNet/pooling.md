@@ -1,0 +1,109 @@
+# The pool
+
+Open a database for each unit of work, and let the process's connection pool reuse its connections.
+
+These examples run on the sample database your [README](README.md#the-examples-collections) created.
+
+## Reuse connections
+
+Every `OpenRemoteAsync` takes its connection from a pool the process shares, `TcpTransportPool.Default`, and disposing the database gives it back. So a database opened for each request costs no TCP connection, TLS handshake or sign-in once the pool holds a connection for it:
+
+```csharp
+using Mnemic.Client.Remote;
+
+var url = Environment.GetEnvironmentVariable("MNEMIC_URL")!;
+
+for (var request = 1; request <= 3; request++) {
+    await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(url, options => { });
+
+    var count = await shop.QueryAsync<ProductCount>("""
+        FROM [Shop].[Products]
+        SELECT COUNT(*) AS [Products]
+        """);
+    Console.WriteLine($"Request {request}: {count[0].Products} products");
+}
+
+public sealed class ProductCount {
+    public long Products { get; set; }
+}
+```
+
+It prints:
+
+```text
+Request 1: 5 products
+Request 2: 5 products
+Request 3: 5 products
+```
+
+The pool keeps connections apart by everything a connection is opened with: the scheme, the host, the port, the database, the user, the password and the TLS settings. The TLS settings are the fingerprint, the revocation check, the client certificate and a validator callback's instance. An open takes only a connection opened with its own settings.
+
+## Leasing a connection
+
+An open database holds its connection alone until it is disposed, so its session is its own: a transaction, a migration, settings made with `SET` and subscriptions belong to it ([how long to keep a database open](connecting.md#how-long-to-keep-a-database-open)). Disposing the database gives the connection back to the pool:
+
+- A connection whose session holds state, such as a transaction, a migration, settings or subscriptions, is reset first. The reset rolls back what was left open and clears what `SET` changed, so the next open gets a session like a new one. A reset that fails or does not answer within 5 seconds closes the connection.
+- A connection that still runs a statement when the database is disposed is closed instead, so nothing the database sent reaches the next one. So is a connection that faulted, whose session the server ended, or that used every request identifier.
+- From the moment its disposal begins, the database and everything it handed out refuse every call with `ObjectDisposedException` before anything is sent.
+
+The pool sends a reused connection a `Ping` before an open takes it, unless the connection heard from its server within the last 500 milliseconds. A connection that does not answer within 2 seconds is replaced, so an open seldom gets a connection the server already closed. One the pool finds closed, or whose session the server ended while it was idle, is replaced at once.
+
+## Sizing and waiting
+
+Make a pool of your own with `TcpTransportPoolOptions` and pass it to `OpenRemoteAsync`, for a part of the application that should not share connections with the rest, or for a test:
+
+| Option | Default | What it does |
+|---|---|---|
+| `MaxConnectionsPerKey` | 16 | The most connections the pool holds for one set of settings, in use and idle together. |
+| `AcquireTimeout` | 10 seconds | How long an open waits for a connection when all are in use. `TimeSpan.Zero` fails at once. |
+| `IdleTimeout` | 5 minutes | How long an idle connection is kept. `TimeSpan.Zero` keeps it. |
+| `HealthCheckOnAcquire` | `true` | Whether a reused connection is sent a `Ping` before an open takes it. |
+| `HealthCheckBypassWindow` | 500 milliseconds | How recently the connection must have heard from its server to be taken without a `Ping`. `TimeSpan.Zero` sends one every time. |
+| `EvictionInterval` | 60 seconds | How often idle connections and connections the server closed are closed. |
+
+Opens wait in the order they asked. One that waits longer than `AcquireTimeout` throws `ConnectionPoolExhaustedException` (`Mnemic.Client.Shared`), which names the host, the port, the database, the pool's capacity and how long it waited. Nothing reached the server, so it reports connections the application holds, not a server that did not answer:
+
+```csharp
+using Mnemic.Client.Remote;
+using Mnemic.Client.Shared;
+
+var url = Environment.GetEnvironmentVariable("MNEMIC_URL")!;
+await using var pool = new TcpTransportPool(new TcpTransportPoolOptions {
+    MaxConnectionsPerKey = 1,
+    AcquireTimeout = TimeSpan.FromMilliseconds(100),
+});
+
+await using var held = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    url,
+    options => { },
+    null,
+    pool);
+
+try {
+    await using var waiting = await MnemicDatabaseExtensions.OpenRemoteAsync(
+        url,
+        options => { },
+        null,
+        pool);
+} catch (ConnectionPoolExhaustedException exhausted) {
+    Console.WriteLine($"{exhausted.Capacity} connection to {exhausted.Database}, all in use");
+}
+```
+
+It prints:
+
+```text
+1 connection to shop, all in use
+```
+
+The pool reports its connections, the opens waiting and how long they wait through the client's metrics ([telemetry](telemetry.md#metrics)).
+
+## Closing
+
+Disposing a pool of your own closes its idle connections and every connection given back to it from then on, and refuses the opens still waiting. The default pool lives as long as the process and closes its connections when the process exits.
+
+## See also
+
+- [Connection pools](../conventions.md#connection-pools) in the client conventions.
+- [Connecting](connecting.md): the settings a pooled connection is opened with.
+- [Telemetry](telemetry.md#metrics): the pool's metrics.

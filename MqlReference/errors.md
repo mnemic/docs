@@ -1,237 +1,1822 @@
-# Common errors
+# Errors
 
-| Error | Cause |
-|-------|-------|
-| `Duplicate field 'X' in document literal.` | `DUPLICATE_NAME`: the same field name, ignoring case, appears twice in one INSERT document, nested object or SUBTYPE literal, or UPDATE / REPLACE / ON CONFLICT SET list |
-| `Field 'X' does not exist in schema for collection 'Y'` | INSERT / UPDATE SET references an unknown field name |
-| `Cannot SET document literal for field 'X' (type T)` | Type mismatch — document literal `(...)` used for a scalar field |
-| `Cannot update primary key field 'X'` | UPDATE SET tries to modify the PK field |
-| `SUBTYPE clause is not valid for non-polymorphic collection` | SUBTYPE used on a non-polymorphic collection |
-| `Unknown subtype 'X'. Known subtypes: ...` | INSERT SUBTYPE, WHERE `SUBTYPE IS / IN` over a collection or a CTE, derived or joined input, partial-index WHERE, or a CHECK (`INVALID_DEFINITION`) names a subtype the relation or object doesn't declare |
-| `Polymorphic collection requires SUBTYPE clause on INSERT` | INSERT on polymorphic collection without SUBTYPE |
-| `Expected subtype name in square brackets (e.g., [Car])` | Quoted string (or other non-identifier) where a subtype name belongs — names are bracketed identifiers |
-| `SUBTYPE is tested with IS / IS NOT / IN` | `SUBTYPE = ...` comparison form in WHERE — use `SUBTYPE IS [Name]` |
-| `SUBTYPE IS NULL is not valid` | Every document in a polymorphic collection has a subtype; use `IS [Name]` / `IS NOT [Name]` |
-| `DDL requires migration context. Use BEGIN MIGRATION / COMMIT MIGRATION.` | DDL executed outside a migration block |
-| `A transaction is already in progress` | Nested transaction attempt |
-| `No transaction in progress` | COMMIT / ROLLBACK without BEGIN |
-| `MIGRATION_IN_PROGRESS` | Another session owns this database's migration; retry the original expected level after it finishes |
-| `Schema level mismatch: expected X but database is at Y` | BEGIN MIGRATION with wrong fromLevel (`SCHEMA_LEVEL_MISMATCH`) |
-| `Column 'X' does not exist. Available columns: Y, Z, ...` | SELECT references a non-existent field |
-| `Value 'X' is in use by collection 'Y'. Provide a REPLACE value.` | ALTER ENUM REMOVE VALUE when the value is in use (`OBJECT_IN_USE`) |
-| `SUBSCRIBE requires a server connection context` | SUBSCRIBE used outside TCP server (`FEATURE_NOT_SUPPORTED`) |
-| `MQL string literal at position N contains a NUL ('\0') character` | NUL byte embedded in a `'...'` literal — reserved as the internal `IN`-list separator. Use a [parameter](parameters.md) instead so the value rides the binary protocol byte-for-byte. |
-| `DOCUMENT_SEALED` | A logical row mutation targeted a sealed identity. Run `UNSEAL` explicitly before retrying. `ON CONFLICT DO NOTHING` remains allowed because it performs no mutation. |
-| `Cannot SEAL identity ... timeline has an absence ...` | A retained FK with Cascade/SetNull would schedule a later mutation into the sealed identity (`OBJECT_NOT_IN_PREREQUISITE_STATE`). Make the referenced temporal timeline continuous, change the FK action, or leave the row unsealed. The same preflight applies when an FK is added to existing sealed rows. |
+Look up an error by its code to see what it means, how to fix it and whether to run the statement again.
 
-## Classified-error surface
+Every statement the server refuses fails with a class and a code, such as `User` and `UNIQUE_VIOLATION`. Find the code on this page, or search it for the message you see.
 
-Policy-relevant detector, health, and boundary errors use a stable `(Class, Code)` pair drawn from a curated registry. The registered list is queryable at runtime as a virtual system collection; operators should treat that registry as the source of truth rather than grepping engine source:
+<a id="classified-error-surface"></a>
 
-```mql
-FROM [Mnemic].[ErrorCatalog] SELECT [Class], [Code], [Description];
-FROM [Mnemic].[ErrorCatalog] WHERE [Class] = 'StructuralCorruption'
-                              SELECT [Code], [Description];
-FROM [Mnemic].[ErrorCatalog] WHERE [Code] = 'PAGE_CHECKSUM' SELECT [Description];
-FROM [Mnemic].[ErrorCatalog] WHERE [Class] = 'User' SELECT [Code], [Description];
+## Reading an error
+
+A refused statement answers with its class, its code and a message, and the message of a statement that does not parse ends with the position where parsing stopped:
+
+```sql
+-- fails with SYNTAX_ERROR
+SELECT [Name] FROM [Shop].[Products];
 ```
 
-Ordinary mistakes in a statement are `User`-class errors with a specific code, modelled on the PostgreSQL SQLSTATE for the same condition. None of them is retryable unchanged; correct the statement, its parameters, or the session state first.
+The [shell](../shell.md) prints it as `ERROR SYNTAX_ERROR (User): Expected FROM but found 'SELECT' (Select) at position 0.`
 
-| Code | Raised when | SQLSTATE analogue |
+| Part | In the example | What it tells you |
 |---|---|---|
-| `SYNTAX_ERROR` | The text does not parse; nothing was executed, and an open migration rolls back while an open explicit transaction becomes abort-only ([migrations](migrations.md), [transactions](transactions.md#a-failed-statement-aborts-the-transaction)). Embedded parsers throw `MqlParseException` with this pair. Text that carries a credential in a registered extension's grammar keeps its code but reports a withheld message, since the parser's diagnostic could quote the credential ([auth administration](auth-admin.md)). Well-formed text past a parser bound reports `LIMIT_EXCEEDED` instead, in every clause position, and a well-formed literal outside its clause's value domain reports `INVALID_VALUE`, the code execution reports for the same rule. | 42601 |
-| `UNKNOWN_FIELD` | A projection, predicate, ordering, grouping, aggregate, JOIN key, window, wildcard modifier, trigger image, index, statistics declaration, or assignment names a field the relation does not declare. | 42703 |
-| `AMBIGUOUS_FIELD` | A bare name matches several joined collections, or an input field and a sibling alias. Qualify it. | 42702 |
-| `UNKNOWN_OBJECT` | A relation alias, wildcard qualifier, subtype, type, enum, view, materialized view, index, trigger, diagram, statistics declaration, namespace, database, session parameter, transaction, or subscription is not in scope. A missing collection reports `COLLECTION_NOT_FOUND`. | 42704 |
-| `UNKNOWN_FUNCTION` | The function name is not defined, or a call with `OVER` names no [window function](windows.md#functions) MQL supports, such as `FIRST_VALUE`. | 42883 |
-| `UNKNOWN_PARAMETER` | A referenced `@parameter` was not supplied, including a SUBSCRIBE or SUBSCRIBE TO PLUGIN operand. | 42P02 |
-| `TYPE_MISMATCH` | A parameter, instant (an `AS OF`, `IN BETWEEN`, `VALID FROM`, `AT` or `CREATEDAT` expression or outer column that is neither a DATETIME nor text), JOIN key, comparison (an ordered comparison of values without a common order, such as a DATEONLY with a TIMEONLY or a temporal value with a number, included), arithmetic or sign operand that is not numeric (a temporal, text, BOOL, GUID or BYTES value), condition operand (`AND`, `OR`, `NOT`, `CASE WHEN`) that is not BOOL or an integer, function argument of a kind the function does not read (text for `UPPER`, a number for `DATEADD`'s timestamp) or vector distance operands of different dimensions, an ordering of an ARRAY or OBJECT, value arms that combine a DATEONLY and a TIMEONLY, ORDER BY key, aggregate or window input, set-operation or recursive branch, foreign-key key, default, index or statistics field, array-edit index or predicate, or trigger WHEN condition has a type its position rejects; a literal has the wrong shape for its field (a scalar for an Object, a document or nested array inside a scalar array, a bare value for a pinned reference); or a field's polymorphic declarations disagree. | 42804 |
-| `ARITY_MISMATCH` | A function, subquery, or set operation receives the wrong number of arguments or columns. | 42601 / 42883 |
-| `DUPLICATE_NAME` | An output column, alias, document-literal field, schema field, enum value, index field, or created or renamed object name (including a database, a collection, view, type, enum, or statistics declaration that a namespace rename would move onto a name the destination namespace already holds) repeats one already taken, a collection subtype's extension field and a base-schema field share a name, two unrelated EXTENDS bases declare the same field or CHECK name, a statistics declaration lists a field twice, a diagram names one relation in two boxes, or a write assigns one field twice (a whole field and a path into it, or a discriminator inside a SUBTYPE literal). | 42701 / 42712 / 42710 |
-| `RESERVED_NAME` | A field, discriminator, relation or namespace name uses a name the engine reserves (`Meta`, `Envelope`, field-path syntax, the `__refresh_` / `__alter_` / `__retired_` backing segments), or a database name is `_master` or a Windows device name (`CON`, `NUL.tar`). | 42939 |
-| `GROUPING_ERROR` | A grouped statement's HAVING, ORDER BY, SELECT item or window key reads a field its relation declares that is neither a grouping key nor an aggregate output (a name the relation does not declare is `UNKNOWN_FIELD`), or a statement uses HAVING without grouping. | 42803 |
-| `WRONG_OBJECT_TYPE` | AS OF, a validity window, DELETE AT, LAST PER, SUBTYPE, FORCE ID, CANCEL VERSION, or a collection-only DDL statement (DROP, RENAME, or ALTER COLLECTION, an index, a trigger, or a statistics declaration) is applied to an object, such as a plain view, a system collection or a `SERIES` source, that cannot support it. | 42809 |
-| `VIEW_READ_ONLY` | A write (INSERT, UPDATE, REPLACE, DELETE, SEAL, UNSEAL, CANCEL VERSION) targets a plain view; target the base collection. | 55000 |
-| `MATERIALIZED_VIEW_READ_ONLY` | A write targets a materialized view's backing, which only its seeding and incremental maintenance may write; write its source. | 55000 |
-| `FEATURE_NOT_SUPPORTED` | A construct is used in an unsupported position, such as a scalar subquery as an INSERT or UPDATE value or inside an array edit, or an array element path (`[Items][]`) where one value per row is read — a SELECT or RETURNING column, a GROUP BY, ORDER BY or window key, an aggregate, function or operator argument, a SET value, a computed column or an outer row's reference from a nested query — or a field of the filtered row as the operand of a trailing `ANY` / `ALL` or a `MATCH` body, or an `INSERT ... VALID TO` combined with `ON CONFLICT DO UPDATE` on a temporal collection, or a request for read sources or a page around a statement that reads no rows ([read sources](read-sources.md#where-it-applies), [paging](queries.md#paging-a-statements-result)); the message names the supported alternative. | 0A000 |
-| `INVALID_DEFINITION` | A CREATE or ALTER definition breaks a rule of its object kind: an unsupported or nullable primary key, a key generator or default on a field that cannot carry one, an invalid computed column or CHECK expression, a foreign-key action its field cannot honour (such as `ON REMOVE SetNull` on an unpinned array), or a materialized view the requested refresh mode cannot keep (such as an `INCREMENTAL` body that reads no stored collection, a `SERIES` alone). A cyclic view definition reports the same code when a statement expands it or a DROP ... CASCADE closure reaches it, as does COMMIT MIGRATION when a foreign key a named type declares no longer matches its target's key. | 42P16 / 42P17 |
-| `INVALID_VALUE` | A literal, parameter, instant expression's value, default, or argument cannot be represented in its target type or is outside its clause's domain, or a database name cannot be a portable file name (out-of-range integer, a numeric literal DECIMAL cannot hold exactly, unconvertible text such as a timestamp, duration, or GUID string that names none, a literal compared with a value of a known type that names no value of that type (a number against a date, `'10:00:00'` or `'1'` against a DATEONLY, `5` or `1.0` against a BOOL, `NOW` against a number, non-Base64 text against BYTES), a NaN or infinite number compared with a STRING, joined with a STRING key, converted to text or written to a STRING field (a STRING compares and joins with a number, and `CAST` / `TO_STRING` / concatenation / `JOIN_STRING` / a STRING write render it, as its canonical text, which these have none of), an unknown `DATE_TRUNC` / `EXTRACT` / `DATEADD` / `DATEDIFF` unit, a fractional count or length argument, invalid enum member, a non-positive LIMIT, `SERIES` step or negative SKIP, a `SERIES` bound that names no integer or instant, a `SERIES` step whose end leaves the DATETIME range, a statement timeout that is not a positive whole-millisecond duration within about 49.7 days, a MAXDOP, NEAREST TOP, SEARCH_LIST, BUDGET, ring capacity, migration level, restore CSN, revision, frame offset, or `VECTOR(n)` dimension outside its range, reversed IN BETWEEN bounds, a non-finite vector component, a Vamana option value outside its range, a validity bound at `0001-01-01T00:00:00Z`, a restored `UPDATE PREVIOUS VALID TO` that would overlap the next version, a temporal `DELETE ... AT` at or before the start of a version that has already taken effect or after the document's last version has ended, a NULL or empty plugin channel, a NULL or unconvertible `PIN` identity or revision, an assignment through a NULL parent object), or evaluation overflows, divides by zero, or fails a cast. | class 22 |
-| `RANGE_LITERAL_OUT_OF_SIGNED_RANGE` | An ordered comparison (`<`, `<=`, `>`, `>=`, a `BETWEEN` bound) of an integer field with a whole-number literal outside the field's signed range, in a `WHERE` leaf or an expression alike ([comparison value notes](queries.md#comparison-value-notes)); equality with such a literal is an ordinary no-match. | 22003 |
-| `INVALID_STATEMENT` | The statement is semantically invalid in a way no more specific code describes, such as a dependency cycle among SELECT aliases, a missing required clause, a recursive CTE member that does not JOIN the CTE, a LAST PER WHERE term that reads `Meta.ValidFrom` or `Meta.ValidTo` outside a comparison the bucket walk evaluates on the sampled version, an instant expression or `SERIES` operand that reads a field of the rows its clause selects or holds a nested query or window function, a `SERIES` with `IN TIMEZONE` but no unit, or an `OMIT INNER KEY` that would remove a published polymorphic object's discriminator. | class 42 |
-| `NOT_NULL_VIOLATION` | A write sets or omits a NOT NULL field, including the primary key. | 23502 |
-| `CHECK_VIOLATION` | A write's candidate document, or a stored version an added CHECK must accept, makes a CHECK predicate false. | 23514 |
-| `UNIQUE_VIOLATION` | A write repeats a primary key or a value a UNIQUE index holds for another document (on a temporal collection, in an overlapping validity interval). | 23505 |
-| `FK_VIOLATION` | A write references a target row that does not exist, or a removal's `Restrict`, `Cascade` or `SetNull` action is blocked by a reference. | 23503 |
-| `CREATEDBY_REQUIRED` | A write to a collection with CreatedBy attribution enabled supplies no actor (`CREATEDBY` value, `COPY` or `COPY OR` fallback) ([attribution](dml.md#createdby-attribution)). | 23502 |
-| `CREATEDBY_ACTOR_INVALID` | The `CREATEDBY` actor names no current document of the policy's actor collection. | 23503 |
-| `CARDINALITY_VIOLATION` | A scalar subquery returns more than one row, or an `EXPECTED REVISION` or SEAL precondition matches more than one identity. | 21000 |
-| `DEPENDENT_OBJECTS_EXIST` | DROP, RENAME, or ALTER would invalidate a view, materialized view, trigger, partial index, computed column, CHECK constraint, a field typed by the dropped enum or type, a collection that EXTENDS the dropped type, the CreatedBy policy that targets the dropped collection, or a stored `ENUM_VALUE` that names the enum member `ALTER ENUM ... REMOVE VALUE` retires or `SET VALUE` revalues; ALTER MATERIALIZED VIEW, or a source change that rebuilds the view, would change the key type of a view a collection references or the CreatedBy policy names; or COMMIT MIGRATION finds a foreign key that still references a collection the migration dropped. Drop or change the dependent first. | 2BP01 |
-| `OBJECT_IN_USE` | ALTER ENUM REMOVE VALUE targets a value stored rows still use (supply `REPLACE`), or DROP DATABASE or REOPEN DATABASE targets the connection's own database. | 55006 |
-| `REVISION_MISMATCH` | An `EXPECTED REVISION` precondition fails: the row is at another revision or its current version no longer exists; on a temporal UPDATE the revision checked is the one of the version valid at `VALID FROM`; on `ALTER DIAGRAM` it is the [diagram's revision](diagrams.md#changing-a-diagram). Re-read the row or diagram before deciding to retry. | 55000 |
-| `DOCUMENT_NOT_FOUND` | A mutation that requires an existing document names a key that is not present. | 02000 |
-| `SCHEMA_LEVEL_MISMATCH` | `BEGIN MIGRATION` names a level other than the committed schema level. | 55000 |
-| `OBJECT_NOT_IN_PREREQUISITE_STATE` | The row, timeline, or fault domain is not in the state the statement requires: `CANCEL VERSION ... UPDATE PREVIOUS` finds no version active immediately before the canceled one, SEAL would freeze an identity whose retained foreign key would still apply Cascade or SetNull in a gap of its temporal target, `ALTER COLLECTION ... SET TEMPORAL FALSE` meets a version or an end scheduled after now, `ALTER COLLECTION ... SET PRIMARY KEY` names a field some version lacks or one document's versions disagree on, `ALTER ENGINE RESUME` names a fault domain that is not faulted or whose fault only a reopen can clear (its `[Mnemic].[Health]` row reads `Resumable = FALSE`), or `CREATE VECTOR INDEX` runs after the Vamana plugin's mutation capture exceeded its bound (reopen the database). Establish the state first. | 55000 |
-| `TRIGGERED_DATA_CHANGE_VIOLATION` | A triggered change would modify a row the statement is already changing: a BEFORE trigger body mutates its pending source row, or a trigger on an incrementally maintained view writes back into the view's source. Everything rolls back. | 27000 |
-| `LIMIT_EXCEEDED` | A statement exceeds a fixed engine limit. The parser reports it before execution for text past a list, depth, or size bound (fields, CHECK constraints, subtypes, EXTENDS bases, index, ORDER BY, GROUP BY, JOIN, RETURNING, ON CONFLICT target, or document entries; SELECT projections, `SELECT *` EXCLUDE / REPLACE / RENAME targets, aggregate and window-function projections; window PARTITION BY and ORDER BY entries, named windows, WITH definitions, MATCH predicates, array ALTER operations, VECTOR components; nesting depth, operator chains, token count, trigger body length); execution reports it for schema nesting deeper than 16 levels, CHECK constraints combined through EXTENDS, a LAST PER predicate past its native preparation budget, recursive CTE depth, the nested writes one write sets off (foreign-key cascades, trigger bodies and incremental materialized-view maintenance share a bound of 100 levels; the statement and its source write roll back), migration history or script size, vector index build input, more than four Vamana `FILTER_FIELDS`, statistics field paths or declarations past the schema field limit, an EXTENDS merge past the field or CHECK limit, a projection that only its wildcard expansion (`*` or `[alias].*` beside other columns, or several joined relations' wildcards) carries past the projection limit, a partial-index filter longer than 4,096 UTF-8 bytes of canonical text — whether CREATE INDEX declares it or a collection or type field rename rewrites a stored filter to that length — and a primary key or CreatedBy value larger than the page's inline cap. The parser counts query nesting as the AST contract does, every derived source, set-operation branch, `WITH` body, CTE definition and nested query a level (see [queries](queries.md#cross-apply)). Parsing, schema discovery, `EXPLAIN`, printing and execution also report it, as `Statement nesting exhausts the execution stack; …`, for a statement within the nesting bound whose caller left too little execution stack for its nesting (SQLSTATE 54001, "stack depth limit exceeded"), instead of ending the process. | class 54 |
-| `INVALID_TRANSACTION_STATE` | COMMIT or ROLLBACK without a transaction, a nested BEGIN, BEGIN TRANSACTION inside a migration, maintenance, an `ALTER ENGINE SET` configuration statement or a DIAGRAM statement inside a migration or explicit transaction, BEGIN MIGRATION inside a transaction, COMMIT MIGRATION without a migration, DDL outside a migration, or a joiner's first statement after the creator ended its transaction, which names the creator's outcome. | class 25 |
-| `TX_ABORTED` | A statement other than `ROLLBACK` reaches an explicit transaction that an earlier failed statement made abort-only, that a request the server did not run aborted in its place, or that the session lost — the server rolled an idle one back, or the creator of a joined one ended it; roll back and retry the whole transaction ([transactions](transactions.md#a-failed-statement-aborts-the-transaction)). | 25P02 |
-| `INSUFFICIENT_PRIVILEGE` | The authenticated user lacks the grant a statement or Connect requires, or cancels another user's query without `UserAdmin`. | 42501 |
+| Class | `User` | What kind of failure it is, and whether to run the statement again ([should I retry?](#should-i-retry)). |
+| Code | `SYNTAX_ERROR` | Which error it is. Look it up on this page, and branch on it in a program. |
+| Message | `Expected FROM but found 'SELECT' (Select) at position 0.` | What went wrong, for people to read. Its wording can change, so never parse it. |
+| Position | `at position 0` | Where in the statement's text parsing stopped, counted in characters from 0. Only a statement that does not parse has one. |
 
-The server adds three connection-level codes: `AUTHENTICATION_FAILED` (28P01; missing or rejected credentials, without saying which), `AUTHENTICATION_REQUIRED` (class 28; a statement before Connect), and `NO_DATABASE_SELECTED` (3D000; a database-scoped statement on a server-level connection), plus the retryable `Transient / DATABASE_DROP_IN_PROGRESS` for a connect, `CREATE DATABASE`, `DROP DATABASE`, or `REOPEN DATABASE` naming a database whose drop has not finished removing its files, and `Cancellation / SESSION_TERMINATED` (57P01 analogue) for every request of a session the server ended because its database was dropped, closed (as `REOPEN DATABASE` closes it), or shut down; the server closes that connection, so open a new one ([database management](databases.md)). Missing collections report `COLLECTION_NOT_FOUND` (42P01), and so does the `SubscriptionEnded` frame of a change subscription the server ended because a committed drop removed the collection it watches or a relation its filter reads ([subscriptions](subscriptions.md#a-committed-drop-ends-the-subscription)); names in the `[Mnemic]` namespace report `RESERVED_NAMESPACE`. Write conflicts between concurrent transactions are the retryable `Conflict` class: `TX_CONFLICT_FWW` when another transaction committed a write to the same row after this transaction's snapshot (first writer wins), and `TX_CONFLICT_SERIALIZABLE` when a collection a serializable transaction read changed after its read; retry the whole transaction ([transactions](transactions.md)). Removing an Internal attribution actor that CreatedBy still references, by DELETE or by a materialized view replacement or maintenance that drops its key, reports `CREATEDBY_ACTOR_REFERENCED`.
+Each client raises the error with its class and its code: [.NET](../Clients/DotNet/errors.md), [TypeScript](../Clients/TypeScript/errors.md), [Python](../Clients/Python/errors.md), [Go](../Clients/Go/errors.md), [Java](../Clients/Java/errors.md), [Rust](../Clients/Rust/errors.md), [PHP](../Clients/PHP/errors.md).
 
-A programmatically built AST is held to the same rules as parsed text and reports the same pair, whichever consumer meets it first — execution, EXPLAIN, expression evaluation, the server's subscription handling, or the canonical printer (`MqlPrinter`), which throws the classified exception rather than printing unparseable text. A definition, query, or DML clause list past a parser bound (ORDER BY, GROUP BY, JOIN, SELECT, WITH, WINDOW, IN, CASE, function-argument, document, RETURNING, or array-literal entries, or expression and query nesting) reports `LIMIT_EXCEEDED`; a value outside its clause's domain (a LIMIT or SKIP literal, NEAREST TOP or SEARCH_LIST, a session or `OPTION` statement timeout, an `OPTION` MAXDOP, a `VECTOR(n)` dimension, a negative window frame offset, a non-positive defragment budget, a non-finite admission watermark, an EXTERNAL CREATEDBY size below one) reports `INVALID_VALUE`; a negative index expiry lifetime reports `INVALID_DEFINITION`, as the index definition's own rule; a window function call of a name that is no window function MQL supports reports `UNKNOWN_FUNCTION`, and one with another number of arguments than its function takes `ARITY_MISMATCH`, as their text does; and an empty required list or any other shape violation is `INVALID_STATEMENT`, including a DDL definition with no schema, with a payload that belongs to another action, with a persisted body that differs from its executable form, or with an identity MQL cannot address, an `OPTION` clause wrapping another, an `EXPLAIN` without a statement, an undefined enumeration member (EXPLAIN format, isolation level, trigger timing or event, refresh mode, index action, CREATEDBY mode), a CREATEDBY payload of another mode, `ALTER ENGINE SET ADMISSION` without a setting, a point-in-time `RESTORE` without a target, and a `SUBSCRIBE` or `UNSUBSCRIBE` whose collection, WHERE, document or subscription-ID arms do not fit together. Definition text the AST carries for persistence (a computed column, CHECK, view, or trigger body) reports `LIMIT_EXCEEDED` past a parser bound and `INVALID_STATEMENT` when it does not parse.
+### Details
 
-The message text of each condition is unchanged and remains diagnostic only. EXPLAIN reports the same pair as executing the statement, and a validation rule that fails while rows are read throws the same pair. A failure that depends on the data read — an arithmetic failure while evaluating an expression (overflow, division by zero, invalid cast), an operand or argument whose kind is known only as the value is read (a CASE with arms of different types, text from a field compared by order with a date), a SUM or AVG accumulator overflow, a computed column whose value does not fit its declared type, or a scalar subquery with more than one row — reports the same pair whether it ends the statement or surfaces while rows stream: `INVALID_VALUE`, `TYPE_MISMATCH` or `CARDINALITY_VIOLATION`. In process the thrown exception carries the pair (`NumericEvaluationException` and `AggregateOverflowException` wrap the framework exception as their inner exception); remote clients receive it as `MqlException`. `TRY(expr)` recovers exactly the expression failures, not an aggregate overflow inside a subquery.
+- Every error carries a class and a code, and `FROM [Mnemic].[ErrorCatalog]` lists every code the engine reports ([system collections](system-collections.md)).
+- A statement that fails inside an explicit transaction leaves the transaction abort-only, so every later statement fails with [`TX_ABORTED`](#tx_aborted) until `ROLLBACK` ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). A statement that fails inside a migration ends the migration ([migrations](migrations.md#a-failed-statement-ends-the-migration)).
+- `EXPLAIN` fails with the code that running the statement would fail with.
+- A failure that depends on the rows read, such as an overflow, a division by zero, a failed cast or a scalar subquery that returns two rows, has the same code whether it ends the statement or arrives while rows stream. `TRY(<expression>)` turns an expression's failure into NULL ([TRY](functions.md#cast-try_cast-and-try)).
+- An embedded .NET host gets the same class and code, with the exception the failure began with ([where a fault began](health.md#where-a-fault-began)). A statement such a host builds in code follows the rules of its text and fails with the same codes. A remote client receives the class, the code and the message, and no stack trace.
 
-A revision or schema-level mismatch is not a retryable conflict: the statement names the stale revision or level itself, so the same statement fails again. Re-read the current value and decide. Transient migration contention keeps `MIGRATION_IN_PROGRESS` and `MIGRATION_CONFLICT`.
+### Multi-row INSERT refusals name their row
 
-No error result is message-only. Refusals of engine and session state carry their own pair: a quarantined engine refuses with `StructuralCorruption / ENGINE_QUARANTINED`, its message naming the code of each fault that refuses the statement ([health](health.md#refusal-message-shape)); a `ReadOnly` engine refuses a mutation with `User / ENGINE_READ_ONLY` (25006) and a `Draining` one a new scope or an independently committed mutation with the retryable `Transient / ENGINE_DRAINING`; a plugin read gate or write guard vetoes with `User / PLUGIN_VETO`, listing every objection with its plugin id; `RESTORE` names a backup that does not exist with `User / BACKUP_NOT_FOUND` (58P01) and one that does not verify with `User / BACKUP_INVALID`; a `CASCADE` drop whose dependent view changed between computing its drop order and dropping it makes no changes and reports the retryable `Transient / CASCADE_PLAN_STALE`; and the server answers an unknown request opcode with `User / UNKNOWN_OPCODE` and an operation whose audit record could not persist under a strict audit policy with `Transient / AUDIT_UNAVAILABLE`. An engine-internal result that breaks its contract reports `ContractViolation` with its code: `NESTED_RESULT_SHAPE` (an internal statement returned the wrong shape), `PROJECTION_PLAN_INVALID`, `ENUM_DEFINITION_MISSING`. Only an exception no classifier branch maps reports `Internal / UNCLASSIFIED` (or `INTERNAL_ERROR` for a server handling failure), and client APIs preserve the pair when throwing `MqlException`. In process the failure itself travels too: an embedded engine's error result keeps the exception the statement failed with as its `Cause`, and the typed client's `MqlException` raises it as its inner exception, stack trace included, so a host without a logger still sees where a failure began ([health](health.md#where-a-fault-began)); the wire carries only the message and pair, so a remote client's `MqlException` has no inner exception and no engine stack. Do not infer retry policy from message text. `UNCLASSIFIED` is itself a cataloged fallback; it does not turn the original message into a stable catalog condition. The catalog also includes health-only signals, so a row does not imply that every occurrence is thrown as a statement error.
+A [multi-row INSERT](dml.md#multi-row-insert) refused because of one of its documents reports the code and class that an INSERT of that document alone would report, and its message is that statement's message after `INSERT row <n>: `. The ordinal `n` counts the statement's documents from 1:
 
-`HOOK_AFTERCOMMIT_FAILED` means the plugin callback failed after the committed outcome reached provider acknowledgement under the configured storage contract. That boundary is durable for durable providers; it is not a cross-process durability promise for the process-memory provider.
+```text
+INSERT row 3: Duplicate primary key: document with ID 'ELE-2001' already exists in collection '[Shop].[Products]'.
+```
 
-`HOOK_AFTERROLLBACK_FAILED` means a plugin's rollback-settlement callback failed after storage had already selected the non-commit outcome. The engine continues later hooks and keeps the transaction rolled back; the fault identifies plugin-side divergence and cannot turn the attempt into a commit.
+- A document's refusal is its admission (an unknown field, a type mismatch, a `NOT NULL` or `CHECK` violation, a clause of its own row that fails) or its write (a duplicate key, a missing foreign-key target, a trigger body that fails).
+- Only `User` and `Validation` errors carry the prefix. A failure of the whole statement carries none, such as a clause it states once, its size limit, a cancellation, [`WRITE_CONTENTION`](#write_contention), a commit failure or an engine fault, and neither does a single-document INSERT.
+- Every row of a refused statement is rolled back, and the prefix is the only position in a message that a client may read.
 
-`POST_COMMIT_CALLBACK_FAILED` and its per-callback health signal `HOOK_POSTCOMMITCALLBACK_FAILED` likewise describe a committed outcome, not a rollback. An implicit commit still attempts provider acknowledgement before the ordinary aggregate failure reaches its caller; the health signal alone is not a portable claim that bytes are on disk.
+### The examples on this page
 
-`DEADLOCK` means a cycle was observed among locks that explicitly participate in the waits-for detector, confirmed to have held all its edges at one instant, and this transaction was selected as the victim. The detector chooses the lowest current dirty-page count as a cheap work proxy and uses transaction identity to break ties. Detection follows the configured cadence; `LOCK_TIMEOUT` remains distinct because it proves only that one wait exceeded its deadline.
+The examples run on the [sample database](sample-database.md). A few codes need a `CHECK`, a view and a materialized view, so the page adds them in one migration, which leaves the database at schema level 2, the level the page's migrations name. This page's examples also need:
 
-Classes have stable numeric ordinals where they cross the wire:
+```sql
+BEGIN MIGRATION 1;
+ALTER COLLECTION [Shop].[Products] ADD CHECK [PricePositive] ([Price] > 0);
+CREATE VIEW [Shop].[InStock] AS
+FROM [Shop].[Products] WHERE [Stock] > 0 SELECT [Sku], [Name], [Price], [Stock];
+CREATE MATERIALIZED VIEW [Shop].[ProductSales]
+WITH (REFRESH = INCREMENTAL, PRIMARY KEY = [Sku]) AS
+FROM [Shop].[Lines] GROUP BY [Sku]
+SELECT [Sku], COUNT(*) AS [Lines], SUM([Quantity]) AS [Units];
+COMMIT MIGRATION;
+```
 
-| Class | Meaning |
+## Should I retry?
+
+The class decides it. A transaction function, which each client offers, runs the whole transaction again on an error of a retryable class, and on no other error:
+
+| Class | What to do | Retryable |
+|---|---|---|
+| `User` | Fix the statement, its parameters, the session's state or the request. The same statement fails the same way. | No |
+| `Validation` | Provide the key, the anchor or the protection the message names. | No |
+| `Conflict` | Run the whole transaction again. A new attempt reads a new snapshot, as every engine's transactions do by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | Yes |
+| `Transient` | Wait a moment and run the statement again, or the whole transaction it ran in. | Yes |
+| `ResourcePressure` | Wait for the load to drop and run it again, or make it need less memory. | Yes |
+| `Cancellation` | Decide yourself: you, a timeout, an operator or the server stopped the statement. Run it again if you still want its result. | No |
+| `StructuralCorruption` | Read `[Mnemic].[Health]` and restore the damaged data ([engine faults](#engine-faults)). | No |
+| `ContractViolation` | Report an engine defect, with the statement and the server's log. | No |
+| `PluginFault` | Check the plugin the message names. | No |
+| `Internal` | Read the server's log, and report the failure. | No |
+
+- A `COMMIT` whose answer never arrived, because the connection ended, is never run again: it may have committed. Read the data to find out.
+- [`REVISION_MISMATCH`](#revision_mismatch) and [`SCHEMA_LEVEL_MISMATCH`](#schema_level_mismatch) are `User` errors, because the statement names the revision or level it expected and fails again. Read the current value, and decide whether the change still applies.
+- What a client's transaction function retries, and how often, is in [retrying transactions](../Clients/conventions.md#retrying-transactions) and each client's transactions page.
+
+## User
+
+A `User` error means the statement, its parameters, the session's state or the request is wrong. None is retryable: the same statement fails the same way until you change it.
+
+### `AMBIGUOUS_FIELD`
+
+Message, for example: `Field reference 'Id' is ambiguous after the JOIN: it matches more than one joined collection (outer.Id, inner.Id). Qualify it with the collection alias or full collection name.`
+
+A bare field name matches fields of several joined collections, or an input field and an alias beside it.
+
+```sql
+-- fails with AMBIGUOUS_FIELD
+FROM [Shop].[Orders] [o]
+JOIN [Shop].[Customers] [c] ON [o].[CustomerId] = [c].[Id]
+SELECT [Id];
+```
+
+To fix it, qualify the name with its alias, as `[o].[Id]` ([qualified and unqualified fields](joins.md#qualified-and-unqualified-fields)). Not retryable. SQLSTATE `42702`.
+
+### `ARITY_MISMATCH`
+
+Message, for example: `Function UPPER expects 1..1 args, got 2.`
+
+A function, a subquery or a set operation receives another number of arguments or columns than it takes.
+
+```sql
+-- fails with ARITY_MISMATCH
+FROM [Shop].[Products] SELECT UPPER([Name], [Sku]) AS [Label];
+```
+
+To fix it, pass the arguments the [function](functions.md) takes, or select one column in the subquery. Not retryable. SQLSTATE `42601` or `42883`.
+
+### `AUTHENTICATION_FAILED`
+
+Message: `Authentication failed.`
+
+The server refused a sign-in. It answers the same whether the user does not exist, the password is wrong, the account is disabled or too many attempts failed, and never says which ([sign-in](auth-admin.md#sign-in)).
+
+To fix it, check the user name and password in the connection URL ([connection URLs](connecting.md#connection-urls)). Not retryable with the same credentials. SQLSTATE `28P01`.
+
+### `AUTHENTICATION_REQUIRED`
+
+Message: `Authentication required. Send a Connect frame first.`
+
+A request arrived on a connection that has not signed in. A client signs in when it connects, so this means a client that does not follow the [protocol](../Protocol/connection.md).
+
+To fix it, sign in before the first statement. Not retryable. SQLSTATE class `28`.
+
+### `BACKUP_DIRECTORY_NOT_FOUND`
+
+Message: `The backup directory '/backups/missing' does not exist. A backup never creates its directory: create it, mount its volume, or name a directory that exists.`
+
+`BACKUP TO` or `BACKUP SERVER TO` names a file in a directory that does not exist. Nothing is written, and a backup never creates its directory, so a misspelt or unmounted path cannot fill a directory of its own making.
+
+```sql
+-- fails with BACKUP_DIRECTORY_NOT_FOUND
+BACKUP TO '/backups/missing/shop.mnemic';
+```
+
+To fix it, create the directory, mount its volume, or name one that exists ([BACKUP](maintenance.md#backup)). Not retryable. SQLSTATE `58P01`.
+
+### `BACKUP_DIRECTORY_UNWRITABLE`
+
+Message: `The backup directory '/backups' exists, and the server's user cannot write it. Give that user write access to it, mount it writable, or name a directory it can write.`
+
+`BACKUP TO` or `BACKUP SERVER TO` names a file in a directory that exists and that the server's operating-system user cannot write. The statement fails before it writes anything.
+
+To fix it, give the server's user write access to the directory, mount the volume writable, or name a directory it can write ([back up a database](../backup-restore.md#back-up-a-database)). Not retryable. SQLSTATE `42501`.
+
+### `BACKUP_INVALID`
+
+Message, for example: `RESTORE verification failed: <reason>`
+
+A backup and its manifest are not a complete, consistent pair. `RESTORE … VERIFY`, `RESTORE SERVER … VERIFY`, `VERIFY RESTORE` and a retention plan's `KEEP BACKUPS` check every backup they name:
+
+- The manifest is missing or malformed, or the file is cut short, longer, changed, or of another page size.
+- A server with an archive key refuses a backup written without one ([the archive key](../security.md#the-archive-key)).
+- A point-in-time base backup lacks its archive anchor, its database identity or its protection record.
+- An identity backup carries a server-identity mark of a version this server does not write.
+
+Nothing is staged. To fix it, restore another copy of the backup, with its own manifest ([RESTORE … VERIFY](maintenance.md#restore--verify)). Not retryable. No SQLSTATE analogue.
+
+### `BACKUP_NOT_FOUND`
+
+Message, for example: `RESTORE names a backup that does not exist: '/backups/none.mnemic'.`
+
+`RESTORE`, or a retention plan's `KEEP BACKUPS`, names a backup or a backup directory that does not exist, or a directory whose manifest has no backup beside it. A missing file of the WAL archive is a failed read, not a missing backup.
+
+```sql
+-- fails with BACKUP_NOT_FOUND
+RESTORE FROM '/backups/none.mnemic' VERIFY;
+```
+
+To fix it, name the backup's path as the server sees it, inside its container when it runs in one. Not retryable. SQLSTATE `58P01`.
+
+### `BTREE_ENTRY_TOO_LARGE`
+
+Message: `B+Tree '<index>': single entry size <n> bytes plus its worst-case HighKey charge of <n> bytes (key=<n>, include=<n>) exceeds the per-entry cap of <n> bytes at the configured page size of <n> bytes.`
+
+An index entry, its key with the fields the index covers, is too large to fit an index page. The write that would add it fails.
+
+To fix it, index a shorter value, cover fewer fields with `INCLUDE`, or index a derived, shorter field ([indexes](indexes.md)). Not retryable. SQLSTATE `54000`.
+
+### `CARDINALITY_VIOLATION`
+
+Message, for example: `Scalar subquery returned more than one row; expected at most one.`
+
+A scalar subquery returns more than one row, or an `EXPECTED REVISION` or `SEAL` precondition matches more than one document. The failure depends on the rows read, so it can arrive while rows stream.
+
+```sql
+-- fails with CARDINALITY_VIOLATION
+FROM [Shop].[Customers]
+SELECT [Name], (FROM [Shop].[Orders] SELECT [PlacedAt]) AS [Placed];
+```
+
+To fix it, narrow the subquery to one row, with a correlation or an aggregate, or the predicate to one document ([scalar subqueries](queries.md#scalar-subqueries-in-projections)). Not retryable. SQLSTATE `21000`.
+
+### `CHECK_VIOLATION`
+
+Message, for example: `CHECK constraint 'PricePositive' failed on collection '[Shop].[Products]'.`
+
+A write's document makes a `CHECK` false. A `CHECK` that a migration adds also fails this way when a stored version breaks it, as does a schema change that writes a value a `CHECK` reads. NULL passes a `CHECK`.
+
+```sql
+-- fails with CHECK_VIOLATION
+UPDATE [Shop].[Products] SET ([Price]: 0) WHERE [Sku] = 'HOM-3002';
+```
+
+To fix it, write a value the condition accepts, or change the `CHECK` in a migration ([CHECK constraints](ddl.md#check-constraints)). Not retryable. SQLSTATE `23514`.
+
+### `COLLECTION_NOT_FOUND`
+
+Message: `Collection '[Shop].[Product]' not found.`
+
+A statement names a collection the database does not have. A change subscription ends with this code too, when a committed drop removes the collection it watches or one its filter reads ([a committed drop ends the subscription](subscriptions.md#a-committed-drop-ends-the-subscription)).
+
+```sql
+-- fails with COLLECTION_NOT_FOUND
+FROM [Shop].[Product];
+```
+
+To fix it, check the name and its namespace, `FROM [Mnemic].[Collections]` lists them, or create the collection in a migration. Not retryable. SQLSTATE `42P01`.
+
+### `CREATEDBY_ACTOR_INVALID`
+
+Message, for example: `CreatedBy references non-existent document in '<collection>'.`
+
+Under a `COLLECTION` attribution policy, the actor a write names is no current document of the policy's actor collection.
+
+To fix it, name an existing actor, or insert the actor first ([CREATEDBY attribution](dml.md#createdby-attribution)). Not retryable. SQLSTATE `23503`.
+
+### `CREATEDBY_ACTOR_REFERENCED`
+
+Message: `Cannot delete document from '<collection>': it is referenced as CreatedBy in collection '<collection>'. Remove or reassign all CreatedBy references first.`
+
+A `DELETE`, or a materialized view's replacement or maintenance, removes an actor that stored writes still name as their author. The removal is refused as a `Restrict` foreign key's is.
+
+To fix it, reassign or remove the writes that name the actor first ([SET CREATEDBY](maintenance.md#set-createdby)). Not retryable. SQLSTATE `23503`.
+
+### `CREATEDBY_ACTOR_TOO_LARGE`
+
+Message: `CreatedBy exceeds maximum size: <n> bytes > <n> max.`
+
+Under an `EXTERNAL` attribution policy, the actor a write names is longer than the policy's byte limit.
+
+To fix it, name a shorter actor, or raise the limit with `SET CREATEDBY EXTERNAL <bytes>` in a migration ([SET CREATEDBY](maintenance.md#set-createdby)). Not retryable. SQLSTATE `22001`.
+
+### `CREATEDBY_COLLECTIONS_ENABLED`
+
+Message: `Disable CreatedBy on every enabled collection before setting the database policy to NONE.`
+
+`SET CREATEDBY NONE` runs while a collection still records its authors.
+
+To fix it, turn attribution off on each collection first, with `ALTER COLLECTION … SET CREATEDBY FALSE` in the same migration ([SET CREATEDBY](ddl.md#set-createdby)). Not retryable. SQLSTATE `55000`.
+
+### `CREATEDBY_COPY_SOURCE_MISSING`
+
+Message: `CREATEDBY COPY requires an existing attributed source row.`
+
+`CREATEDBY COPY` finds no author on the row the write selects, such as a row an upsert inserts.
+
+To fix it, write `CREATEDBY COPY OR <actor>`, which names the actor to use when there is none to copy ([CREATEDBY attribution](dml.md#createdby-attribution)). Not retryable. No SQLSTATE analogue.
+
+### `CREATEDBY_DISABLED`
+
+Message: `CreatedBy is disabled for collection '[Shop].[Customers]'.`
+
+A write names an author for a collection that does not record authors.
+
+```sql
+-- fails with CREATEDBY_DISABLED
+INSERT INTO [Shop].[Customers] ([Id]: 9, [Name]: 'Dana', [Country]: 'NO', [Since]: '2026-01-01')
+CREATEDBY 'ada';
+```
+
+To fix it, leave out `CREATEDBY`, or turn attribution on for the collection in a migration ([SET CREATEDBY](ddl.md#set-createdby)). Not retryable. No SQLSTATE analogue.
+
+### `CREATEDBY_POLICY_REQUIRED`
+
+Message, for example: `Enable an EXTERNAL or COLLECTION database CreatedBy policy before enabling collection attribution.`
+
+`CreatedBy: TRUE`, or `ALTER COLLECTION … SET CREATEDBY TRUE`, runs while the database's attribution policy is `NONE`.
+
+```sql
+-- fails with CREATEDBY_POLICY_REQUIRED
+BEGIN MIGRATION 2;
+CREATE COLLECTION [Shop].[Notes] (CreatedBy: TRUE) WITH SCHEMA ([Id] INT32 PRIMARY KEY);
+```
+
+To fix it, run [`SET CREATEDBY`](maintenance.md#set-createdby) earlier in the same migration. Not retryable. SQLSTATE `55000`.
+
+### `CREATEDBY_REQUIRED`
+
+Message, for example: `CreatedBy is required for collection '<collection>'; specify an actor, COPY, or COPY OR an actor.`
+
+A write to a collection that records its authors names none, or names NULL or an empty actor.
+
+To fix it, add `CREATEDBY <actor>`, `CREATEDBY COPY` or `CREATEDBY COPY OR <actor>` to the write ([CREATEDBY attribution](dml.md#createdby-attribution)). Not retryable. SQLSTATE `23502`.
+
+### `DATABASE_FILE_IN_USE`
+
+Message, for example: `The database file '/data/shop.mnemic' is already open, in another process or in this one: its lock file '/data/shop.mnemic.lock' is held. One open at a time may hold a database file.`
+
+On Windows, another program can keep the lock file open: `The database file '<file>' cannot be opened while another program, such as a virus scanner, keeps its lock file '<file>.lock' open. Open it again once that program lets go of the file.`
+
+An open, by an embedded program or by a server, names a database file that another open holds. Every open holds an exclusive lock on the `.lock` file beside the database file until it closes, and the operating system releases the lock of a process that ends. Nothing is opened or changed.
+
+To fix it, close the other open, or share its engine, or open the file again once the other program lets go of its `.lock` file ([troubleshooting](../troubleshooting.md#an-open-fails-with-database_file_in_use)). Not retryable while the other open holds the file. SQLSTATE `55006`.
+
+### `DATABASE_FILE_LOCK_UNVERIFIED`
+
+Message: `The database file '/data/shop.mnemic' is on a file system whose file locks cannot be verified, so another process could open it at the same time. Keep the database on a volume with working file locks, or set AllowUnverifiedDatabaseFileLock to open it without that protection.`
+
+The database file lies on a file system that does not enforce file locks, so the open cannot prove that no other process holds the file.
+
+To fix it, keep the database on a volume with working file locks. An embedded host can set `AllowUnverifiedDatabaseFileLock`, and a server `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK`, to open it without that protection ([configuration](../configuration.md#embedded-engine)). Not retryable. No SQLSTATE analogue.
+
+### `DEPENDENT_OBJECTS_EXIST`
+
+Message, for example: `Cannot drop enum '[Shop].[OrderStatus]': field 'Status' in collection '[Shop].[Orders]' uses it.`
+
+A `DROP`, `RENAME` or `ALTER` would break a definition that depends on its target: a view, a materialized view, a trigger, a partial index, a computed field, a `CHECK`, a field of the dropped enum or type, a collection that `EXTENDS` the dropped type, or the attribution policy. `COMMIT MIGRATION` fails with it too when a foreign key still names a collection the migration dropped. The message names the dependent.
+
+```sql
+-- fails with DEPENDENT_OBJECTS_EXIST
+BEGIN MIGRATION 2;
+DROP ENUM [Shop].[OrderStatus];
+```
+
+To fix it, drop or change the dependent first, in the same migration. Not retryable. SQLSTATE `2BP01`.
+
+### `DOCUMENT_NOT_FOUND`
+
+Message: `Document not found in collection '<collection>'.`
+
+An embedded .NET host's write by key, such as a replace or a delete of one document, names a key no document has. An MQL statement that matches no row changes nothing and reports 0 rows instead.
+
+To fix it, insert the document, or write it with an upsert ([.NET documents](../Clients/DotNet/documents.md)). Not retryable. SQLSTATE `02000`.
+
+### `DOCUMENT_PAYLOAD_INVALID`
+
+Message, for example: `Invalid document payload for collection '[Shop].[Customers]': NOT NULL field row.Email has no value.`
+
+A document does not fit its collection's schema. An embedded .NET host's write sends a malformed value or a key that differs from the document's, or a schema change would leave a stored version without a value for a `NOT NULL` field:
+
+- `ALTER FIELD … SET NOT NULL` over a missing value;
+- a `NOT NULL` field without a default, which `ADD SUBTYPE` gives a subtype that has documents, `FOR EXISTING DOCUMENTS` gives the documents a collection holds, or `SET EXTENDS` inherits.
+
+```sql
+-- fails with DOCUMENT_PAYLOAD_INVALID
+BEGIN MIGRATION 2;
+ALTER COLLECTION [Shop].[Customers] ALTER FIELD [Email] SET NOT NULL;
+```
+
+Nothing is written. To fix it, give the field a default or fill the missing values first ([SET NOT NULL](ddl.md#set-not-null-and-drop-not-null)). Not retryable. SQLSTATE `22P03`, or `23502` for a missing value.
+
+### `DOCUMENT_SEALED`
+
+Message: `Document in collection '[Shop].[Orders]' is sealed. UNSEAL it before applying row mutations.`
+
+A write targets a document that `SEAL` froze: an `UPDATE`, `REPLACE`, `DELETE`, a change to its versions, a conflict update, or a write a trigger, a plugin or a foreign key's action makes. `ON CONFLICT DO NOTHING` passes, since it changes nothing.
+
+```sql
+SEAL [Shop].[Orders] WHERE [Id] = '10000000-0000-4000-8000-000000000001';
+```
+
+```sql
+-- fails with DOCUMENT_SEALED
+UPDATE [Shop].[Orders] SET ([Status]: 5)
+WHERE [Id] = '10000000-0000-4000-8000-000000000001';
+```
+
+```sql
+UNSEAL [Shop].[Orders] WHERE [Id] = '10000000-0000-4000-8000-000000000001';
+```
+
+To fix it, run `UNSEAL` on purpose before the change ([SEAL and UNSEAL](dml.md#seal-and-unseal)). A failed statement of many rows rolls back every row. Not retryable until the document is unsealed. SQLSTATE `55000`.
+
+### `DUPLICATE_NAME`
+
+Messages include `Duplicate field 'Name' in document literal.` and `SELECT produces a duplicate output column 'Name': two output columns named 'Name' cannot share one binary layout. Each AS alias must be distinct from every projected field and alias.`
+
+A statement names one thing twice where a name must be unique, comparing names without regard to case:
+
+- a field in one document literal, nested object or `SUBTYPE` literal, or an assignment list;
+- an output column or alias;
+- a field, enum value, index field or subtype field of a definition;
+- a new or renamed object, such as a database, a collection, a view, a type or an enum, whose name is taken.
+
+```sql
+-- fails with DUPLICATE_NAME
+INSERT INTO [Shop].[Products] ([Sku]: 'TOY-4001', [Name]: 'Kite', [Name]: 'Red kite',
+  [Price]: 990, [Stock]: 5);
+```
+
+To fix it, rename one of the two. Not retryable. SQLSTATE `42701`, `42712` or `42710`.
+
+### `ENCRYPTION_DOWNGRADE`
+
+Messages include `The backup is a plaintext database and this database is encrypted, so the backup cannot be restored into it. Restore a backup of an encrypted database.` and, at a server's start, `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE is set, and the databases of the data directory '/data' are not encrypted (ENCRYPTION_DOWNGRADE).`
+
+A storage key is given for a database that is not encrypted, or an encrypted database meets plaintext data. A database is encrypted only when it is created, so neither turns into the other:
+
+- A server started with `MNEMIC_STORAGE_KEY_FILE` on a data directory of plaintext databases exits with code `2`.
+- `RESTORE` refuses a backup of a plaintext database on an encrypted server, and the database keeps serving its rows.
+- An encrypted database whose file holds a plaintext page refuses it.
+
+To fix it, unset `MNEMIC_STORAGE_KEY_FILE` for this data directory, or start the server on a new one and load the data, and take the backups an encrypted server restores from that server ([what storage encryption refuses](../security.md#what-storage-encryption-refuses)). Not retryable. SQLSTATE `55000`.
+
+### `ENCRYPTION_KEY_ID_INVALID`
+
+Message: `The <current or retained> encryption key has an empty identifier.`
+
+An embedded host's storage key has the nil UUID, `00000000-0000-0000-0000-000000000000`, as its id. A server's key file refuses that id when the server starts, naming the file and its line ([key files](../configuration.md#key-files)).
+
+To fix it, give the key a stable, non-empty id. Not retryable. No SQLSTATE analogue.
+
+### `ENCRYPTION_KEY_ID_MISMATCH`
+
+Message: `The key provider returned identifier '<id>' while resolving '<id>'.`
+
+An embedded host's key provider returns a key under another id than the one asked for. The engine refuses the key rather than decrypt under a key it cannot name.
+
+To fix it, make the provider return the key whose id it is given. Not retryable. No SQLSTATE analogue.
+
+### `ENCRYPTION_KEY_MISSING`
+
+Messages include `Encryption key '<id>' is required by durable storage but was not provisioned.` and, at a server's start, `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE lists no key the databases of the data directory '/data' were encrypted under (ENCRYPTION_KEY_MISSING): they need the key '<id>'.`
+
+A page, a WAL frame or a backup is encrypted under a key the storage key file, or an embedded host's key provider, does not list, such as after a rotation dropped the old key too early. Nothing is decrypted or replayed:
+
+- A key the server's own database needs stops the server at its start with exit code `2`.
+- A key one user database needs leaves that database closed, logged at the start, while the server serves the others. Every connect to it fails with this code.
+- `RESTORE` refuses a backup encrypted under a key the file does not list.
+
+To fix it, put the key back in the key file below the current one, and start the server again ([rotate the storage key](../security.md#rotate-the-storage-key)). Not retryable until the key is back. SQLSTATE `55000`.
+
+### `ENCRYPTION_KEY_REQUIRED`
+
+Messages include `This database is encrypted; provision EncryptionKey or EncryptionKeyProvider before opening it.` and, at a server's start, `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE is not set, and the databases of the data directory '/data' are encrypted (ENCRYPTION_KEY_REQUIRED). Set it to the key file they were encrypted under.`
+
+An encrypted database is opened without a storage key, such as by a server started without `MNEMIC_STORAGE_KEY_FILE` on an encrypted data directory, which exits with code `2`. `RESTORE` also refuses an encrypted backup where no storage key is provisioned. Nothing is read or written.
+
+To fix it, set `MNEMIC_STORAGE_KEY_FILE` to the key file the databases were encrypted under ([data at rest](../security.md#data-at-rest)). Not retryable. SQLSTATE `55000`.
+
+### `ENCRYPTION_KEY_SIZE_INVALID`
+
+Message: `The <current or retained> encryption key must contain exactly 32 bytes.`
+
+An embedded host's storage key is not exactly 32 bytes, the size AES-256 takes. The database stays closed.
+
+To fix it, provide a key of 32 random bytes. A server's key file holds each key as the base64 of 32 bytes ([key files](../configuration.md#key-files)). Not retryable. SQLSTATE `22023`.
+
+### `ENGINE_READ_ONLY`
+
+Message: `INSERT: Engine is read-only — <reason>`
+
+The database's role is `ReadOnly`, which a plugin set, and the statement writes. Reads, `COMMIT` and `ROLLBACK` still run. The message names the statement's kind and the role's reason.
+
+To fix it, send the write to a writable database, or wait for the role to change ([read-only and draining databases](health.md#read-only-and-draining-databases)). Not retryable against this database. SQLSTATE `25006`.
+
+### `FEATURE_NOT_SUPPORTED`
+
+Messages include `Cannot update primary key field 'Sku' on collection '[Shop].[Products]'. To change a document's primary key, delete it and re-insert with the new key.` and `A scalar subquery is not supported in this position; evaluate it separately and bind its result as a parameter.`
+
+A statement uses a construct where MQL does not support it, and the message names what to write instead. Common cases:
+
+- an `UPDATE` that sets the primary key;
+- a scalar subquery as an `INSERT` or `UPDATE` value, or inside an array edit;
+- an array element path, such as `[Items][]`, where one value per row is read, such as a `SELECT` column, a key of `GROUP BY` or `ORDER BY`, or a function's argument;
+- read sources or a page asked for around a statement that reads no rows ([read sources](read-sources.md#where-it-applies));
+- a `BACKUP` destination of a scheme no backup provider serves, such as `s3:` on a server that has only the `file:` provider;
+- a WAL archive URI of a scheme no archive provider serves, such as `s3:` on a server that has only the `file:` provider ([point-in-time recovery](../wal-archiving-pitr.md));
+- a WAL archive, or `VERIFY RESTORE … USING ARCHIVE`, on an engine whose write-ahead log is in memory, which has no durable log to archive or to replay an archive into;
+- a backup that `RESTORE`, `VERIFY RESTORE` or a retention plan's `KEEP BACKUPS` names by a URI of another scheme than `file:`, which needs a backup provider of that scheme;
+- `RESTORE`, or a point-in-time restore rehearsal, on an engine held in memory, which has no data file to replace or to rehearse beside;
+- `BACKUP` on a platform other than Windows, Linux or macOS, whose file system the engine cannot publish a backup on without a race.
+
+```sql
+-- fails with FEATURE_NOT_SUPPORTED
+UPDATE [Shop].[Products] SET ([Sku]: 'ELE-2002') WHERE [Sku] = 'ELE-2001';
+```
+
+To fix it, write what the message names. Not retryable. SQLSTATE `0A000`.
+
+### `FK_VIOLATION`
+
+Messages include `FK violation: document in '[Shop].[Orders]' references non-existent document in '[Shop].[Customers]' via field 'CustomerId'.` and `Cannot remove document from '[Shop].[Customers]': referenced by documents in '[Shop].[Orders]' via FK 'CustomerId' with Restrict action.`
+
+A write references a document that does not exist, or a removal is blocked by a reference whose `ON REMOVE` action is `Restrict`, or by a `Restrict` that a `Cascade` or `SetNull` action reaches.
+
+```sql
+-- fails with FK_VIOLATION
+DELETE FROM [Shop].[Customers] WHERE [Id] = 3;
+```
+
+To fix it, insert the referenced document first, or remove the documents that reference it first ([references](ddl.md#references)). Not retryable. SQLSTATE `23503`.
+
+### `GROUPING_ERROR`
+
+Message, for example: `SELECT field 'Quantity' is neither a GROUP BY key nor an aggregate output.`
+
+A grouped statement's `SELECT`, `HAVING`, `ORDER BY` or window reads a field that is neither a grouping key nor an aggregate, or a statement has `HAVING` without grouping. A name the relation does not declare is [`UNKNOWN_FIELD`](#unknown_field).
+
+```sql
+-- fails with GROUPING_ERROR
+FROM [Shop].[Lines] GROUP BY [Sku] SELECT [Sku], [Quantity];
+```
+
+To fix it, add the field to `GROUP BY`, or aggregate it, as `SUM([Quantity])` ([GROUP BY](aggregation.md#group-by)). Not retryable. SQLSTATE `42803`.
+
+### `INSUFFICIENT_PRIVILEGE`
+
+Message, for example: `Permission denied.`
+
+The user lacks the permission a statement or a connect needs, such as a write without `Write`, a schema change without `Ddl`, a statement that only `sa` may run, or a connect to a missing database without the right to create it. A `JOIN TRANSACTION` of another user's transaction fails with it too, as does a `CANCEL QUERY` of another user's statement without `UserAdmin`.
+
+To fix it, run it as a user whose roles give the permission, or have an administrator grant one ([roles and permissions](auth-admin.md#roles-and-permissions)). Not retryable without the grant. SQLSTATE `42501`.
+
+### `INVALID_DEFINITION`
+
+Message, for example: `Primary key field 'Id' has type FLOAT64 which is not supported as a primary key. Only INT8, INT16, INT32, INT64, GUID, STRING and BYTES are allowed.`
+
+A `CREATE` or `ALTER` breaks a rule of its kind of object: a primary key of an unsupported type or a nullable one, a key generator or default on a field that cannot carry one, an invalid computed field or `CHECK`, a foreign-key action its field cannot honour, or a materialized view its refresh mode cannot keep. A statement that expands a cyclic view fails with it too.
+
+```sql
+-- fails with INVALID_DEFINITION
+BEGIN MIGRATION 2;
+CREATE COLLECTION [Shop].[Notes] WITH SCHEMA ([Id] FLOAT64 PRIMARY KEY);
+```
+
+To fix it, change the definition as the message says ([schema definition](ddl.md)). Not retryable. SQLSTATE `42P16` or `42P17`.
+
+### `INVALID_STATEMENT`
+
+Messages include `Polymorphic collection '[Shop].[Payments]' requires a SUBTYPE clause on INSERT.` and `SELECT aliases contain a dependency cycle.`
+
+The statement is invalid in a way no more specific code names, such as an `INSERT` into a collection with subtypes that names no `SUBTYPE`, aliases that depend on each other, a `WITH` definition that reads itself outside a recursive member's join, an uncompared element count, a missing clause, or a recursive `WITH` member that does not join its result.
+
+```sql
+-- fails with INVALID_STATEMENT
+INSERT INTO [Shop].[Payments] ([OrderId]: '10000000-0000-4000-8000-000000000004', [Amount]: 3980);
+```
+
+To fix it, write the statement as the message says. Not retryable. SQLSTATE class `42`.
+
+### `INVALID_TRANSACTION_STATE`
+
+Messages include `No transaction in progress.`, `A transaction is already in progress. COMMIT or ROLLBACK before starting a new one.` and `CREATE COLLECTION requires a migration context. Use BEGIN MIGRATION / COMMIT MIGRATION.`
+
+A transaction or migration statement does not fit the session's state: `COMMIT` or `ROLLBACK` without a transaction, a `BEGIN` inside one, a schema change outside a migration, maintenance inside a transaction or migration, or `COMMIT MIGRATION` without one. A joined transaction's statement after its creator ended it names the creator's outcome.
+
+```sql
+-- fails with INVALID_TRANSACTION_STATE
+COMMIT;
+```
+
+To fix it, run the statement where it belongs: a schema change between `BEGIN MIGRATION` and `COMMIT MIGRATION` ([migrations](migrations.md)), or maintenance on its own. Not retryable. SQLSTATE class `25`.
+
+### `INVALID_VALUE`
+
+Messages include `Attempted to divide by zero.` and `LIMIT value must be positive, got 0 at position 29.`
+
+A value cannot be held by its type, or lies outside what its clause accepts. Common cases:
+
+- arithmetic that overflows or divides by zero, a cast that fails, or a `SUM` or `AVG` that overflows;
+- a literal or parameter its field's type cannot hold, such as text that names no date, GUID or enum member, or a number DECIMAL cannot hold exactly;
+- a count or a bound out of range, such as `LIMIT 0`, a negative `SKIP`, a statement timeout past 49.7 days or a `VECTOR` of another size than its field's;
+- a destination or a backup the statement cannot use: a `BACKUP` destination, or a backup `RESTORE` or a retention plan's `KEEP BACKUPS` names, that is a directory rather than a file, and a `BACKUP` destination among the database's own files ([BACKUP](maintenance.md#backup));
+- a restore of the other kind of backup, such as `RESTORE` of an identity backup or `RESTORE SERVER` of a database's ([RESTORE SERVER](maintenance.md#restore-server--verify));
+- a WAL archive URI that embeds credentials, such as a password or a token in its query, which an archive provider takes from its own configuration instead.
+
+```sql
+-- fails with INVALID_VALUE
+FROM [Shop].[Products] SELECT [Price] / 0 AS [Ratio];
+```
+
+To fix it, change the value. `TRY(<expression>)` turns an expression's failure into NULL ([TRY](functions.md#cast-try_cast-and-try)). Not retryable with the same value. SQLSTATE class `22`.
+
+### `LIMIT_EXCEEDED`
+
+Message, for example: `Nested write depth exceeded 100: the foreign-key cascades, trigger bodies and incremental materialized-view maintenance one write sets off share this bound. Possible circular reference or trigger chain.`
+
+A statement goes past a fixed limit of the engine, which does not depend on load:
+
+- text past a parser bound, such as too many fields, list entries, nesting levels or tokens;
+- a schema nested deeper than 16 levels, or more `EXTENDS` bases or fields than a schema holds;
+- a recursive `WITH` deeper than its limit, or writes that one write sets off nested deeper than 100 levels;
+- a primary key or an attribution value larger than a page holds, or a partial index's filter longer than 4,096 bytes;
+- a document larger than the configured maximum document size, or an array edit whose elements or bytes pass it.
+
+A statement within the bounds whose nesting exhausts the execution stack fails with this code and `Statement nesting exhausts the execution stack; …` rather than ending the process. To fix it, split or simplify the statement. Not retryable. SQLSTATE class `54`.
+
+### `MALFORMED_REQUEST`
+
+The message names the field of the request that breaks its layout.
+
+A request's body breaks the layout the [protocol](../Protocol/framing.md#malformed-frames) defines, such as a field cut short, bytes after the last field or text that is not UTF-8. The request runs nothing, and the connection keeps serving.
+
+To fix it, correct the client that sent it. Not retryable. SQLSTATE `08P01`.
+
+### `MATERIALIZED_VIEW_READ_ONLY`
+
+Message, for example: `Materialized view backing '[Shop].[ProductSales]' is engine-owned and read-only to user DML.`
+
+A write targets a materialized view, whose rows only the engine's maintenance writes.
+
+```sql
+-- fails with MATERIALIZED_VIEW_READ_ONLY
+DELETE FROM [Shop].[ProductSales] WHERE [Sku] = 'ELE-2001';
+```
+
+To fix it, write the view's source collection ([materialized views](materialized-views.md)). Not retryable. SQLSTATE `55000`.
+
+### `NO_DATABASE_SELECTED`
+
+Message: `No database is selected: this connection reaches the server, not a database. Name a database at the end of the connection URL, such as tcps://localhost:5150/shop, or bind the shell to one with \c <database>.`
+
+A statement that needs a database arrives on a server-level connection, which no database is bound to ([server-level connections](connecting.md#server-level-connections)).
+
+To fix it, connect to a database, with its name in the connection URL. Not retryable. SQLSTATE `3D000`.
+
+### `NOT_NULL_VIOLATION`
+
+Message, for example: `Field 'Name' is NOT NULL and cannot be omitted on '[Shop].[Products]'.`
+
+A write sets a `NOT NULL` field to NULL, or leaves out one that has no default, including the primary key.
+
+```sql
+-- fails with NOT_NULL_VIOLATION
+INSERT INTO [Shop].[Products] ([Sku]: 'TOY-4001', [Price]: 990, [Stock]: 5);
+```
+
+To fix it, give the field a value, or a default in a migration ([nullability](ddl.md#nullability)). Not retryable. SQLSTATE `23502`.
+
+### `OBJECT_IN_USE`
+
+Messages include `Cannot drop database 'shop' while connected to it. Disconnect first.` and `Value '2' is in use by collection '[Shop].[Orders]'. Provide a REPLACE value.`
+
+A statement removes something that live state still uses: `ALTER ENUM … REMOVE VALUE` of a member stored documents hold, or `DROP DATABASE` or `REOPEN DATABASE` of the database the connection is bound to.
+
+```sql
+-- fails with OBJECT_IN_USE
+DROP DATABASE [shop];
+```
+
+To fix it, add `REPLACE <value>` to `REMOVE VALUE` ([enums](enums.md)), or drop or reopen a database from a server-level connection ([database management](databases.md)). Not retryable while the use stands. SQLSTATE `55006`.
+
+### `OBJECT_NOT_IN_PREREQUISITE_STATE`
+
+Message, for example: `ALTER ENGINE RESUME: domain 'EngineWide' is not faulted; nothing to clear.`
+
+The statement is valid, and what it targets is not in the state it requires:
+
+- `CANCEL VERSION … UPDATE PREVIOUS` finds no version immediately before the cancelled one, or `SEAL` would freeze a document whose kept foreign key still acts in a gap of its target's history ([CANCEL VERSION](dml.md#cancel-version)).
+- `ALTER COLLECTION … SET TEMPORAL FALSE` meets a version or an end scheduled after now, or `SET PRIMARY KEY` a field some version lacks.
+- `ALTER ENGINE RESUME` names a domain that is not faulted, or whose fault only a reopen clears ([ALTER ENGINE RESUME](health.md#alter-engine-resume)).
+- `CREATE VECTOR INDEX` runs after the vector plugin's change capture overflowed, which a reopen clears.
+- Archive work runs on a database opened without a WAL archive: `ARCHIVE WAL`, `CREATE RESTORE POINT`, `BACKUP … REQUIRE PITR`, a point-in-time `RESTORE`, or a retention plan.
+- A point-in-time restore names a backup whose `IsPointInTimeRecoveryCapable` was `FALSE`, one below the floor an applied retention plan set, or a target the archive does not cover. `APPLY WAL ARCHIVE RETENTION` names a plan with blockers ([point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
+
+```sql
+-- fails with OBJECT_NOT_IN_PREREQUISITE_STATE
+ALTER ENGINE RESUME 'EngineWide';
+```
+
+To fix it, establish the state first, as the message says. Not retryable. SQLSTATE `55000`.
+
+### `PLUGIN_VETO`
+
+The message lists each plugin's objection with the plugin's id.
+
+A plugin's read gate or write guard refused the statement. A gate that failed counts as an objection ([`HOOK_READGATE_FAILED`](#hook_readgate_failed), [`HOOK_WRITEGUARD_FAILED`](#hook_writeguard_failed)).
+
+To fix it, meet the plugin's policy, as its objection says. Not retryable while the policy holds. No SQLSTATE analogue.
+
+### `PROTOCOL_VERSION_UNSUPPORTED`
+
+Message: `Protocol version <n> is unsupported; this server accepts version 1.`
+
+A client connects with another protocol version than the server's. The server refuses the connection before sign-in ([compatibility](../compatibility.md)).
+
+To fix it, use a client of the server's major version. Not retryable. SQLSTATE `0A000`.
+
+### `RANGE_LITERAL_OUT_OF_SIGNED_RANGE`
+
+Message: `Range comparison against '3000000000' on an INT32 field is not supported: INT32 is stored signed, so a value outside its signed range has no defined ordering. Use an equality comparison, or store the value in a wider integer type.`
+
+An ordered comparison (`<`, `<=`, `>`, `>=` or a `BETWEEN` bound) of an integer field with a whole number outside the field's signed range. Equality with such a number matches no row and fails nothing.
+
+```sql
+-- fails with RANGE_LITERAL_OUT_OF_SIGNED_RANGE
+FROM [Shop].[Products] WHERE [Stock] > 3000000000;
+```
+
+To fix it, compare with a number in the field's range, or store the value in a wider integer type ([comparison value notes](queries.md#comparison-value-notes)). Not retryable. SQLSTATE `22003`.
+
+### `RESERVED_NAME`
+
+Messages include `Field name 'Meta' is reserved for internal use.` and `Invalid database name: '_master'. The name '_master' is reserved for the internal catalog.`
+
+A definition uses a name the engine keeps for itself: a field or discriminator named `Meta` or `Envelope`, a name holding field-path syntax or a materialized view's backing segment, or a database named `_master` or a Windows device name, such as `CON`.
+
+```sql
+-- fails with RESERVED_NAME
+CREATE DATABASE [_master];
+```
+
+To fix it, choose another name. Not retryable. SQLSTATE `42939`.
+
+### `RESERVED_NAMESPACE`
+
+Messages include `Cannot INSERT on '[Mnemic].[Health]': virtual system collections are read-only metadata views.` and `Cannot create collections in the [Mnemic] or [Mnemic.*] namespace. It is reserved for internal use.`
+
+A statement writes, or creates an object, in the `[Mnemic]` namespace, which holds the system collections.
+
+```sql
+-- fails with RESERVED_NAMESPACE
+INSERT INTO [Mnemic].[Health] ([Domain]: 'EngineWide');
+```
+
+To fix it, use a namespace of your own. Not retryable. SQLSTATE `42939`.
+
+### `REVISION_MISMATCH`
+
+Message, for example: `Optimistic concurrency conflict. Expected revision 7, actual 1.`
+
+An `EXPECTED REVISION` precondition fails: the document is at another revision, or its current version is gone. A temporal `UPDATE` checks the revision of the version valid at its `VALID FROM`, and `ALTER DIAGRAM` the diagram's.
+
+```sql
+-- fails with REVISION_MISMATCH
+UPDATE [Shop].[Products] SET ([Stock]: 11) WHERE [Sku] = 'ELE-2001' EXPECTED REVISION 7;
+```
+
+To fix it, read the document again and decide whether the change still applies ([EXPECTED REVISION](dml.md#expected-revision)). Not retryable unchanged: the statement names the stale revision. SQLSTATE `55000`.
+
+### `SCHEMA_LEVEL_MISMATCH`
+
+Message: `Schema level mismatch: expected 0 but database is at 2.`
+
+`BEGIN MIGRATION` names another level than the database's schema level, usually because another migration already ran.
+
+```sql
+-- fails with SCHEMA_LEVEL_MISMATCH
+BEGIN MIGRATION 0;
+```
+
+To fix it, read the level, `FROM [Mnemic].[Migrations]` lists it, and decide which migration still applies ([BEGIN MIGRATION](migrations.md#begin-migration)). Not retryable unchanged. SQLSTATE `55000`.
+
+### `SYNTAX_ERROR`
+
+Message, for example: `Expected FROM but found 'SELECT' (Select) at position 0.`
+
+The text does not parse, so nothing ran. An open migration rolls back, and an open transaction becomes abort-only. A statement that carries a credential, such as `CREATE USER … WITH PASSWORD`, reports a message that withholds its text ([auth administration](auth-admin.md)). Well-formed text past a parser bound fails with [`LIMIT_EXCEEDED`](#limit_exceeded) instead, and a well-formed literal outside its clause's range with [`INVALID_VALUE`](#invalid_value).
+
+The parser messages SQL users meet most are in [common mistakes](#common-mistakes). Not retryable. SQLSTATE `42601`.
+
+### `TRIGGERED_DATA_CHANGE_VIOLATION`
+
+Messages include `A BEFORE trigger cannot recursively mutate its pending source row in '<collection>'.` and `Incremental materialized view maintenance cycle detected for '<view>'. The source write and derived backing update were rolled back together.`
+
+A change a statement set off would change a row the statement is already changing: a `BEFORE` trigger's body writes its own pending row, or a trigger on a maintained view writes back into the view's source. Everything rolls back.
+
+To fix it, change the trigger so that it writes other rows ([triggers](triggers.md)). Not retryable. SQLSTATE `27000`.
+
+### `TX_ABORTED`
+
+Messages include `Current transaction is aborted — commands ignored until ROLLBACK (or COMMIT, which rolls back). First failure: <message>` and, at a `COMMIT`, `COMMIT refused — the transaction was aborted by an earlier failed statement and has been rolled back. First failure: <message>`
+
+A statement other than `ROLLBACK` reaches an explicit transaction that is over. An earlier statement failed and made it abort-only, a request the server did not run aborted it, or the session lost it, because the server rolled back an idle transaction or the creator of a joined one ended it. Nothing of the transaction commits:
+
+```sql
+-- fails with UNIQUE_VIOLATION
+BEGIN TRANSACTION;
+INSERT INTO [Shop].[Products] ([Sku]: 'ELE-2001', [Name]: 'Aurora headphones', [Price]: 2490,
+  [Stock]: 1);
+```
+
+```sql
+-- fails with TX_ABORTED
+FROM [Shop].[Products] SELECT [Sku];
+```
+
+```sql
+ROLLBACK;
+```
+
+To fix it, `ROLLBACK`. Whether running the transaction again can succeed is the first failure's class to say, and a lost transaction reports no failure, so that is the application's decision ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Not retryable. SQLSTATE `25P02`.
+
+### `TX_ALREADY_COMPLETED`
+
+Message: `Transaction already completed.`
+
+An embedded .NET host commits, rolls back or writes through a transaction that is over, such as a second `COMMIT`, or one that lost a race to another completer. On a connection, a second `COMMIT` fails with [`INVALID_TRANSACTION_STATE`](#invalid_transaction_state).
+
+To fix it, complete each transaction once ([.NET transactions](../Clients/DotNet/transactions.md)). Not retryable. SQLSTATE class `25`.
+
+### `TYPE_MISMATCH`
+
+Message, for example: `UPPER argument must be a string; got DECIMAL.`
+
+A value has a type its position cannot take:
+
+- a function's argument of a kind it does not read, or arithmetic on text, a date, a BOOL or a GUID;
+- an ordered comparison of values without a common order, such as a date with a number, or a join key of another type;
+- a document literal for a scalar field, or a bare value for an object;
+- a set operation's or a recursive query's branches of different types, including a NULL a recursive member gives a column its seed declares non-null.
+
+```sql
+-- fails with TYPE_MISMATCH
+FROM [Shop].[Products] SELECT UPPER([Price]) AS [Label];
+```
+
+To fix it, pass a value of the type the position takes, or `CAST` it ([functions](functions.md)). Not retryable. SQLSTATE `42804`.
+
+### `UNIQUE_VIOLATION`
+
+Message, for example: `Duplicate primary key: document with ID 'ELE-2001' already exists in collection '[Shop].[Products]'.`
+
+A write repeats a primary key, or a value a `UNIQUE` index holds for another document. On a temporal collection the value repeats in an overlapping validity interval.
+
+```sql
+-- fails with UNIQUE_VIOLATION
+INSERT INTO [Shop].[Products] ([Sku]: 'ELE-2001', [Name]: 'Aurora headphones', [Price]: 2490,
+  [Stock]: 1);
+```
+
+To fix it, change the value, or write with `ON CONFLICT` to skip or update the document that holds it ([upserts](dml.md#insert--on-conflict-upsert)). Not retryable: the same write collides again. SQLSTATE `23505`.
+
+### `UNKNOWN_FIELD`
+
+Message, for example: `Column 'Colour' does not exist. Available columns: Sku, Name, Price, Stock, Tags, Dimensions, Embedding, Meta`
+
+A projection, filter, ordering, grouping, join key, index, assignment or other clause names a field its relation does not declare.
+
+```sql
+-- fails with UNKNOWN_FIELD
+FROM [Shop].[Products] SELECT [Colour];
+```
+
+To fix it, check the name against the list the message gives, or `DESCRIBE COLLECTION` ([fields a relation does not declare](joins.md#fields-a-relation-does-not-declare)). Not retryable. SQLSTATE `42703`.
+
+### `UNKNOWN_FUNCTION`
+
+Message, for example: `Unknown function 'SOUNDEX'.`
+
+A call names a function MQL does not have, or an `OVER` names no window function MQL supports, such as `FIRST_VALUE`. The statement fails when it binds, in every clause and over any input, including an empty collection and `EXPLAIN`.
+
+```sql
+-- fails with UNKNOWN_FUNCTION
+FROM [Shop].[Products] SELECT SOUNDEX([Name]) AS [Sound];
+```
+
+To fix it, use a function [functions](functions.md) or [window functions](windows.md#functions) lists. Not retryable. SQLSTATE `42883`.
+
+### `UNKNOWN_OBJECT`
+
+Message, for example: `Unknown subtype 'cash'. Known subtypes: card, invoice.`
+
+A statement names something that is not in scope, other than a collection: an alias, a subtype, a type, an enum, a view, an index, a trigger, a namespace, a database, a session parameter, a transaction or a subscription. A missing collection fails with [`COLLECTION_NOT_FOUND`](#collection_not_found).
+
+```sql
+-- fails with UNKNOWN_OBJECT
+FROM [Shop].[Payments] WHERE SUBTYPE IS [cash];
+```
+
+To fix it, check the name, as the message lists the known ones. Not retryable. SQLSTATE `42704`.
+
+### `UNKNOWN_OPCODE`
+
+Message: `Unknown opcode: 0x<nn>`
+
+A client sent a request frame of a kind the server does not take. The server answers that request with this code and keeps the connection ([framing](../Protocol/framing.md)).
+
+To fix it, correct the client. Not retryable. SQLSTATE `08P01`.
+
+### `UNKNOWN_PARAMETER`
+
+Message: `Parameter '@maxPrice' was not provided.`
+
+A statement reads a parameter the request does not bind, including an operand of `SUBSCRIBE` or `UNSUBSCRIBE`. Every clause that reads a parameter refuses an unbound one in this one wording.
+
+```sql
+-- fails with UNKNOWN_PARAMETER
+FROM [Shop].[Products] WHERE [Price] < @maxPrice;
+```
+
+To fix it, bind the parameter with the statement ([parameters](parameters.md)). Not retryable unchanged. SQLSTATE `42P02`.
+
+### `VIEW_READ_ONLY`
+
+Message: `View '[Shop].[InStock]' is read-only and cannot be used as a DML target.`
+
+A write (`INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` or `CANCEL VERSION`) targets a plain view, which is a stored query.
+
+```sql
+-- fails with VIEW_READ_ONLY
+UPDATE [Shop].[InStock] SET ([Stock]: 1) WHERE [Sku] = 'ELE-2001';
+```
+
+To fix it, write the collection the view reads ([views](views.md)). Not retryable. SQLSTATE `55000`.
+
+### `WAL_ARCHIVE_DESTINATION_UNSUPPORTED`
+
+Message, for example: `The WAL archive destination failed its immutable create-if-absent capability proof.`
+
+The WAL archive location cannot hold the archive: its storage lacks a guarantee the archive relies on, or failed to prove one when the database opened over it. The archive needs immutable objects created only if absent, a conditional replace that refuses a stale one, durable reads after an acknowledgement and bounded streaming reads. Nothing is published.
+
+To fix it, move the archive to storage that keeps these guarantees, such as a local volume, and open the database again ([point-in-time recovery](../wal-archiving-pitr.md)). Not retryable unchanged. No SQLSTATE analogue.
+
+### `WAL_ARCHIVE_RETENTION_PLAN_STALE`
+
+Message, for example: `The archive, its recovery floors or the backups the statement keeps changed after the retention plan was made, so planning them again gives another plan. Plan again and review the new plan.`
+
+`APPLY WAL ARCHIVE RETENTION` names a plan that does not describe the archive as it is: since `PLAN WAL ARCHIVE RETENTION` made it, a timeline's manifest, a recovery floor, the kept backups or the archive's progress changed. A digest no plan returned fails the same way. Nothing is removed.
+
+To fix it, plan again, review the new plan and apply its digest ([WAL archive retention](maintenance.md#wal-archive-retention)). Not retryable unchanged. No SQLSTATE analogue.
+
+### `WAL_ARCHIVE_TIMELINE_NOT_FOUND`
+
+Message: `The WAL archive '<archive>' holds no timeline <timeline> of database <database>. <what to do>`
+
+A WAL archive location holds no timeline the database needs from it: the one its WAL archives to, when it opens with the archive, the one a backup replays from, for `RESTORE … USING ARCHIVE` or `VERIFY RESTORE`, or one a retention statement keeps. The archive was moved, or the statement names another archive's location. Nothing is opened, staged or published.
+
+To fix it, name the location that holds the timeline ([point-in-time recovery](../wal-archiving-pitr.md)). A database pointed at a new, empty location keeps archiving its timeline, so it opens only over that timeline's archive. Not retryable. SQLSTATE `58P01`.
+
+### `WAL_ARCHIVE_WRITER_IN_USE`
+
+Message, for example: `WAL archive writer ownership for database '<id>' is held by another process or owner: its lock file '<file>' is locked. One writer at a time may hold it.`
+
+One writer at a time writes a database's folder of the WAL archive, the folder its database id names, and its active WAL. An open of the database, which a connect or `REOPEN DATABASE` makes, `RESTORE … USING ARCHIVE`, an offline WAL tail capture or `APPLY WAL ARCHIVE RETENTION` finds that another open holds them, in this server or in another that writes the same archive, such as a second copy of the database. A publication that finds a progress record of the timeline that another writer published since this one published its own is refused the same way, with the message `Mutable WAL archive metadata changed since its expected generation was read.` A progress record changed into bytes no writer publishes, or removed, is [`WAL_ARCHIVE_DAMAGED`](#wal_archive_damaged) instead. Nothing is opened, published or changed.
+
+To fix it, find the other writer of the archive, and close or drop it, then open the database again ([point-in-time recovery](../wal-archiving-pitr.md)). Not retryable while the other writer holds the archive. SQLSTATE `55006`.
+
+### `WAL_ARCHIVE_WRITER_LOCK_UNVERIFIED`
+
+Message, for example: `WAL archive writer ownership for database '<id>' cannot be proved exclusive: the file system or host of its lock file '<file>' does not enforce file locks.`
+
+The engine cannot prove that it alone writes a database's folder of the WAL archive, or its active WAL: the lock file cannot be opened, such as one the server may not write, or the file system or host does not enforce file locks, so a second writer could go unnoticed. Nothing is opened or published.
+
+To fix it, keep the archive and the WAL on a volume with working file locks that the server can write ([point-in-time recovery](../wal-archiving-pitr.md)). Not retryable unchanged. No SQLSTATE analogue.
+
+### `WRONG_OBJECT_TYPE`
+
+Message, for example: `AS OF is not valid on non-temporal collection '[Shop].[Products]'. Only temporal collections support point-in-time queries.`
+
+A clause is applied to a kind of relation that cannot support it, such as `AS OF`, a validity window, `DELETE … AT`, `LAST PER` or `SUBTYPE` on a collection without versions or subtypes, a view, a system collection or a `SERIES`, or a collection's DDL on a view.
+
+```sql
+-- fails with WRONG_OBJECT_TYPE
+FROM [Shop].[Products] AS OF '2026-01-01T00:00:00Z';
+```
+
+To fix it, apply the clause to a relation of the kind it takes, such as a temporal collection ([temporal queries](temporal.md)). Not retryable. SQLSTATE `42809`.
+
+## Conflict
+
+A `Conflict` error means another transaction's commit, or the engine's budget for old versions, made this transaction's work invalid. Run the whole transaction again: a new attempt reads a new snapshot, the default on every engine ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), and a transaction function does it for you ([isolation levels](transactions.md#isolation-levels)).
+
+### `SNAPSHOT_SCHEMA_CHANGED`
+
+Message: `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.`
+
+A transaction reads a collection whose schema a migration published after the transaction began. A snapshot, which every engine's transactions read by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), holds data, not schema, so the read fails rather than mix two schemas ([schema changes](transactions.md#schema-changes)).
+
+To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
+
+### `SNAPSHOT_TOO_OLD`
+
+Message: `The snapshot at commit sequence <n> is too old: a later commit needed the history it held to stay within the snapshot history budget, so its reads can no longer see the state they began from. Retry the transaction; a new one reads a new snapshot.`
+
+A transaction's read fails because later commits needed the old versions its snapshot held, the snapshot every engine's transactions read by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). A commit that would take the kept history past its budget ends the oldest open snapshots and frees what only they could read. The writer commits, and the ended snapshot's next read fails. The budget is one for every database of a server, `MNEMIC_SNAPSHOT_HISTORY_BYTES` ([the history budget](transactions.md#the-history-budget)).
+
+To fix it, run the whole transaction again. When it happens often, keep transactions short, or raise the budget ([configuration](../configuration.md#memory-settings)). Retryable. SQLSTATE `72000`.
+
+### `TX_CONFLICT_FWW`
+
+Messages include `Write conflict on page <n>: transaction <n> (<transaction>) conflicts with <n> (<transaction>).`, `A commit after this transaction's snapshot removed the row of '[Shop].[Products]' it writes; retry the transaction.` and `A streaming index read of '[Shop].[Products]' could not follow a concurrent commit's index changes; retry the query.`
+
+Another transaction wrote the same document first: it holds the document's pages, it committed a change to the document after this transaction's snapshot, or it inserted the key an upsert's conflict target names after the snapshot. A trigger body's write is its transaction's write and meets the rule too. Maintaining an incremental view meets the same rule: a recomputation from rows a commit after the snapshot changed fails, and so does a write to the source of a view that recomputes its whole query while another open transaction maintains that view. The first writer wins, and this transaction's write fails ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). On an engine with snapshot reads turned off ([embedded engines](transactions.md#embedded-engines)), a query that reads its rows through an index fails so too when a `DEFRAGMENT` or `SHRINK` moves a row it has still to read ([DEFRAGMENT](maintenance.md#defragment)). Run the query again.
+
+To fix it, run the whole transaction again, which reads the committed change. Retryable. SQLSTATE `40001`.
+
+### `TX_CONFLICT_SERIALIZABLE`
+
+Message, for example: `Serializable transaction <id> read collection <id> at mutation CSN <n>, but it is now <n>; commit aborted to preserve serializability.`
+
+A `SERIALIZABLE` transaction's `COMMIT` finds that a collection it read changed after the read, so committing could give a result no serial order gives ([SERIALIZABLE](transactions.md#serializable)).
+
+To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
+
+## Transient
+
+A `Transient` error means the engine was busy or changing when the statement ran, such as a lock held too long or a schema change in flight. Wait a moment and run the statement again, or the whole transaction when it ran in one.
+
+### `AUDIT_UNAVAILABLE`
+
+Message: `Operation refused: its authorization audit record could not be persisted under AuditFailureMode.<mode>.`
+
+The server could not record a statement's authorization in its audit trail, and its audit policy refuses work it cannot record ([audit](../security.md#audit)).
+
+To fix it, restore the audit trail's storage, then run the statement again. Retryable. No SQLSTATE analogue.
+
+### `CASCADE_PLAN_STALE`
+
+Message, for example: `View '<view>' changed while CASCADE …; CASCADE made no changes.`, which says `was replaced` for a view replaced in that time.
+
+A `DROP … CASCADE` found a dependent view changed or replaced between planning the drop's order and dropping it, and made no changes ([views](views.md)).
+
+To fix it, run the statement again: a new plan reads the current views. Retryable. SQLSTATE `40001`.
+
+### `CATALOG_PUBLICATION_RETRY`
+
+Message, for example: `Statement yielded for atomic catalog publication; retry the statement.`
+
+A migration or a schema change published new definitions while the statement ran against the old ones, so the statement stopped rather than go on with them. Maintenance such as `ANALYZE` or `DEFRAGMENT` yields the same way. A statement that its caller, a deadline or an operator cancelled first reports that cancellation instead.
+
+To fix it, run the statement again: it reads the new definitions. Retryable. SQLSTATE `40001`.
+
+### `DATABASE_DROP_IN_PROGRESS`
+
+Message: `Database 'shop' is being dropped. Retry once the drop has completed.`
+
+A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a database whose drop is still closing it and deleting its files ([DROP DATABASE](databases.md#drop-database)).
+
+To fix it, run it again once the drop finishes. The name is free then, and a second `DROP` fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
+
+### `DEADLOCK`
+
+Message: `Transaction <id> was chosen as the victim of a lock-wait deadlock (<n>-transaction cycle) — caller should back off and retry the transaction.`
+
+Transactions waited for each other's locks in a cycle, and the engine ended one of them, the one that had changed the fewest pages. [`LOCK_TIMEOUT`](#lock_timeout) is a wait that ran out without a cycle.
+
+To fix it, run the whole transaction again. When it happens often, take locks in the same order in every transaction. Retryable. SQLSTATE `40P01`.
+
+### `ENGINE_DRAINING`
+
+Message: `INSERT: Engine is draining — <reason>`
+
+The database's role is `Draining`, which a plugin set to take it out of service in steps. Work already begun finishes, and a new transaction, migration or write outside one fails ([read-only and draining databases](health.md#read-only-and-draining-databases)).
+
+To fix it, run it again once the role changes, or against another database. Retryable. SQLSTATE `57P03`.
+
+### `FAULT_STATE_CHANGED`
+
+Message: `ALTER ENGINE RESUME: fault state for domain '<domain>' changed concurrently; inspect [Mnemic].[Health] and retry.`
+
+`ALTER ENGINE RESUME` found the domain's fault replaced by a new one, or cleared by another resume, after it read it, and cleared nothing.
+
+To fix it, read `[Mnemic].[Health]` again and resume the fault it shows ([ALTER ENGINE RESUME](health.md#alter-engine-resume)). Retryable. No SQLSTATE analogue.
+
+### `FK_CASCADE_SOURCE_CHANGED`
+
+Message, for example: `Foreign-key cascade source '<collection>' changed after its reference probe.`
+
+A document that a foreign key's `Cascade` or `SetNull` action was to change changed after the action checked it. The statement rolls back.
+
+To fix it, run the statement again. Retryable. SQLSTATE `40001`.
+
+### `LOCK_TIMEOUT`
+
+Message: `Bounded wait on lock '<lock>' exceeded <n> ms — caller should back off and retry.`
+
+An operation waited for a lock longer than its bound, 30 seconds by default, such as a write behind a schema change or a migration behind running statements. The message names the lock and how long the wait took.
+
+To fix it, run it again, and keep transactions and migrations short ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `55P03`.
+
+### `MIGRATION_CONFLICT`
+
+Message, for example: `Collection '<collection>' is being created by a concurrent migration; this migration conflicts on that name and must be retried.`
+
+A migration conflicted with a schema change another session published, such as one creating the same name or an online index build, and rolled back.
+
+To fix it, check that the change is still wanted, then run the migration again ([concurrent migrations](migrations.md#concurrent-migrations)). Retryable. SQLSTATE `40001`.
+
+### `MIGRATION_IN_PROGRESS`
+
+Message: `A migration is already in progress on this database. Retry after it completes.`
+
+Another session holds the database's migration. One migration runs at a time.
+
+To fix it, run `BEGIN MIGRATION` again with the same level once the other ends. When it committed, the level has moved and the retry fails with [`SCHEMA_LEVEL_MISMATCH`](#schema_level_mismatch). Retryable. SQLSTATE `55006`.
+
+### `SCHEMA_GENERATION_CHANGED`
+
+Message: `The query stream cannot start because its schema generation changed after the query was prepared; retry the statement so it reads the published generation.`
+
+A read prepared against a collection's schema started after a migration replaced that schema, so it failed rather than read rows under the wrong layout. Inside a migration, rows a statement returned lazily meet it when a later statement of the migration changes the collection they read.
+
+To fix it, run the statement again. Retryable. SQLSTATE `40001`.
+
+### `STRUCTURAL_WRITE_UNAVAILABLE`
+
+Message: `Collection write admission at '<site>' is temporarily closed for a structural operation — caller should back off and retry.`
+
+A write met a drop or a schema rewrite of its collection, such as `ALTER ENUM … REMOVE VALUE`, and its wait for the change to finish ran out, or the drop won while it waited.
+
+To fix it, run the write again: it reads the changed schema. Retryable. SQLSTATE `55P03`.
+
+### `WAL_ARCHIVE_BACKUP_NOT_COVERED`
+
+Message: `The requested PITR backup could not prove exact durable archive coverage.`
+
+`BACKUP … REQUIRE PITR` could not prove that the WAL archive holds the backup's cut, for example because archiving failed. The backup is not written, and never becomes a plain backup in its place ([point-in-time base backups](maintenance.md#point-in-time-base-backups)).
+
+To fix it, restore the archive's health, then run the backup again. Retryable. No SQLSTATE analogue.
+
+### `WAL_ARCHIVE_OPERATION_TIMEOUT`
+
+Message, for example: `WAL archive immutable segment publication exceeded its 00:00:30 timeout; the engine revoked the writer lease it carried, and the next publication acquires the lease again.`
+
+An operation on the WAL archive ran past the archive operation timeout, 30 seconds, which an embedded engine sets as `WalArchiveOperationTimeout`: its open, the acquisition of its writer lease, a publication or a read back. The archive's storage did not answer in time, such as a network share that stalled. The engine revoked the lease the operation carried, so the operation publishes nothing if it completes late, and the archive reads `Degraded` until a publication succeeds ([monitor the archive](../wal-archiving-pitr.md#monitor-the-archive)).
+
+To fix it, restore the storage's health, then run the statement again, such as `ARCHIVE WAL`, or open the database again. Retryable. No SQLSTATE analogue.
+
+### `WAL_ARCHIVE_UNAVAILABLE`
+
+Message, for example: `WAL archive retention requires <n> bytes, exceeding the <n>-byte admission limit that preserves one physical segment of emergency headroom.`
+
+The WAL archive fell so far behind that the WAL it still has to archive passed its time or size budget, so the database refuses writes. Reads go on ([monitor the archive](../wal-archiving-pitr.md#monitor-the-archive)).
+
+To fix it, restore the archive's health. Writes run again once the archive catches up. Retryable. No SQLSTATE analogue.
+
+### `WAL_ARCHIVE_WRITER_LEASE_LOST`
+
+Messages include `The WAL archive write carried a writer lease that was revoked; nothing was published, and the next publication acquires the lease again.` and, at a restore, `The archive writer lease of the restored database was revoked before its child timeline was published; nothing was published.`
+
+A write to the WAL archive carried a writer lease the engine had revoked, so it is refused. The engine revokes a lease when an operation under it runs past its timeout, which that operation's caller receives as [`WAL_ARCHIVE_OPERATION_TIMEOUT`](#wal_archive_operation_timeout). A write begun under the lease before then, such as the child timeline a restore publishes, is refused with this code. Nothing is published.
+
+To fix it, run the statement again, such as `RESTORE … USING ARCHIVE`, which acquires the lease again. Retryable. No SQLSTATE analogue.
+
+### `WRITE_CONTENTION`
+
+Message: `Write contention at '<site>' exhausted <n> retry attempts — caller should back off and retry.`
+
+Concurrent writes to the same document, index key or page kept colliding until the engine's own retries ran out. [`TX_CONFLICT_FWW`](#tx_conflict_fww) is a conflict between transactions, and [`LOCK_TIMEOUT`](#lock_timeout) one wait that ran out.
+
+To fix it, wait a moment and run the statement again. Retryable. SQLSTATE `40001`.
+
+## ResourcePressure
+
+A `ResourcePressure` error means a statement or a connection needed more memory, queue room or budget than was free. Run it again when the load drops, or make it need less.
+
+### `ADMISSION_PRESSURE`
+
+The health row `Sustained admission pressure: <n> consecutive <level> events at <n>/<n> bytes. …`
+
+A health signal, never a statement's error: statements kept spilling to disk or being refused for lack of memory, so `[Mnemic].[Health]` reports the domain `Degraded`. The row clears itself once the budget recovers ([engine health](health.md)).
+
+To fix it, reduce the concurrent load, or give the server more memory. No SQLSTATE analogue.
+
+### `BUFFER_POOL_EXHAUSTED`
+
+Message: `Buffer pool exhausted: all <n> frames are pinned; cannot fetch another page.`
+
+A statement needed a page while every frame of the buffer pool that holds it was in use by the statements running at once, so the pool is too small for the pages they hold together. The statement fails before it reads the page.
+
+To fix it, run the statement again when the load drops, or give each database a larger buffer pool, the server's `MNEMIC_BUFFER_POOL_BYTES` ([memory settings](../configuration.md#memory-settings)). Retryable. SQLSTATE `53200`.
+
+### `COVERED_STATE_LIMIT`
+
+Message: `Covered range preparation for '<collection>' index '<index>' exceeds its <n>-byte retained candidate budget.`
+
+A range read that an index answers from its own copies of fields needed more memory than the statement's state budget. The statement is refused before it holds more.
+
+To fix it, narrow the range or add `LIMIT`. The budget is the engine option `MaxInMemoryStreamingState`, 64 MiB by default, which an embedded engine or a programmatic server host can raise. Every database of the standalone server keeps the default ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `53200`.
+
+### `LOG_FILE_RESUMED`
+
+The log row `The log file '<file>' is written again; <n> rows before this one reached standard output only`
+
+A row of the standalone server's log, never a statement's error: the log file is written again after [`LOG_FILE_UNWRITABLE`](#log_file_unwritable), and the row counts the rows that reached standard output only ([server log](../configuration.md#standalone-server-log)).
+
+Nothing to fix. No SQLSTATE analogue.
+
+### `LOG_FILE_UNWRITABLE`
+
+The log row `The log file '<file>' cannot be written; rows reach standard output only until it can`
+
+A row of the standalone server's log, never a statement's error: the log file cannot be written, so rows go to standard output, which keeps every row, and the server tries the file again.
+
+To fix it, free space on the log's volume or give the server's user write access to it ([server log](../configuration.md#standalone-server-log)). No SQLSTATE analogue.
+
+### `LOG_ROWS_DROPPED`
+
+The log row `Log rows dropped: <n>; rows were logged faster than they could be written`
+
+A row of the standalone server's log, never a statement's error: the log writer fell behind and dropped rows, those below warning first. No statement waited or failed.
+
+To fix it, lower the log level, or write the log to a faster volume ([server log](../configuration.md#standalone-server-log)). No SQLSTATE analogue.
+
+### `ONLINE_BUILD_CAPACITY_EXCEEDED`
+
+Message: `Online-build reconciliation capacity of <n> distinct pointers was exceeded. Retry with less concurrent churn, increase MaxInMemoryStreamingState, or build offline.`
+
+An online index build tracked more concurrent changes than its budget holds, so it cannot publish, and the write that crossed the budget can fail ([online builds](indexes.md#online-builds)).
+
+To fix it, build the index again when fewer writes run, or build it in a migration. An embedded engine or a programmatic server host can also raise `MaxInMemoryStreamingState`, which the standalone server keeps at its default ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `53000`.
+
+### `REQUEST_QUEUE_FULL`
+
+Message: `The connection's pending request budget is full.`
+
+A client sent more requests, or more bytes, ahead of their answers than one connection may have waiting. The server refused this request before it ran. Inside an explicit transaction, the transaction becomes abort-only in its place once the requests before it ran ([pending-request budget](../Protocol/requests.md#pending-request-budget)).
+
+To fix it, wait for answers before sending more. Outside a transaction, send the refused request again. Inside one, roll back and run the transaction again. Retryable. SQLSTATE `53000`.
+
+### `RESOURCE_PRESSURE`
+
+Message, for example: `Admission rejected for <kind> on <domain>: engine reservation <n>/<n> would exceed reject threshold <n> with <n> more bytes.`
+
+The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)).
+
+To fix it, run the statement again when the load drops, or make it need less memory. Retryable. SQLSTATE `53000`.
+
+## Cancellation
+
+A `Cancellation` error means the statement stopped before it finished, because you, a timeout, an operator or the server stopped it. Its effects are rolled back, or, inside a transaction, the transaction becomes abort-only ([what a cancelled statement returns](cancellation.md#what-a-cancelled-statement-returns)).
+
+### `CANCELLED`
+
+Messages include `Statement cancelled: timeout exceeded after 30s (elapsed 30.04s).`, `Statement cancelled by user 'sa'.` and `Statement cancelled: client connection lost.`
+
+The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, or a drop or close of its database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)).
+
+To fix it, run the statement again if you still want it, with a longer timeout if it ran out. Not retryable by class. SQLSTATE `57014`.
+
+### `SESSION_TERMINATED`
+
+Message, for example: `The session was terminated: database 'shop' was dropped.`
+
+The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, or the client left more notifications unread than the server keeps. Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
+
+To fix it, open a new connection. Not retryable on this session. SQLSTATE `57P01`.
+
+## Validation
+
+A `Validation` error means a key or an anchor the server needs to verify protected data is missing or does not fit. Provide it, as the message says, before you run the statement again.
+
+### `AUDIT_ANCHOR_MISSING`
+
+Message: `The external audit anchor '<file>' holds no frame, but the authorization audit chain holds <n> rows, so the anchor was lost or replaced …`
+
+The server's start found its external audit anchor empty while its audit trail holds rows, so the anchor was lost or replaced. The start is refused rather than set up a new anchor at the trail's end, which would hide a rollback of the trail made with it. Nothing is quarantined.
+
+To fix it, restore the anchor file, or set it up again on purpose with `MNEMIC_AUDIT_ANCHOR_REPROVISION`, which the trail records ([audit](../security.md#audit)). Not retryable. No SQLSTATE analogue.
+
+### `WAL_ARCHIVE_KEY_MISSING`
+
+Message, for example: `The archive key '<id>' is unavailable: the archive key file lists no key with that id. Add the key back to the key file, as a previous key if another now seals, to open what it sealed.`
+
+A sealed backup, a plugin snapshot or the WAL archive's history is sealed under an archive key the archive key file, `MNEMIC_ARCHIVE_KEY_FILE`, does not list:
+
+- `RESTORE` and `RESTORE SERVER` of such a backup fail, naming the key.
+- A server whose WAL archive needs such a key exits at its start with code `2`, naming the variable, the code and the key.
+
+Nothing is opened. To fix it, add the key to the key file below the current one, and keep each key for as long as a backup or archive it sealed is kept ([key files](../configuration.md#key-files), [rotate archive keys](../wal-archiving-pitr.md#rotate-archive-keys)). Not retryable until the key is back. No SQLSTATE analogue.
+
+### `WAL_ARCHIVE_PROTECTION_UNSUPPORTED`
+
+Message, for example: `Invalid server configuration: MNEMIC_ARCHIVE_KEY_FILE is not set, and the WAL archive '<archive>' … is sealed under the archive key (WAL_ARCHIVE_PROTECTION_UNSUPPORTED). Set it to the key file the archive was sealed under.`
+
+The server cannot verify, or may not accept, the protection a backup, a plugin snapshot or the WAL archive records:
+
+- A server started without `MNEMIC_ARCHIVE_KEY_FILE`, and an embedded engine without an archive key, refuse a sealed backup, naming the key and the algorithm it was sealed under. The standalone server's answer also names the variable, whichever statement meets the sealed backup, as in `The backup '<file>' is sealed under the archive key '<key id>' with AES-256-GCM-HKDF-CHUNKED-v1, and MNEMIC_ARCHIVE_KEY_FILE is not set, so the server has no archive key to open it. Set MNEMIC_ARCHIVE_KEY_FILE to a key file that lists that key, and start the server again.`
+- A server started with an archive key refuses history written without one, and a point-in-time base protected only by a digest, which anyone who can write the archive or the backups can compute again. Such an object is refused as a downgrade.
+- A server whose WAL archive does not fit its archive key setting exits at its start with code `2`, naming the variable and the code.
+
+To fix it, start the server with the archive key file the objects were sealed under, or keep sealed and unsealed data apart ([the archive key](../security.md#the-archive-key), [key settings the data directory refuses](../configuration.md#key-settings-the-data-directory-refuses)). Not retryable. No SQLSTATE analogue.
+
+## Engine faults
+
+The codes of four classes mean that the engine found damaged data, or a defect of its own or of a plugin, rather than a mistake in the statement. Running the statement again does not help:
+
+| Class | What it means |
 |---|---|
-| `User` | Caller's bad input — invalid query, constraint violation, schema mismatch. Not retryable. |
-| `Transient` | Temporary contention or backpressure. Caller should backoff and retry. |
-| `Conflict` | Snapshot-isolation write-write conflict. A specific transient subclass with its own retry contract. |
-| `Cancellation` | Statement was cancelled (timeout, user cancel, server shutdown, connection loss, database drop or close), or its session was terminated (`SESSION_TERMINATED`). |
-| `Validation` | Schema- or constraint-level validation failure (distinct from `User` for callers wanting field-level diagnostics). |
-| `ResourcePressure` | Memory / disk / connection budget exceeded. May be transient under load shedding. |
-| `StructuralCorruption` | Corruption/integrity proof — quarantine trigger; ordinary MQL is refused until repair/resume or required reopen recovery, except that a lone `WAL_FLUSH_FAILED` retains bounded reads while refusing every mutation. |
-| `ContractViolation` | Engine invariant violation ("shouldn't happen") — engine bug, surfaces a code + context for diagnosis. |
-| `PluginFault` | A plugin hook threw or timed out. |
-| `Internal` | Catch-all for unclassified exceptions surfaced through the engine boundary — treat as a bug. |
+| `StructuralCorruption` | Stored data, a backup or an archive object is damaged. Damage in the database quarantines the part of it involved, and the database refuses ordinary statements until the fault is cleared or the database reopened ([engine health](health.md)). A damaged backup or archive object quarantines nothing: the statement that read it fails. |
+| `ContractViolation` | An invariant of the engine broke: a defect of the engine. |
+| `PluginFault` | A plugin's hook failed or ran out of time. |
+| `Internal` | A failure no other class names, such as a disk error. |
 
-Structural-corruption classification survives execution wrappers. A detector raised directly or nested inside an aggregate/inner exception by an MQL interceptor, core handler, DDL observer, cleanup path, or lazy row stream keeps its stable corruption code and quarantines its exact fault domain; it is never downgraded to `UNCLASSIFIED` or a generic plugin error. The domain is diagnostic attribution, not selective admission: after a live structural report, ordinary MQL is refused. The sole code-specific exception is a lone `WAL_FLUSH_FAILED`, which retains bounded reads while the sealed writer refuses every mutation; any coexisting quarantine restores global refusal. An indeterminate in-flight append/fsync also publishes `WAL_WRITE_FAILED`, and an incomplete post-marker page apply also publishes `COMMIT_APPLY_FAILED_AFTER_MARKER`, so neither unsafe transaction state receives the read exception. `PAGE_CHECKSUM` identifies a page whose integrity trailer failed and follows that same global admission rule. `PAGE0_CHECKSUM` is different only in lifecycle: it means no usable current-format header slot remained, so open fails before a live engine or `[Mnemic].[Health]` row exists. Local validation, best-effort cleanup, and statement-specific error-conversion boundaries inspect the complete aggregate/inner exception graph before they handle a failure. A nested corruption proof therefore reaches the executor's quarantine path, and nested process-memory exhaustion is never converted into a routine local validation result or warning-only cleanup failure. Nested cancellation and simulated-crash signals likewise escape generic local conversion; all four classes reach the executor's terminal statement-failure boundary. Successful cleanup retries do not erase corruption or cancellation already reported by a resource owner. The owners can finish releasing while the statement still reports the authoritative failure. For `UNION`, `INTERSECT`, and `EXCEPT`, an ordinary input error or successful end-of-input cannot hide corruption or cancellation reported during result or branch cleanup. Hash-join and set-operation spill compactions defer only ordinary input-retirement failures. Direct or nested corruption, cancellation and memory exhaustion fail the statement while preserving independent causes and ownership for explicit disposal; a release failure cannot delete the published replacement run. Index bulk-load scratch writes preserve both the initiating write failure and a subsequent file-deletion failure, including their nested critical causes. Cleanup warnings cannot replace those causes. Memory exhaustion or modeled process death during warning delivery remains alongside them while independent cleanup finishes. Page allocation likewise retains its initiating failure alongside scratch-pool return faults; every independent buffer is still returned, including after memory exhaustion or modeled process death. Nontransactional allocation also retains failed live unpublished-page compensation alongside the initiating failure and any later scratch-return fault. This policy also covers session-parameter normalization and partial-index predicate compilation; their local user-error formatting is not allowed to consume a critical failure. Execution interceptors return `HOOK_EXECUTIONINTERCEPTOR_FAILED` only for ordinary plugin failures. Wrapped memory exhaustion and simulated-crash signals escape with their outer exception identity intact. An ordinary failure in the interceptor fault-attribution sink remains subordinate to that plugin error, but memory exhaustion or simulated process death from the sink escapes after any health transition already published. When an interceptor instead exposes structural corruption, ordinary failures in the corruption health reporter or logger cannot replace the detector's stable result. Memory exhaustion or simulated process death from either diagnostic surface escapes after any quarantine transition already published. The core statement funnel follows the same process-terminal rule after it has completed required statement poisoning and migration auto-rollback. If that rollback also fails, both failures escape in one aggregate instead of either being converted into an error result. Post-publication DDL observers still return `HOOK_DDLOBSERVER_FAILED` for ordinary replication or audit propagation failures, while wrapped memory exhaustion and simulated-crash signals escape after the local catalog change has committed and the observer fault has been attributed. Query-descriptor and result-schema shaping, plus DDL field, index, and rename adapters, follow the same rule: their `InvalidOperationException` compatibility catches convert only recoverable local failures. Cancellation is not an exception to this policy: a cancellation wrapper is rendered as `Statement cancelled` only when its complete inner exception graph contains no corruption proof, process-memory exhaustion, or simulated-crash signal. Statement-result validation after core dispatch remains inside the same health boundary, so a nested corruption proof quarantines its domain before the validation exception escapes to the caller.
+Read `[Mnemic].[Health]` first: it names each fault, its part of the database and whether `ALTER ENGINE RESUME` can clear it ([engine health](health.md#mnemichealth)). `[Mnemic].[ErrorCatalog]` gives each code's class and the engine's own description:
 
-`CATALOG_PUBLICATION_RETRY` is a `Transient` result, not a corruption signal. Atomic catalog publication cancelled a statement admitted against the retiring generation before it could resume with a stale descriptor. A statement its caller, deadline, an operator, connection loss, server shutdown or distributed creator cancelled first reports that cancellation instead. Retry the complete statement; the fresh execution binds the newly committed catalog generation. An in-process engine operation that yields to the same publication, such as a direct reverse-reference read, analysis, defragmentation or shrink, reports the same code. Only migration commit and structural DDL publications return it. Background reclamation of a replaced materialized-view generation waits for running statements instead and never cancels them.
+```sql
+FROM [Mnemic].[ErrorCatalog] WHERE [Code] = 'PAGE_CHECKSUM' SELECT [Class], [Code];
+```
 
-`SCHEMA_GENERATION_CHANGED` is also a `Transient` result (SQLSTATE 40001 analogue, the retryable condition MySQL reports as "Table definition has changed"). A read the statement lowered against a collection's schema generation — a lazily read query stream, or a JOIN input's prepared primary-key probe — started after a catalog publication replaced that generation, so it failed closed instead of decoding rows under a layout it was not lowered against. A registered statement meets it only after a publication it ran itself; inside a migration, rows a statement returned lazily meet it when a later DDL statement of the session alters a collection those rows still read. Retry the complete statement; the fresh execution binds the published generation.
+Returns:
 
-`COMMIT_APPLY_FAILED_AFTER_MARKER`, `IMPLICIT_ROLLBACK_CLEANUP_FAILED`, `ROLLBACK_CLEANUP_FAILED`, `CATALOG_PUBLICATION_FAILED_AFTER_COMMIT`, `REBUILD_INCOMPLETE`, `REBUILD_REPEATED_FAILURE`, `WAL_WRITE_FAILED`, `WAL_FLUSH_FAILED`, and `PLUGIN_RECOVERY_REQUIRED` are recovery-required exceptions to normal resume semantics. They prove that page apply, eager-state rollback, live catalog publication, index reconstruction, WAL durability, or a plugin's authoritative state did not leave a resumable mutation path. They normally refuse all ordinary MQL and retain only rollback/abort/cancel drain controls plus the direct health diagnostic. A lone `WAL_FLUSH_FAILED` retains the bounded reads listed in [Health](health.md), but it still cannot be cleared in place. Close and reopen so recovery reconstructs trustworthy writable state.
+| Class | Code |
+|---|---|
+| 'StructuralCorruption' | 'PAGE_CHECKSUM' |
 
-`BTREE_PAGE_REFERENCE_MISMATCH` is `StructuralCorruption`: an index root, child, or sibling reference names a different allocation lifetime from the page it reaches. Reads, writes, and maintenance stop rather than treating a reused page as the referenced index node. The error identifies the affected index domain; preserve the database and diagnostics for recovery or repair.
-
-`PAGE_SCRUB_CORRUPTION` is `StructuralCorruption` the background page scrubber reports for a page whose checksum no longer verifies, before any statement read it. It is filed against the domain the scrubber can attribute the page to, `EngineWide` when the page's owner is not known; restore from a backup.
-
-`BTREE_PAGE_OWNER_MISMATCH` is `StructuralCorruption`: a reached index page belongs to a different owner or rebuild generation. Cold point probes and cached node loads both reject it, even when its checksum and allocation lifetime are valid. The affected index domain is identified for recovery or repair.
-
-`READ_EPOCH_RECLAMATION_STALLED` is a `ContractViolation` raised when a serialized reclamation pass makes no progress at a completion boundary. Shutdown withholds the clean marker rather than certifying unreachable pages as permanently allocated. Preserve the logs and reopen so crash recovery can apply the already-committed Free WAL images with no live readers.
-
-`CATALOG_GENERATION_EXHAUSTED` is a `ContractViolation` raised before a process-lifetime catalog snapshot, structural-conflict, entry, or advisory-dirt identity could wrap. The metadata operation is refused so stale catalog state cannot alias current state and an older enrollment cannot clear newer unpersisted advisory state.
-
-`COMMIT_SEQUENCE_EXHAUSTED` is a `ContractViolation` raised before the positive commit-sequence clock could wrap. The commit is refused without publishing a WAL decision or reusing a durable identity; reads remain available, but the database cannot accept another commit under the exhausted lineage.
-
-`NONCE_COUNTER_EXHAUSTED` is a `ContractViolation` raised before the authenticated-storage invocation identity could wrap. Page and WAL protection are refused; supported key/branch lifecycle handling must establish a fresh nonce domain instead of reusing an AES-GCM identity.
-
-`WAL_ARCHIVE_AUTHENTICATION_FAILED` is `StructuralCorruption`: a protected archive payload failed authentication or canonical framing. The AES-GCM reader rejects nonzero reserved nonce bits, impossible encoded lengths, and trailing protected bytes, including on non-seekable inputs. Recovery refuses that object; use an independently verified archive copy.
-
-Archive key access reports `WAL_ARCHIVE_KEY_MISSING` for ordinary provider availability failures. Cancellation, memory exhaustion, corruption, and simulated process death retain their exception identity through key access; an independent live key-handle cleanup failure cannot replace the access failure. Both causes are preserved in order.
-
-The AES-GCM payload reader likewise preserves cancellation and stronger failures nested inside truncation or cryptographic wrappers. Independent live transform cleanup failures remain alongside the initiating failure in causal order; they cannot replace it with a pool-return error or authentication result.
-
-`TRUNCATE_OUTCOME_INVALID` is a `ContractViolation` raised when a storage provider reports neither the old page count nor the requested cut after a failed truncate. The engine refuses to guess whether the old free-space map and header are safe to restore, so it never re-advertises page identities with an unknown physical lifetime. Preserve the database and diagnostics; this signals a provider bug or external mutation of an open database file.
-
-`ADMISSION_PRESSURE` is a `ResourcePressure` catalog/health code rather than a thrown statement error. It records sustained spill/rejection pressure and is automatically cleared when the admission budget recovers.
-
-`TYPED_INDEX_RECORD_DIVERGED` and `INDEX_REDO_DIVERGED` are `ContractViolation` catalog/health codes rather than thrown statement errors. Each records a `Degraded`, never quarantining, divergence between an index page's logged change and its redo: the first when a commit's typed index-page operations do not reproduce the image it logs, the second when recovery cannot redo an index page and the index is rebuilt from its collection's rows. Statements stay admitted; [Health](health.md) describes what each one switches off and how `ALTER ENGINE RESUME` clears it.
-
-`BACKGROUND_WORKER_STOPPED` is an `Internal` catalog/health/log code rather than a thrown statement error: a background maintenance worker ended on a failure while its engine served, which [Health](health.md) reports as `Degraded`. `CONNECTION_TERMINAL_FAILURE` and `SERVER_LOOP_STOPPED` are `Internal` catalog/log codes of the standalone server rather than statement errors: the row of a connection that ended on a process-terminal failure such as memory exhaustion, and the row of a server loop, accepting connections or certificate renewal, that ended on a failure. The server stops on either ([server log](../configuration.md#standalone-server-log)).
-
-`ADMISSION_CONFIG_SCHEMA_INVALID` and `CREATEDBY_CONFIG_SCHEMA_INVALID` are `ContractViolation` codes for a compiled-in configuration schema that is missing a field required by its decoder. They indicate an engine build defect; malformed stored configuration rows use structural-corruption diagnostics instead.
-
-`DOCUMENT_PAYLOAD_CORRUPT` means a checksum-valid stored row violates the active schema: its document/Array/Object/polymorphic framing, strict UTF-8, scalar encoding, nullability, virtual-computed-slot NULL invariant, or body primary key is invalid. Any query or maintenance operation that consumes that row stops; malformed fields are never treated as NULL, missing, non-matching, an empty sort key, or a different record. The collection enters structural health quarantine. An unfiltered scalar `COUNT(*)` can use the transactional catalog row counter and is not a body-integrity scan. The lower expression-field decoder also requires exact widths for fixed-width scalars, canonical `0`/`1` Boolean bytes, exact String framing, and strict UTF-8 for synthetic/transformed buffers; it never ignores trailing scalar bytes, manufactures U+FFFD replacement text, or constructs Decimal/date/time values from impossible bit patterns. Durable rows fail at the validator before that defensive decoder is reached. The transactional row counter is recovered from the same WAL commit group as the row mutation; startup does not rebuild it by scanning slots.
-
-`DOCUMENT_PAYLOAD_INVALID` is the corresponding User-class write rejection for the direct binary engine API. It fires before persistence when an INSERT, REPLACE, or temporal version body violates the schema or disagrees with the separately supplied primary key. This includes a direct caller supplying a non-NULL value in any recursive virtual computed slot; no slot, overflow page, or index entry is published and the collection is not quarantined.
-
-`DOCUMENT_SEALED` is a User-class workflow rejection raised inside the claimed engine write boundary. It applies uniformly to direct DML, otherwise-unchanged writes, UPSERT updates, temporal timeline edits, triggers, IVM, plugins/replay, and FK actions. It is not retryable until an authorized writer explicitly unseals the identity. A failed multi-row statement rolls back every earlier row in that statement.
-
-Schema maintenance's internal rewrite allowance expires when that rewrite window ends. Later ordinary writes still require the identity to be unsealed. Callbacks and derived writes receive no rewrite allowance while that window is live. A trigger that mutates a sealed target rejects the schema rewrite and rolls back the migration. Host logging callbacks likewise receive no allowance, including when an enum rewrite logs before replacing its source row. Logger-initiated writes to a sealed row still require explicit `UNSEAL`, even in another database.
-
-`QUERY_METADATA_ALIGNMENT` rejects a metadata-bearing query if its authoritative row buffer and slot-metadata buffer no longer have exactly the same cardinality before aggregation. The engine never guesses which metadata belongs to which row; execution stops and quarantines the affected page-store fault domain instead of returning a plausible but misattributed result.
-
-Every stored slot carries an exact document-layout generation. `DOCUMENT_LAYOUT_GENERATION_UNKNOWN` rejects a row whose generation is absent from the collection's catalog history, while `DOCUMENT_LAYOUT_TRANSLATION_FAILED` rejects a row that validates under its historical schema but cannot be translated through every ordered transition to the active schema. `CATALOG_LAYOUT_HISTORY_MISSING` and `CATALOG_LAYOUT_HISTORY_CORRUPT` reject the corresponding catalog defects before rows are read. These are structural failures: the engine never guesses which schema should decode persisted bytes. `SLOT_PAGE_TYPE_INVALID` and `SLOT_INDEX_OUT_OF_RANGE` likewise reject locators that cannot identify an actual slot on a Data page.
-
-`INDEX_ROW_PREDICATE_MISMATCH` means an index entry resolved a structurally valid live row whose primary key or body values do not satisfy the index condition used by the query. Direct key reads and both buffered and streaming query paths reject the row and quarantine the affected collection or index fault domain. Body-less FK, CreatedBy, pinned-revision, and temporal-history probes also compare the resolved slot-header primary key with the requested id before accepting validity or revision metadata. Identity-wide `SEAL` and `UNSEAL` validate every retained version before changing any state or accepting an already-desired no-op; a pointer to a different primary key is rejected with this error. Temporal co-location likewise validates every retained pointer against the candidate key before relocating any row or accepting a packed-history no-op. `DATA_PAGE_OWNER_MISMATCH` rejects a pointer into another collection's data page, including one that carries the same primary-key bytes. Covered-index plans recompute the leaf key and compare every INCLUDE value with the authoritative live slot before returning leaf-projected bytes; a valid payload copied from another row is corruption, not a result. They never return the row, accept a reference, or silently treat the disagreement as an ordinary non-match. Restore or rebuild from a known-good source before resuming the affected collection.
-
-`COVERED_BLOB_CORRUPT` means covered-row reconstruction rejected malformed key or INCLUDE bytes and quarantines the selected index. Reconstruction scratch exhaustion and cancellation retain their original failure policy instead of creating this corruption report. Existing corruption proofs keep their original code and fault domain, including through cleanup wrappers; modeled process death also escapes unchanged.
-
-`ARRAY_KEY_CORRUPT` means a visited array-index posting has a malformed typed scalar key. Decoding stops and reports the supplying index as the fault domain. The code is registered as `StructuralCorruption` in `[Mnemic].[ErrorCatalog]`. Rebuild the index or restore from a known-good source before resuming. Predicate callback failures keep their own classification.
-
-`COMPOUND_KEY_CORRUPT` means a skip scan found malformed tuple framing, the wrong component count, or a non-canonical typed search component. It fails before that key can direct a seek and quarantines the affected Index fault domain. Rebuild the index or restore from backup.
-
-`INDEX_POINTER_INVALID` means an index entry cannot address a live heap slot: its page is not a Data page, its slot number is impossible, or the slot is tombstoned after exact pending insert state and concurrent-write/relocation races have been excluded. Temporal versions outside `AS OF` and locators known to belong to an unsettled eager insert remain ordinary non-matches. Buffered, streaming, and covered-index execution reject every other stable invalid locator instead of returning a plausible but incomplete result. Do not interpret the error as an empty result; restore or rebuild the affected index from a known-good source.
-
-`BTREE_DUPLICATE_PAIR` means index traversal or explicit certification found the same encoded key and document pointer in more than one equal-key leaf fragment. This is never a legal multimap shape: query-side pointer deduplication could otherwise hide duplicate physical ownership or choose between contradictory covering payloads. Opening, orphan accounting, and destructive cleanup fail closed; preserve diagnostics and rebuild or restore the affected index.
+Some codes are rows of `[Mnemic].[Health]` or of the server's log, never a statement's error, such as [`INDEX_REDO_DIVERGED`](#index_redo_diverged) and [`BACKGROUND_WORKER_STOPPED`](#background_worker_stopped). A plugin's hook that went on past its timeout and failed later files a `Degraded` row whose code is `HOOK_<NAME>_LATE_FAILED` ([faults the engine reports](health.md#faults-the-engine-reports)).
 
 <a id="wal-transaction-structure"></a>
 
-Recovery refuses a checksum-valid WAL whose transaction structure is impossible — records out of strictly increasing LSN order or outside a mini-transaction, interleaved mini-transactions, a duplicate transaction stamp or one that changes inside a mini-transaction, a non-canonical `Begin`, `Commit` or restore-point marker, or a transaction control record before a mini-transaction's end — before an LSN advances or a page is changed. The open fails with a message naming the defect (`Recovery mini-transaction has no canonical Commit record.`); the condition has no code of its own in `[Mnemic].[ErrorCatalog]`. Do not retry or resume in place; preserve the files for diagnosis.
+### A WAL whose transactions cannot have been written
 
-`TRANSACTION_LIFECYCLE_OBSERVER_FAILED` is a health-only structural signal. A rollback-completed or settled observer failed after the transaction outcome was authoritative. Later observers still run, but lifecycle ownership may remain retained, so the engine quarantines rather than certifying normal operation.
+An open refuses a write-ahead log whose checksums are valid and whose transactions have a structure no commit writes, such as records out of order or a transaction without its `Commit` record. It fails before replaying anything, with a message that names the defect, such as `Recovery mini-transaction has no canonical Commit record.` The condition has no code of its own. Do not run statements or resume the database in place: keep the files for diagnosis, and restore a backup ([restore a database](../backup-restore.md#restore-a-database)).
 
-`HOOK_MUTATIONLOGSUBSCRIBER_FAILED` reports an ordinary plugin failure during inline observation of a mutation attempt. The engine does not retry the failed subscriber or let it veto the write, and it continues to later subscribers. The event occurs before transaction outcome, so the health row proves neither that the write committed nor that it rolled back, and the callback is no durable change-data-capture or outbox boundary.
+### The codes
 
-The `CHECK_REGISTRY_*_OWNER_*` and `SCHEMA_BARRIER_PUBLICATION_ACQUISITION_MISSING` codes are `ContractViolation` signals. They mean DDL publication lost the durable collection or generation-writer identity needed to update process-local schema state without confusing catalog generations. The operation fails closed; do not treat these as invalid CHECK expressions or retryable schema conflicts.
+| Code | Class | What to do | See |
+|---|---|---|---|
+| <a id="admission_config_schema_invalid"></a>`ADMISSION_CONFIG_SCHEMA_INVALID` | ContractViolation | A defect of the engine's build, not of stored settings. Report it. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="array_index_format_unsupported"></a>`ARRAY_INDEX_FORMAT_UNSUPPORTED` | StructuralCorruption | An array index has a key format this engine does not read, so the open is refused. Create the database with this engine and load its data again. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="array_key_corrupt"></a>`ARRAY_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="array_payload_corrupt"></a>`ARRAY_PAYLOAD_CORRUPT` | StructuralCorruption | A stored array has a wrong element count, a cut element or bytes after its elements, and the database is quarantined. Restore a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="audit_anchor_failstop"></a>`AUDIT_ANCHOR_FAILSTOP` | StructuralCorruption | A change of the external audit anchor did not finish, and the database is quarantined. Restart the server, whose start settles the anchor. | [Audit](../security.md#audit) |
+| <a id="audit_failstop"></a>`AUDIT_FAILSTOP` | StructuralCorruption | The audit trail cannot be written under a fail-stop policy, so every database of the server is quarantined. Restore the audit storage, then restart the server. | [Audit](../security.md#audit) |
+| <a id="auth_audit_catalog_semantics"></a>`AUTH_AUDIT_CATALOG_SEMANTICS` | StructuralCorruption | The audit trail's rows break their sequence or hash chain, so the server stops. Restore the server's data, or start it on the volume the trail belongs to. | [Audit](../security.md#audit) |
+| <a id="auth_catalog_semantics"></a>`AUTH_CATALOG_SEMANTICS` | StructuralCorruption | The server's users, roles or grants are damaged. Restore the server's identity backup. | [Restore a server](../backup-restore.md#restore-a-server-whose-volumes-are-lost) |
+| <a id="automatic_index_recovery_chain_cycle"></a>`AUTOMATIC_INDEX_RECOVERY_CHAIN_CYCLE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="automatic_index_recovery_page_identity"></a>`AUTOMATIC_INDEX_RECOVERY_PAGE_IDENTITY` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="automatic_index_recovery_page_range"></a>`AUTOMATIC_INDEX_RECOVERY_PAGE_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="background_worker_stopped"></a>`BACKGROUND_WORKER_STOPPED` | Internal | A maintenance worker, such as checkpointing or statistics, stopped on a failure, and statements go on. Reopen the database to start it again. The log row names it. | [Health](health.md#faults-the-engine-reports) |
+| <a id="btree_bulkload_duplicate_payload"></a>`BTREE_BULKLOAD_DUPLICATE_PAYLOAD` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_bulkload_nonempty"></a>`BTREE_BULKLOAD_NONEMPTY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_bulkload_unsorted"></a>`BTREE_BULKLOAD_UNSORTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_duplicate_pair"></a>`BTREE_DUPLICATE_PAIR` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_duplicate_payload"></a>`BTREE_DUPLICATE_PAYLOAD` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_height_overflow"></a>`BTREE_HEIGHT_OVERFLOW` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_leaf_split_decision"></a>`BTREE_LEAF_SPLIT_DECISION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_node_version_exhausted"></a>`BTREE_NODE_VERSION_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_page_graph_broken_link"></a>`BTREE_PAGE_GRAPH_BROKEN_LINK` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_page_graph_cycle"></a>`BTREE_PAGE_GRAPH_CYCLE` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_page_graph_routing"></a>`BTREE_PAGE_GRAPH_ROUTING` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_page_owner_mismatch"></a>`BTREE_PAGE_OWNER_MISMATCH` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_page_parse"></a>`BTREE_PAGE_PARSE` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_page_reference_mismatch"></a>`BTREE_PAGE_REFERENCE_MISMATCH` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_page_type_mismatch"></a>`BTREE_PAGE_TYPE_MISMATCH` | ContractViolation | An engine defect or a damaged file. Report it with the server log, and restore the database from a backup. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_promote_child_order"></a>`BTREE_PROMOTE_CHILD_ORDER` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_promote_left_child_lost"></a>`BTREE_PROMOTE_LEFT_CHILD_LOST` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_sibling_cycle"></a>`BTREE_SIBLING_CYCLE` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_sibling_level_mismatch"></a>`BTREE_SIBLING_LEVEL_MISMATCH` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_split_empty_internal"></a>`BTREE_SPLIT_EMPTY_INTERNAL` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_split_empty_leaf_shape"></a>`BTREE_SPLIT_EMPTY_LEAF_SHAPE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_split_overfull_singleton"></a>`BTREE_SPLIT_OVERFULL_SINGLETON` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_split_replayed_pair"></a>`BTREE_SPLIT_REPLAYED_PAIR` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="btree_unique_duplicate"></a>`BTREE_UNIQUE_DUPLICATE` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="buffer_mutation_timeout"></a>`BUFFER_MUTATION_TIMEOUT` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_ddl_overlay_missing"></a>`CATALOG_DDL_OVERLAY_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_deferred_update_count_invalid"></a>`CATALOG_DEFERRED_UPDATE_COUNT_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_delta_oversized"></a>`CATALOG_DELTA_OVERSIZED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_dirty_page_truncated"></a>`CATALOG_DIRTY_PAGE_TRUNCATED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_drop_rollback_name_collision"></a>`CATALOG_DROP_ROLLBACK_NAME_COLLISION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_duplicate_entry"></a>`CATALOG_DUPLICATE_ENTRY` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_enrollment_overlay_mismatch"></a>`CATALOG_ENROLLMENT_OVERLAY_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_enrollment_overlay_missing"></a>`CATALOG_ENROLLMENT_OVERLAY_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_enrollment_overlay_retired"></a>`CATALOG_ENROLLMENT_OVERLAY_RETIRED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_facade_missing"></a>`CATALOG_FACADE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_generation_exhausted"></a>`CATALOG_GENERATION_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_layout_history_corrupt"></a>`CATALOG_LAYOUT_HISTORY_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_layout_history_missing"></a>`CATALOG_LAYOUT_HISTORY_MISSING` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_metadata_corrupt"></a>`CATALOG_METADATA_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_overflow_cycle"></a>`CATALOG_OVERFLOW_CYCLE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_page_cycle"></a>`CATALOG_PAGE_CYCLE` | ContractViolation | An engine defect or a damaged file. Report it with the server log, and restore the database from a backup. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_page_ownership"></a>`CATALOG_PAGE_OWNERSHIP` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_page_stale_reference"></a>`CATALOG_PAGE_STALE_REFERENCE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_page_type_mismatch"></a>`CATALOG_PAGE_TYPE_MISMATCH` | ContractViolation | An engine defect or a damaged file. Report it with the server log, and restore the database from a backup. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_publication_failed_after_commit"></a>`CATALOG_PUBLICATION_FAILED_AFTER_COMMIT` | ContractViolation | A schema change committed, but its definitions were not all published. Reopen the database, whose recovery publishes them. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="catalog_publication_gate_unbalanced"></a>`CATALOG_PUBLICATION_GATE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_publication_signal_missing"></a>`CATALOG_PUBLICATION_SIGNAL_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_publication_waiter_count_exhausted"></a>`CATALOG_PUBLICATION_WAITER_COUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_publication_waiter_count_unbalanced"></a>`CATALOG_PUBLICATION_WAITER_COUNT_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_rename_rollback_identity_mismatch"></a>`CATALOG_RENAME_ROLLBACK_IDENTITY_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_rename_rollback_name_collision"></a>`CATALOG_RENAME_ROLLBACK_NAME_COLLISION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_rename_source_mismatch"></a>`CATALOG_RENAME_SOURCE_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="catalog_spill_corrupt"></a>`CATALOG_SPILL_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_spill_cycle"></a>`CATALOG_SPILL_CYCLE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_spill_header"></a>`CATALOG_SPILL_HEADER` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_spill_length"></a>`CATALOG_SPILL_LENGTH` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_spill_overlong"></a>`CATALOG_SPILL_OVERLONG` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_spill_stale_reference"></a>`CATALOG_SPILL_STALE_REFERENCE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_spill_truncated"></a>`CATALOG_SPILL_TRUNCATED` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_transaction_overlay_mismatch"></a>`CATALOG_TRANSACTION_OVERLAY_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="check_expression_invalid"></a>`CHECK_EXPRESSION_INVALID` | StructuralCorruption | A stored `CHECK` cannot be read. The engine checks every stored `CHECK` before a database's first statement, so such a `CHECK` fails that statement, even a read, and quarantines the catalog. One that an embedded engine loads later fails the first statement that reads it the same way: an `ALTER` of the collection's fields, a `DROP CHECK` or a write it validates. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
+| <a id="check_registry_drop_owner_missing"></a>`CHECK_REGISTRY_DROP_OWNER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="check_registry_owner_identity_unavailable"></a>`CHECK_REGISTRY_OWNER_IDENTITY_UNAVAILABLE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="check_registry_scope_duplicate"></a>`CHECK_REGISTRY_SCOPE_DUPLICATE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="check_registry_scope_missing"></a>`CHECK_REGISTRY_SCOPE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="check_registry_scope_unbalanced"></a>`CHECK_REGISTRY_SCOPE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="check_row_binding_unbound"></a>`CHECK_ROW_BINDING_UNBOUND` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_apply_failed_after_marker"></a>`COMMIT_APPLY_FAILED_AFTER_MARKER` | StructuralCorruption | Only a reopen clears it: reopen the database, whose recovery restores a consistent state. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="commit_chain_hand_on_failed"></a>`COMMIT_CHAIN_HAND_ON_FAILED` | ContractViolation | A commit was recorded and could not finish in this process. Reopen the database, whose recovery finishes it. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="commit_chain_role_not_held"></a>`COMMIT_CHAIN_ROLE_NOT_HELD` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_collection_catalog_missing"></a>`COMMIT_COLLECTION_CATALOG_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_collection_lock_missing"></a>`COMMIT_COLLECTION_LOCK_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_sequence_exhausted"></a>`COMMIT_SEQUENCE_EXHAUSTED` | ContractViolation | The database used up its commit sequence, so it takes no more commits, and reads go on. Load its data into a new database, and report it. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_transient_after_marker"></a>`COMMIT_TRANSIENT_AFTER_MARKER` | ContractViolation | A lock timeout or contention arrived after the commit was recorded. The commit is durable: do not run it again. Reopen the database, whose recovery finishes it. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="compound_key_corrupt"></a>`COMPOUND_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="computed_expression_invalid"></a>`COMPUTED_EXPRESSION_INVALID` | StructuralCorruption | A stored computed field's expression cannot be read. The engine checks every stored expression before a database's first statement, so such an expression fails that statement, even a read, and quarantines the catalog. One that an embedded engine loads later fails the first statement that reads it the same way: an `ALTER` of the collection's fields or a read of the collection. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
+| <a id="connection_terminal_failure"></a>`CONNECTION_TERMINAL_FAILURE` | Internal | A connection ended on a failure that stops the process, such as running out of memory, and the server stops. Give it more memory, and start it again. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="covered_blob_corrupt"></a>`COVERED_BLOB_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="covered_compound_key_corrupt"></a>`COVERED_COMPOUND_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="covered_key_corrupt"></a>`COVERED_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="createdby_config_schema_invalid"></a>`CREATEDBY_CONFIG_SCHEMA_INVALID` | ContractViolation | A defect of the engine's build, not of stored settings. Report it. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="createdby_scope_missing"></a>`CREATEDBY_SCOPE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="createdby_source_missing"></a>`CREATEDBY_SOURCE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="createdby_target_missing"></a>`CREATEDBY_TARGET_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="database_catalog_semantics"></a>`DATABASE_CATALOG_SEMANTICS` | StructuralCorruption | A database row of the server's catalog is damaged, so the server does not open that database. Restore the server's identity backup. | [Restore a server](../backup-restore.md#restore-a-server-whose-volumes-are-lost) |
+| <a id="database_drop_intent"></a>`DATABASE_DROP_INTENT` | StructuralCorruption | The record of an unfinished drop is damaged, so the server start refuses to delete a file. Restore the server's data directory from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="database_file_missing"></a>`DATABASE_FILE_MISSING` | StructuralCorruption | The server lists the database, and its file is missing. Put the file back, or restore a backup under its catalog entry, which keeps its grants, with `RESTORE DATABASE … VERIFY` and `REOPEN DATABASE`. | [Restore a database whose file is gone](../backup-restore.md#restore-a-database-whose-file-is-gone) |
+| <a id="data_chain_cycle"></a>`DATA_CHAIN_CYCLE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="data_chain_link_range"></a>`DATA_CHAIN_LINK_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="data_chain_page_type"></a>`DATA_CHAIN_PAGE_TYPE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="data_chain_stale_reference"></a>`DATA_CHAIN_STALE_REFERENCE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="data_page_owner_mismatch"></a>`DATA_PAGE_OWNER_MISMATCH` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ddl_catalog_body_invalid"></a>`DDL_CATALOG_BODY_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ddl_catalog_datetime_invalid"></a>`DDL_CATALOG_DATETIME_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ddl_catalog_duplicate_name"></a>`DDL_CATALOG_DUPLICATE_NAME` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ddl_catalog_id_invalid"></a>`DDL_CATALOG_ID_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ddl_catalog_scalar_invalid"></a>`DDL_CATALOG_SCALAR_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ddl_catalog_schema_invalid"></a>`DDL_CATALOG_SCHEMA_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ddl_catalog_string_invalid"></a>`DDL_CATALOG_STRING_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="deadlock_hold_refcount_exhausted"></a>`DEADLOCK_HOLD_REFCOUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="deadlock_hold_refcount_invalid"></a>`DEADLOCK_HOLD_REFCOUNT_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="deadlock_release_under_wait"></a>`DEADLOCK_RELEASE_UNDER_WAIT` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="deadlock_wait_identity_exhausted"></a>`DEADLOCK_WAIT_IDENTITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="deadlock_wait_identity_reused"></a>`DEADLOCK_WAIT_IDENTITY_REUSED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="default_expression_invalid"></a>`DEFAULT_EXPRESSION_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="distributed_transaction_identity_conflict"></a>`DISTRIBUTED_TRANSACTION_IDENTITY_CONFLICT` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="document_layout_generation_unknown"></a>`DOCUMENT_LAYOUT_GENERATION_UNKNOWN` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="document_layout_translation_failed"></a>`DOCUMENT_LAYOUT_TRANSLATION_FAILED` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="document_payload_corrupt"></a>`DOCUMENT_PAYLOAD_CORRUPT` | StructuralCorruption | A stored row breaks its schema's layout. No field of it is read as NULL, and the collection is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="doc_spill_corrupt"></a>`DOC_SPILL_CORRUPT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="doc_spill_length"></a>`DOC_SPILL_LENGTH` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="engine_quarantined"></a>`ENGINE_QUARANTINED` | StructuralCorruption | The database is quarantined, and the message names each fault that refuses the statement. Read `[Mnemic].[Health]`, deal with each fault, then resume or reopen. | [Refusal message](health.md#refusal-message-shape) |
+| <a id="enum_definition_missing"></a>`ENUM_DEFINITION_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="enum_page_corrupt"></a>`ENUM_PAGE_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="fk_cascade_primary_key_missing"></a>`FK_CASCADE_PRIMARY_KEY_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="fk_cascade_temporal_metadata_missing"></a>`FK_CASCADE_TEMPORAL_METADATA_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="fsm_deferred_free_not_stamped"></a>`FSM_DEFERRED_FREE_NOT_STAMPED` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="fsm_page_corrupt"></a>`FSM_PAGE_CORRUPT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="fsm_page_not_free"></a>`FSM_PAGE_NOT_FREE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="header_anchor"></a>`HEADER_ANCHOR` | StructuralCorruption | The open is refused before the database serves. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="header_encryption"></a>`HEADER_ENCRYPTION` | StructuralCorruption | The file header's encryption fields are malformed, so the open is refused. Restore the database from a backup. | [Data at rest](../security.md#data-at-rest) |
+| <a id="header_format_version"></a>`HEADER_FORMAT_VERSION` | StructuralCorruption | The file has a database format other than version 1, which this engine reads. Create the database with this engine and load its data again. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_format_version-or-header_storage_layout) |
+| <a id="header_magic"></a>`HEADER_MAGIC` | StructuralCorruption | The file is not a Mnemic database, or both copies of its header were overwritten. Open the right file, or restore a backup. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_magic) |
+| <a id="header_page_count"></a>`HEADER_PAGE_COUNT` | StructuralCorruption | The open is refused before the database serves. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="header_page_size"></a>`HEADER_PAGE_SIZE` | StructuralCorruption | The file was created with another page size than the engine opens it with, 8,192 bytes on a server. Open it with its own page size. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_page_size) |
+| <a id="header_semantics"></a>`HEADER_SEMANTICS` | StructuralCorruption | The open is refused before the database serves. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="header_slot_semantics"></a>`HEADER_SLOT_SEMANTICS` | StructuralCorruption | The open is refused before the database serves. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="header_storage_layout"></a>`HEADER_STORAGE_LAYOUT` | StructuralCorruption | The file has another storage layout than this engine writes. Create the database with this engine and load its data again. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_format_version-or-header_storage_layout) |
+| <a id="hook_aftercommit_failed"></a>`HOOK_AFTERCOMMIT_FAILED` | PluginFault | A plugin failed after a commit. The transaction committed: do not run it again. The plugin's own state may lag. | [Health](health.md) |
+| <a id="hook_afterrollback_failed"></a>`HOOK_AFTERROLLBACK_FAILED` | PluginFault | A plugin failed after a rollback. The transaction stayed rolled back, and the plugin's own state may lag. | [Health](health.md) |
+| <a id="hook_backgroundservicestart_failed"></a>`HOOK_BACKGROUNDSERVICESTART_FAILED` | PluginFault | A plugin's service failed to start, so the database did not open. Fix or remove the plugin. | [Health](health.md) |
+| <a id="hook_backgroundservicestop_failed"></a>`HOOK_BACKGROUNDSERVICESTOP_FAILED` | PluginFault | A plugin's service failed to stop. The close went on. Check the plugin. | [Health](health.md) |
+| <a id="hook_beforecommit_failed"></a>`HOOK_BEFORECOMMIT_FAILED` | PluginFault | A plugin failed before a commit, so the commit was aborted and nothing committed. Fix the plugin's cause, then run the transaction again. | [Health](health.md) |
+| <a id="hook_breaker_per_invocation_domain"></a>`HOOK_BREAKER_PER_INVOCATION_DOMAIN` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_breaker_registry_required"></a>`HOOK_BREAKER_REGISTRY_REQUIRED` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_ddlobserver_failed"></a>`HOOK_DDLOBSERVER_FAILED` | PluginFault | A plugin failed after a schema change. The change applied, and the plugin's own copy of it may lag. Check the plugin. | [Health](health.md) |
+| <a id="hook_executioninterceptor_failed"></a>`HOOK_EXECUTIONINTERCEPTOR_FAILED` | PluginFault | A plugin failed before the statement ran, so it did not run. Check the plugin the message names. | [Health](health.md) |
+| <a id="hook_mutationlogsubscriber_failed"></a>`HOOK_MUTATIONLOGSUBSCRIBER_FAILED` | PluginFault | A plugin's change observer failed. The write went on and its outcome does not depend on it. Check the plugin. | [Health](health.md) |
+| <a id="hook_pluginshutdown_failed"></a>`HOOK_PLUGINSHUTDOWN_FAILED` | PluginFault | A plugin failed while shutting down. The close went on. Check the plugin. | [Health](health.md) |
+| <a id="hook_policy_breaker_probes_invalid"></a>`HOOK_POLICY_BREAKER_PROBES_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_policy_breaker_probes_without_reset"></a>`HOOK_POLICY_BREAKER_PROBES_WITHOUT_RESET` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_policy_breaker_reset_invalid"></a>`HOOK_POLICY_BREAKER_RESET_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_policy_breaker_reset_without_trip"></a>`HOOK_POLICY_BREAKER_RESET_WITHOUT_TRIP` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_policy_breaker_trip_invalid"></a>`HOOK_POLICY_BREAKER_TRIP_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_policy_severity_invalid"></a>`HOOK_POLICY_SEVERITY_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_policy_throw_mode_invalid"></a>`HOOK_POLICY_THROW_MODE_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_policy_timeout_invalid"></a>`HOOK_POLICY_TIMEOUT_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
+| <a id="hook_postcommitcallback_failed"></a>`HOOK_POSTCOMMITCALLBACK_FAILED` | ContractViolation | A health row for one post-commit callback that failed. The transaction committed: do not run it again. Check the plugin or the subscription it served. | [Health](health.md#faults-the-engine-reports) |
+| <a id="hook_readgate_failed"></a>`HOOK_READGATE_FAILED` | PluginFault | A plugin's read gate failed, which counts as an objection, so the statement fails with `PLUGIN_VETO`. Check the plugin. | [`PLUGIN_VETO`](#plugin_veto) |
+| <a id="hook_writeguard_failed"></a>`HOOK_WRITEGUARD_FAILED` | PluginFault | A plugin's write guard failed, which counts as an objection, so the statement fails with `PLUGIN_VETO`. Check the plugin. | [`PLUGIN_VETO`](#plugin_veto) |
+| <a id="implicit_lifecycle_duplicate"></a>`IMPLICIT_LIFECYCLE_DUPLICATE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="implicit_rollback_cleanup_failed"></a>`IMPLICIT_ROLLBACK_CLEANUP_FAILED` | ContractViolation | A failed write could not undo all its changes in memory, and the database is quarantined. Reopen the database. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="index_backfill_slot_corrupt"></a>`INDEX_BACKFILL_SLOT_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="index_ddl_serialization_owner"></a>`INDEX_DDL_SERIALIZATION_OWNER` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_include_row_corrupt"></a>`INDEX_INCLUDE_ROW_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="index_pointer_invalid"></a>`INDEX_POINTER_INVALID` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="index_redo_diverged"></a>`INDEX_REDO_DIVERGED` | ContractViolation | A health row, never quarantining: recovery could not replay an index, so the open rebuilds it from its collection's rows. Nothing to fix. `ALTER ENGINE RESUME` clears the row. | [Health](health.md#faults-the-engine-reports) |
+| <a id="index_removal_gate_capacity_exhausted"></a>`INDEX_REMOVAL_GATE_CAPACITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_removal_gate_state_invalid"></a>`INDEX_REMOVAL_GATE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_removal_gate_unbalanced"></a>`INDEX_REMOVAL_GATE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_removal_owner_capacity_exhausted"></a>`INDEX_REMOVAL_OWNER_CAPACITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_replacement_previous_missing"></a>`INDEX_REPLACEMENT_PREVIOUS_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_rollback_restore_collision"></a>`INDEX_ROLLBACK_RESTORE_COLLISION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_rollback_restore_lost"></a>`INDEX_ROLLBACK_RESTORE_LOST` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_row_predicate_mismatch"></a>`INDEX_ROW_PREDICATE_MISMATCH` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="index_scalar_key_encoding_size_changed"></a>`INDEX_SCALAR_KEY_ENCODING_SIZE_CHANGED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="internal_error"></a>`INTERNAL_ERROR` | Internal | The server could not handle a request. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="io_error"></a>`IO_ERROR` | Internal | A disk or network operation failed, and the message names the cause, such as a full disk or a refused permission. Fix it, then run the statement again. | [Troubleshooting](../troubleshooting.md) |
+| <a id="ivm_backing_missing"></a>`IVM_BACKING_MISSING` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ivm_backing_schema_mismatch"></a>`IVM_BACKING_SCHEMA_MISMATCH` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ivm_definition_unsafe"></a>`IVM_DEFINITION_UNSAFE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ivm_primary_key_mismatch"></a>`IVM_PRIMARY_KEY_MISMATCH` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="ivm_row_metadata_missing"></a>`IVM_ROW_METADATA_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="ivm_source_missing"></a>`IVM_SOURCE_MISSING` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="join_snapshot_probe_unsupported"></a>`JOIN_SNAPSHOT_PROBE_UNSUPPORTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="latch_unbalanced_release"></a>`LATCH_UNBALANCED_RELEASE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_compatible_read_count_invalid"></a>`LOCK_COMPATIBLE_READ_COUNT_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_reader_count_exhausted"></a>`LOCK_READER_COUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_reader_count_invalid"></a>`LOCK_READER_COUNT_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_read_release_state_invalid"></a>`LOCK_READ_RELEASE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_waiter_queue_invalid"></a>`LOCK_WAITER_QUEUE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_waiting_writer_count_exhausted"></a>`LOCK_WAITING_WRITER_COUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_waiting_writer_count_invalid"></a>`LOCK_WAITING_WRITER_COUNT_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="lock_write_release_state_invalid"></a>`LOCK_WRITE_RELEASE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="logical_write_csn_missing"></a>`LOGICAL_WRITE_CSN_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="log_row_unrenderable"></a>`LOG_ROW_UNRENDERABLE` | ContractViolation | A log row of the standalone server could not be written, so the server logged this row in its place. The work that logged goes on. Report it. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="matview_refresh_mode_invalid"></a>`MATVIEW_REFRESH_MODE_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="migration_active_count_exhausted"></a>`MIGRATION_ACTIVE_COUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_active_count_unbalanced"></a>`MIGRATION_ACTIVE_COUNT_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_drain_snapshot_unbalanced"></a>`MIGRATION_DRAIN_SNAPSHOT_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_history_level_collision"></a>`MIGRATION_HISTORY_LEVEL_COLLISION` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="migration_statement_admission_under_read_admission"></a>`MIGRATION_STATEMENT_ADMISSION_UNDER_READ_ADMISSION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_statement_identity_exhausted"></a>`MIGRATION_STATEMENT_IDENTITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_statement_identity_reused"></a>`MIGRATION_STATEMENT_IDENTITY_REUSED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_statement_park_unregistered"></a>`MIGRATION_STATEMENT_PARK_UNREGISTERED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_statement_rows_outlived_read_admission_root"></a>`MIGRATION_STATEMENT_ROWS_OUTLIVED_READ_ADMISSION_ROOT` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_dml_relation"></a>`MQL_BOUND_DML_RELATION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_dml_suspended"></a>`MQL_BOUND_DML_SUSPENDED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_dml_typing"></a>`MQL_BOUND_DML_TYPING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_execution_mismatch"></a>`MQL_BOUND_EXECUTION_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_generated_shape"></a>`MQL_BOUND_GENERATED_SHAPE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_ivm_relation"></a>`MQL_BOUND_IVM_RELATION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_ivm_suspended"></a>`MQL_BOUND_IVM_SUSPENDED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_ivm_typing"></a>`MQL_BOUND_IVM_TYPING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_lowering_mismatch"></a>`MQL_BOUND_LOWERING_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_no_admission"></a>`MQL_BOUND_NO_ADMISSION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_output_mismatch"></a>`MQL_BOUND_OUTPUT_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_relation_missing"></a>`MQL_BOUND_RELATION_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_route_mismatch"></a>`MQL_BOUND_ROUTE_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_bound_unadmitted"></a>`MQL_BOUND_UNADMITTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_explain_deferred_join"></a>`MQL_EXPLAIN_DEFERRED_JOIN` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_private_slot_read"></a>`MQL_PRIVATE_SLOT_READ` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_recursive_frontier_unborrowed"></a>`MQL_RECURSIVE_FRONTIER_UNBORROWED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_session_child_accounting_underflow"></a>`MQL_SESSION_CHILD_ACCOUNTING_UNDERFLOW` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mql_statement_ambient_missing"></a>`MQL_STATEMENT_AMBIENT_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="mutation_primary_key_schema_missing"></a>`MUTATION_PRIMARY_KEY_SCHEMA_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="namespace_page_corrupt"></a>`NAMESPACE_PAGE_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="nested_result_shape"></a>`NESTED_RESULT_SHAPE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="nonce_counter_exhausted"></a>`NONCE_COUNTER_EXHAUSTED` | ContractViolation | The storage encryption used up its counter, so pages and the WAL are not written. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="page0_checksum"></a>`PAGE0_CHECKSUM` | StructuralCorruption | Both copies of the file's header are damaged, so the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="page_authentication"></a>`PAGE_AUTHENTICATION` | StructuralCorruption | An encrypted page fails authentication or needs a key the key file lacks, and the database is quarantined. Provide the key, or restore a backup. | [Data at rest](../security.md#data-at-rest) |
+| <a id="page_chain_cycle"></a>`PAGE_CHAIN_CYCLE` | ContractViolation | An engine defect or a damaged file. Report it with the server log, and restore the database from a backup. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="page_checksum"></a>`PAGE_CHECKSUM` | StructuralCorruption | A page failed its checksum, and the domain its owner names is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="page_file_alignment"></a>`PAGE_FILE_ALIGNMENT` | StructuralCorruption | The file's length is no whole number of pages, so the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="page_header_invalid"></a>`PAGE_HEADER_INVALID` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="page_item_count"></a>`PAGE_ITEM_COUNT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="page_read_lease_capacity"></a>`PAGE_READ_LEASE_CAPACITY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="page_scrub_corruption"></a>`PAGE_SCRUB_CORRUPTION` | StructuralCorruption | The background scrubber found a page whose checksum fails, before a statement read it. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="partial_filter_recompile"></a>`PARTIAL_FILTER_RECOMPILE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="partial_filter_rename_scan"></a>`PARTIAL_FILTER_RENAME_SCAN` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="plugin_recovery_required"></a>`PLUGIN_RECOVERY_REQUIRED` | StructuralCorruption | A plugin's derived state, such as a vector index, may miss a commit. Reopen the database, which rebuilds that state from its source. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="plugin_upsert_retry_state_invalid"></a>`PLUGIN_UPSERT_RETRY_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="post_commit_callback_failed"></a>`POST_COMMIT_CALLBACK_FAILED` | ContractViolation | Work after a commit, such as sending notifications, failed. The transaction committed: do not run it again. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="primary_key_schema_missing"></a>`PRIMARY_KEY_SCHEMA_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="projection_plan_invalid"></a>`PROJECTION_PLAN_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="query_metadata_alignment"></a>`QUERY_METADATA_ALIGNMENT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="query_metadata_missing"></a>`QUERY_METADATA_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="read_epoch_counter_exhausted"></a>`READ_EPOCH_COUNTER_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="read_epoch_reclamation_stalled"></a>`READ_EPOCH_RECLAMATION_STALLED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="rebuild_incomplete"></a>`REBUILD_INCOMPLETE` | StructuralCorruption | Replacing an index failed partway and its domain is quarantined. Reopen the database, which rebuilds the index. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="rebuild_repeated_failure"></a>`REBUILD_REPEATED_FAILURE` | StructuralCorruption | Rebuilding an index failed twice in this process. Restore a backup, or drop and create the index again after a reopen. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="recovery_extent_growth_invalid"></a>`RECOVERY_EXTENT_GROWTH_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="registration_gate_ambient_capacity_exhausted"></a>`REGISTRATION_GATE_AMBIENT_CAPACITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="registration_gate_ambient_state_invalid"></a>`REGISTRATION_GATE_AMBIENT_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="registration_gate_ambient_unbalanced"></a>`REGISTRATION_GATE_AMBIENT_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="registration_gate_capacity_exhausted"></a>`REGISTRATION_GATE_CAPACITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="registration_gate_state_invalid"></a>`REGISTRATION_GATE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="registration_gate_unbalanced"></a>`REGISTRATION_GATE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="restored_backup_stale_wal"></a>`RESTORED_BACKUP_STALE_WAL` | StructuralCorruption | A restored backup was opened beside an older WAL file of the same database. Restore to a new path, or remove the stale WAL file. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="returning_post_image_missing"></a>`RETURNING_POST_IMAGE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="rollback_cleanup_failed"></a>`ROLLBACK_CLEANUP_FAILED` | ContractViolation | A rollback could not undo all its changes in memory, and the database is quarantined. Reopen the database. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="schema_barrier_fallback_count_invalid"></a>`SCHEMA_BARRIER_FALLBACK_COUNT_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="schema_barrier_publication_acquisition_missing"></a>`SCHEMA_BARRIER_PUBLICATION_ACQUISITION_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="schema_barrier_publication_lease_missing"></a>`SCHEMA_BARRIER_PUBLICATION_LEASE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="schema_barrier_transition_set_missing"></a>`SCHEMA_BARRIER_TRANSITION_SET_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="seal_state_diverged"></a>`SEAL_STATE_DIVERGED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="server_loop_stopped"></a>`SERVER_LOOP_STOPPED` | Internal | A loop of the server, accepting connections or renewing the certificate, stopped on a failure, and the server stops. Read the log row's failure, and start it again. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="shutdown_catalog_read_gate_not_drained"></a>`SHUTDOWN_CATALOG_READ_GATE_NOT_DRAINED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="slot_index_out_of_range"></a>`SLOT_INDEX_OUT_OF_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="slot_page_type_invalid"></a>`SLOT_PAGE_TYPE_INVALID` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="slot_primary_key_bounds"></a>`SLOT_PRIMARY_KEY_BOUNDS` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="slot_semantics"></a>`SLOT_SEMANTICS` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="snapshot_body_missing"></a>`SNAPSHOT_BODY_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="snapshot_identity_exhausted"></a>`SNAPSHOT_IDENTITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="snapshot_lease_already_attached"></a>`SNAPSHOT_LEASE_ALREADY_ATTACHED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="snapshot_metadata_missing"></a>`SNAPSHOT_METADATA_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="snapshot_seal_state_order"></a>`SNAPSHOT_SEAL_STATE_ORDER` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="snapshot_version_order"></a>`SNAPSHOT_VERSION_ORDER` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="spill_nonce_counter_exhausted"></a>`SPILL_NONCE_COUNTER_EXHAUSTED` | ContractViolation | The encryption of temporary spill files used up its counter, so the statement is refused. Restart the process. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="standalone_ddl_overlay_conflict"></a>`STANDALONE_DDL_OVERLAY_CONFLICT` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="standalone_ddl_overlay_missing"></a>`STANDALONE_DDL_OVERLAY_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="statistics_catalog_corrupt"></a>`STATISTICS_CATALOG_CORRUPT` | StructuralCorruption | A stored statistics row is damaged and the planner does not use it. Run `ANALYZE` on the collection again, or restore a backup. | [ANALYZE](analyze.md) |
+| <a id="structural_barrier_bypass_missing"></a>`STRUCTURAL_BARRIER_BYPASS_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="structural_ddl_ownership_invalid"></a>`STRUCTURAL_DDL_OWNERSHIP_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="structural_teardown_scope_unbalanced"></a>`STRUCTURAL_TEARDOWN_SCOPE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_boundary_key_unresolved"></a>`TEMPORAL_BOUNDARY_KEY_UNRESOLVED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_retry_backlog_exhausted"></a>`TEMPORAL_RETRY_BACKLOG_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_retry_backlog_unbalanced"></a>`TEMPORAL_RETRY_BACKLOG_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_slot_kind_mismatch"></a>`TEMPORAL_SLOT_KIND_MISMATCH` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="temporal_unique_extension_unproven"></a>`TEMPORAL_UNIQUE_EXTENSION_UNPROVEN` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_unique_owner_missing"></a>`TEMPORAL_UNIQUE_OWNER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_unique_owner_resolver_missing"></a>`TEMPORAL_UNIQUE_OWNER_RESOLVER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_valid_from_missing"></a>`TEMPORAL_VALID_FROM_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="temporal_version_valid_from_missing"></a>`TEMPORAL_VERSION_VALID_FROM_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="transaction_completion_inside_operation"></a>`TRANSACTION_COMPLETION_INSIDE_OPERATION` | ContractViolation | A trigger or plugin tried to commit, roll back or end the transaction or migration whose statement still runs it, from an ordinary statement or from that `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` itself. The attempt is refused and the running statement keeps the outcome. Complete the transaction or migration from the session, after the statement. | [Transactions](transactions.md#details) |
+| <a id="transaction_completion_owner_suspended"></a>`TRANSACTION_COMPLETION_OWNER_SUSPENDED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="transaction_hook_context_missing"></a>`TRANSACTION_HOOK_CONTEXT_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="transaction_lifecycle_observer_failed"></a>`TRANSACTION_LIFECYCLE_OBSERVER_FAILED` | StructuralCorruption | A plugin's observer failed after a transaction ended, and the database is quarantined. Reopen the database, and check the plugin. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="transaction_mutation_stamp_exhausted"></a>`TRANSACTION_MUTATION_STAMP_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="transaction_operation_count_underflow"></a>`TRANSACTION_OPERATION_COUNT_UNDERFLOW` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="transaction_operation_scope_unbalanced"></a>`TRANSACTION_OPERATION_SCOPE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="trigger_event_invalid"></a>`TRIGGER_EVENT_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="trigger_image_unresolved"></a>`TRIGGER_IMAGE_UNRESOLVED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="trigger_target_missing"></a>`TRIGGER_TARGET_MISSING` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="trigger_timing_invalid"></a>`TRIGGER_TIMING_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="truncate_live_pin"></a>`TRUNCATE_LIVE_PIN` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="truncate_outcome_invalid"></a>`TRUNCATE_OUTCOME_INVALID` | ContractViolation | The storage reported an impossible result after a failed truncate, from a defect or another program changing the open file. Report it with the server log, and keep the files. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="typed_index_record_diverged"></a>`TYPED_INDEX_RECORD_DIVERGED` | ContractViolation | A health row, never quarantining: a commit's compact record of an index change did not reproduce its page, so the page is logged whole. Nothing to fix. `ALTER ENGINE RESUME 'Wal'` clears the row. | [Health](health.md#faults-the-engine-reports) |
+| <a id="type_page_corrupt"></a>`TYPE_PAGE_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="unclassified"></a>`UNCLASSIFIED` | Internal | A failure no class names, which is an engine defect. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="unpublished_collection_is_committed"></a>`UNPUBLISHED_COLLECTION_IS_COMMITTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="unpublished_collection_not_empty"></a>`UNPUBLISHED_COLLECTION_NOT_EMPTY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="unpublished_collection_page_not_empty"></a>`UNPUBLISHED_COLLECTION_PAGE_NOT_EMPTY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="vamana_consolidation_deferred"></a>`VAMANA_CONSOLIDATION_DEFERRED` | PluginFault | The vector index plugin could not merge recent changes into its index. A later commit tries again. Nothing to fix. | [Vector search](vectors.md) |
+| <a id="vamana_publication_recovery_required"></a>`VAMANA_PUBLICATION_RECOVERY_REQUIRED` | PluginFault | The vector index plugin could not publish a committed index generation. Exact search answers, and a later query tries again. Nothing to fix. | [Vector search](vectors.md) |
+| <a id="vamana_reclamation_deferred"></a>`VAMANA_RECLAMATION_DEFERRED` | PluginFault | The vector index plugin could not free a replaced index's state. The next start frees it. Nothing to fix. | [Vector search](vectors.md) |
+| <a id="wal_archive_authentication_failed"></a>`WAL_ARCHIVE_AUTHENTICATION_FAILED` | StructuralCorruption | A sealed backup, a plugin snapshot or a protected archive object fails authentication: a short salt or tag, a chunk that fails, or framing that is cut or runs on. It quarantines nothing: the statement that read it fails. Restore another copy. | [Encrypted backups](../backup-restore.md#encrypted-backups) |
+| <a id="wal_archive_damaged"></a>`WAL_ARCHIVE_DAMAGED` | StructuralCorruption | An archive object does not parse, its digest or the segments' hash chain fails, or it contradicts the objects it is bound to, as does a progress record changed or removed under the writer that published it. It quarantines nothing: the open, the publication, such as `ARCHIVE WAL`, or the `RESTORE … USING ARCHIVE`, `VERIFY RESTORE` or retention statement that read it fails. Recover the archive from an independent copy, or take a new `REQUIRE PITR` backup. | [Point-in-time recovery](../wal-archiving-pitr.md) |
+| <a id="wal_archive_metadata_authentication_failed"></a>`WAL_ARCHIVE_METADATA_AUTHENTICATION_FAILED` | StructuralCorruption | An archive timeline, progress record, recovery floor or point-in-time base manifest fails authentication. It quarantines nothing: the statement that read it fails, and a database whose own archive metadata fails does not open. Recover it from an independent copy. | [Point-in-time recovery](../wal-archiving-pitr.md) |
+| <a id="wal_archive_writer_lease_invalid"></a>`WAL_ARCHIVE_WRITER_LEASE_INVALID` | ContractViolation | An archive provider returned a writer lease that is not valid, or a write used a lease for objects of another database: a defect of the engine or of the provider. Report it. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="wal_authentication"></a>`WAL_AUTHENTICATION` | StructuralCorruption | A WAL frame fails authentication or needs a key the key file lacks, so the WAL is not replayed. Provide the key, or restore a backup. | [Data at rest](../security.md#data-at-rest) |
+| <a id="wal_database_mismatch"></a>`WAL_DATABASE_MISMATCH` | StructuralCorruption | The WAL beside the file belongs to another database, so the open is refused. Put the database's own WAL beside it, or restore a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="wal_flush_failed"></a>`WAL_FLUSH_FAILED` | StructuralCorruption | A flush failed, so writes are refused until a reopen, and reads go on while it stands alone. Fix the disk, then reopen the database. | [Reads after a failed flush](health.md#reads-after-a-failed-wal-flush) |
+| <a id="wal_header_invalid"></a>`WAL_HEADER_INVALID` | StructuralCorruption | The WAL's control block is not one the engine writes, so the open is refused. Restore the WAL, or the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="wal_missing"></a>`WAL_MISSING` | StructuralCorruption | The database was not closed cleanly and its WAL is not beside its file, as when the file was copied while the database was open, so the open is refused and the file stays as it was. Put the WAL back beside the file, or restore the database from a backup. | [Restoring by copying files](maintenance.md#pitfall-restoring-by-copying-files) |
+| <a id="wal_pagewrite_replay_invalid"></a>`WAL_PAGEWRITE_REPLAY_INVALID` | StructuralCorruption | A WAL record is invalid, so recovery writes nothing and the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="wal_segment_corrupt"></a>`WAL_SEGMENT_CORRUPT` | StructuralCorruption | A WAL segment the database needs is missing or damaged, so the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="wal_write_failed"></a>`WAL_WRITE_FAILED` | StructuralCorruption | A write to the WAL failed, such as on a full disk, and the WAL takes no more writes. Free the disk, then reopen the database. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="write_admission_duplicate_write_lease"></a>`WRITE_ADMISSION_DUPLICATE_WRITE_LEASE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="write_context_depth_unbalanced"></a>`WRITE_CONTEXT_DEPTH_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="write_context_live_scope_unbalanced"></a>`WRITE_CONTEXT_LIVE_SCOPE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="write_context_scope_unbalanced"></a>`WRITE_CONTEXT_SCOPE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="write_lock_compatible_lease_missing"></a>`WRITE_LOCK_COMPATIBLE_LEASE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="write_snapshot_generation_changed"></a>`WRITE_SNAPSHOT_GENERATION_CHANGED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 
-`MIGRATION_DRAIN_SNAPSHOT_UNBALANCED` and `WRITE_LOCK_COMPATIBLE_LEASE_MISSING` are `ContractViolation` signals for lost concurrency ownership. The former means migration entry released a blocker snapshot it did not own; the latter means DML admission lost the compatible collection write-lock lease needed to bind protected work. Both indicate an engine defect rather than retryable contention.
-
-`INDEX_SCALAR_KEY_ENCODING_SIZE_CHANGED` is a `ContractViolation` signal that the scalar secondary-key encoder disagreed between its sizing and writing passes. Index maintenance stops before publishing a partial or malformed key; this indicates an engine defect rather than a retryable write conflict.
-
-`TEMPORAL_UNIQUE_OWNER_MISSING`, `TEMPORAL_UNIQUE_OWNER_RESOLVER_MISSING`, and `TEMPORAL_UNIQUE_EXTENSION_UNPROVEN` are `ContractViolation` signals that a temporal collection's `UNIQUE` index could not run its valid-time proof ([UNIQUE on a temporal collection](indexes.md#unique-on-a-temporal-collection)): maintenance lost the written version's identity and interval, had no way to read the identity and interval of another version holding the key, or widened a version's interval without its row image. The write stops before the index or interval changes; it indicates an engine defect, never a duplicate value, which reports `UNIQUE_VIOLATION`.
-
-Adding a new code requires emitting it from the detector and registering it in `ErrorCatalog.Entries` in the same commit; drift between the two is a bug.
-
-## Multi-row INSERT refusals name their row
-
-A [multi-row INSERT](dml.md#multi-row-insert) refused because of one of its documents — that document's admission (an unknown field, a type mismatch, a NOT NULL or CHECK violation, a clause its row names for itself whose value is missing or names no instant, whose window is refused or whose actor the collection's attribution refuses) or its write (a supplied or exhausted auto-increment key, a duplicate key, a missing foreign-key target, a trigger body or maintenance failure) — reports the code and class the single INSERT of that document would report, and its message is that statement's message prefixed by `INSERT row <n>: `, where `n` counts the statement's documents from 1. Only `User`- and `Validation`-class refusals carry the prefix. A failure of the statement as a whole — a clause it states once (a validity window on a standard collection), the document or byte cap, cancellation, `WRITE_CONTENTION` after the retry budget, a commit failure, and every corruption or engine failure — carries none, and neither does a single-document INSERT. Every row of a refused statement is rolled back.
-
-```text
-INSERT row 3: Duplicate key in unique index ... (UNIQUE_VIOLATION)
-```
-
-A client reads the ordinal from the prefix; it is the only position the message format guarantees.
-
-## See also
-
-- [Transactions](transactions.md) — distributed-transaction error messages for joiners after a creator finishes (commit / rollback / disconnect)
-- [Health](health.md) — what happens when a `StructuralCorruption` code fires (quarantine, resume).
-- The reference page for whichever statement triggered the error
-
-## Usage pitfalls
-
+## Common mistakes
 
 <a id="pitfall-mql-gotchas"></a>
 
-### Operational troubleshooting
+These are the messages SQL users meet most, each a [`SYNTAX_ERROR`](#syntax_error) unless it says otherwise, and what MQL takes instead.
 
-Top failure modes when writing MQL. If your statement compiles but returns the wrong rows, scan this list first.
+<a id="pitfall-expected-from-but-found-select"></a>
 
-Statement deadlines are limited to `4294967294ms` (about 49.7 days). `SET STATEMENT TIMEOUT` and `OPTION(TIMEOUT ...)` reject zero, negative, and larger durations with `INVALID_VALUE`, whether the parser reads the literal or a built statement carries it; use `SET STATEMENT TIMEOUT NONE` to clear a session override instead of encoding an effectively-unbounded duration. On TCP, clearing the session override restores `MnemicServerOptions.DefaultStatementTimeout` when configured; it does not bypass the host fallback. Deadline scopes replace their fallback rather than taking the minimum: a longer `OPTION(TIMEOUT ...)` intentionally extends a shorter session or host value for that statement.
+### `Expected FROM but found 'SELECT'`
 
-Remote authentication does not require a client retry merely because another successful login updates its last-login timestamp. The server synchronizes identity lookup with that update, keeps password hashing outside the catalog gate, and rechecks credentials before accepting the session.
+An MQL query starts with `FROM`, and `SELECT` comes last ([clause order](queries.md)):
 
-<a id="pitfall-unbounded-scans"></a>
+```sql
+-- fails with SYNTAX_ERROR
+SELECT [Name] FROM [Shop].[Products];
+```
 
-### Unbounded scans
+```sql
+FROM [Shop].[Products] ORDER BY [Name] SELECT [Name];
+```
 
-A `FROM [Coll]` with no `WHERE`, no `LIMIT`, and no covering index walks every row. For exploratory queries always add a `LIMIT`. Production queries should hit a registered index — verify with `EXPLAIN`.
+Returns:
+
+| Name |
+|---|
+| 'Aurora headphones' |
+| 'Ceramic mug set' |
+| 'Ergonomic mouse' |
+| 'Mechanical keyboard' |
+
+<a id="pitfall-expected-in-square-brackets"></a>
+
+### `Expected … in square brackets (e.g., [Name])`
+
+A name is written in square brackets, so `FROM Shop.Products` fails with `Expected namespace or CTE name in square brackets (e.g., [Name]) but found 'Shop' (Identifier) at position 5.`
+
+```sql
+-- fails with SYNTAX_ERROR
+FROM Shop.Products;
+```
+
+```sql
+FROM [Shop].[Products] WHERE [Sku] = 'ELE-2001' SELECT [Name];
+```
+
+Returns:
+
+| Name |
+|---|
+| 'Aurora headphones' |
+
+- A relation's alias is bracketed too, as `[p]` in `FROM [Shop].[Products] [p]`. A bare `p.[Stock]` fails with `Unexpected token 'p' (Identifier) at start of expression.`
+- Keywords, function names and options keep their bare spelling, such as `FROM`, `UPPER` and `LIMIT`.
+- A path is written `[Address].[City]`, and an array's elements `[Items][]`. The compact spellings `[Address.City]` and `[Items[]]` read the same, and a path with an empty segment, such as `[Address..City]`, or another bracket inside a name is refused ([names in brackets](syntax.md#characters-in-a-bracketed-name)).
+
+<a id="pitfall-unexpected-token-x"></a>
+
+### `Unexpected token 'X'`
+
+The clauses of a query come in one order, and a clause out of it fails with `Unexpected token 'ORDER' at position 31. Expected end of query.` The order is `FROM`, `AS OF` or `IN BETWEEN`, `JOIN` or `CROSS APPLY`, `WHERE`, `NEAREST`, `LAST PER`, `GROUP BY`, `HAVING`, `ORDER BY`, `SKIP`, `LIMIT`, `SELECT`, `WINDOW` and `OPTION` ([clause order](queries.md)):
+
+```sql
+-- fails with SYNTAX_ERROR
+FROM [Shop].[Products] LIMIT 2 ORDER BY [Name];
+```
+
+```sql
+FROM [Shop].[Products] ORDER BY [Name] LIMIT 2 SELECT [Name];
+```
+
+Returns:
+
+| Name |
+|---|
+| 'Aurora headphones' |
+| 'Ceramic mug set' |
+
+### `Expected ':' but found ','`
+
+An `INSERT` writes a document literal of `[Field]: value` pairs, with no `VALUES` list:
+
+```sql
+-- fails with SYNTAX_ERROR
+INSERT INTO [Shop].[Products] ([Sku], [Name], [Price], [Stock])
+VALUES ('TOY-4001', 'Kite', 990, 5);
+```
+
+```sql
+INSERT INTO [Shop].[Products] ([Sku]: 'TOY-4001', [Name]: 'Kite', [Price]: 990, [Stock]: 5);
+```
+
+### `Expected '(' but found 'Stock' (BracketedIdentifier)`
+
+`UPDATE … SET` takes a document literal too, in parentheses, with `:` for `=`:
+
+```sql
+-- fails with SYNTAX_ERROR
+UPDATE [Shop].[Products] SET [Stock] = 4 WHERE [Sku] = 'TOY-4001';
+```
+
+```sql
+UPDATE [Shop].[Products] SET ([Stock]: 4) WHERE [Sku] = 'TOY-4001';
+```
+
+### `Unexpected character '"'`
+
+Text is quoted with single quotes. Double quotes quote nothing in MQL, and a name is bracketed:
+
+```sql
+-- fails with SYNTAX_ERROR
+FROM [Shop].[Products] WHERE [Name] = "Kite";
+```
+
+```sql
+FROM [Shop].[Products] WHERE [Name] = 'Kite' SELECT [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'TOY-4001' | 4 |
+
+### `DELETE requires either a WHERE clause or CONFIRM DELETE ALL`
+
+A `DELETE` or an `UPDATE` without `WHERE` fails, so that a forgotten condition changes nothing. An `UPDATE` fails with `UPDATE requires either a WHERE clause or CONFIRM UPDATE ALL`. Write `CONFIRM DELETE ALL` or `CONFIRM UPDATE ALL` to change every document on purpose ([DELETE](dml.md#delete), [UPDATE](dml.md#update)):
+
+```sql
+-- fails with SYNTAX_ERROR
+DELETE FROM [Shop].[Products];
+```
+
+```sql
+-- fails with SYNTAX_ERROR
+UPDATE [Shop].[Products] SET ([Stock]: 0);
+```
+
+Name the documents instead:
+
+```sql
+DELETE FROM [Shop].[Products] WHERE [Sku] = 'TOY-4001';
+```
+
+### `Statement timeout exceeds the runtime maximum of 4294967294ms (about 49.7 days)`
+
+`SET STATEMENT TIMEOUT` and `OPTION (TIMEOUT …)` take a positive duration of whole milliseconds up to about 49.7 days, and fail with [`INVALID_VALUE`](#invalid_value) past it. To run without a session timeout, write `SET STATEMENT TIMEOUT NONE`, which leaves the server's own default in force ([SET STATEMENT TIMEOUT](cancellation.md#set-statement-timeout)):
+
+```sql
+-- fails with INVALID_VALUE
+SET STATEMENT TIMEOUT '50d';
+```
 
 <a id="pitfall-when-a-query-returns-0-rows-but-you-expect-some"></a>
 
-### When a query returns 0 rows but you expect some
+### A query returns no rows and no error
 
-1. Run `EXPLAIN <query>` — does the plan touch the index you expect? `Strategy` shows the access path. A join appends its physical join tree as `JoinPlan:join:<aliases>` rows (`Scan`, `StreamingLeftDeep`, `MaterializingBushyHashJoin`; `EXPLAIN ANALYZE` names the algorithm that ran, such as `StreamingLeftDeepHashJoin`); `Notes` say how each correlated EXISTS / IN / scalar subquery runs — as the generated `SEMI` / `ANTI` join that actually executes, or per outer row with the reason — and surface "WHERE [X] has no index; CREATE INDEX ..." hints when a FullScan was forced ([EXPLAIN](queries.md#explain--query-plan-introspection)). `EstimatedRows` is `null` wherever no evidence defends a number: statistics-dependent strategies without fresh statistics, and filtered or temporal scans that no statistic estimates; an unfiltered scan of a standard collection reports its document count, point PK / temporal seeks report `1` (`PK IS NULL` reports `0`), and BitmapOr estimates are capped at collection cardinality. If it's 0, the planner thinks no rows match and your query intent likely doesn't reach the data.
-2. Strip clauses one at a time. Start with `LIMIT 1` and just `FROM` to confirm rows exist.
-3. Check string casing — `'EU'` vs `'eu'` would normally tie via case-fold, but a NUL-byte parameter strips through differently.
-4. Check temporal: did you forget `AS OF NOW`? On a temporal collection the default is current-version view; on AS OF it's a point-in-time snapshot. A temporal point seek is available only for equality on the collection's declared primary key; fields literally named `Id` or `DocumentId` are ordinary fields unless declared as that primary key.
-5. For joins: did the inner side actually have matching rows? `EXPLAIN`'s `JoinPlan:` rows show which relations each join node reads; run a standalone `FROM [joined].[collection] LIMIT 1` against each.
+1. Run [`EXPLAIN`](explain.md) on it, and check that its plan reads the collection and index you expect.
+2. Take clauses away one at a time, down to the `FROM`, to find the one that removes the rows.
+3. Check the values a condition compares: text compares without regard to case, and a date with a time zone may name another day.
+4. On a temporal collection, a query reads the versions valid now, and `AS OF` the versions valid at its instant ([temporal queries](temporal.md)).
+5. In a join, check that the joined collection has matching rows, with a query of it alone.
+
+<a id="pitfall-unbounded-scans"></a>
+
+### A query reads every row
+
+A query without a `WHERE` that an index answers, and without `LIMIT`, reads every row of its collection, which is slow on a large one. `EXPLAIN` shows the access path, and its notes suggest an index where one would help ([EXPLAIN](explain.md), [indexes](indexes.md)).
+
+## See also
+
+- [Engine health](health.md) — what a `StructuralCorruption` code quarantines, and how to clear it
+- [Transactions](transactions.md) — what a failed statement does to a transaction, and what to run again
+- [System collections](system-collections.md#mnemicerrorcatalog) — `[Mnemic].[ErrorCatalog]` lists every code with its class
+- [Troubleshooting](../troubleshooting.md) — a server that does not start, a client that cannot connect, a backup that fails
+- [Requests](../Protocol/requests.md#error) — the Error frame, which carries the class and the code

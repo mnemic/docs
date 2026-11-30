@@ -1,75 +1,360 @@
 # Transactions
 
-Each write commits on its own unless a transaction is open. `BeginTransactionAsync` opens one on the database's session: every write on that `MnemicDatabase` from then on, typed or in MQL, belongs to it, until `CommitAsync` commits them together. Disposing the transaction without committing it rolls them back.
+Commit several writes as one, and let a transaction function run them again when they collide with another transaction.
+
+These examples run on the sample database your [README](README.md#the-examples-collections) created.
+
+## Run a transaction
+
+`BeginTransactionAsync` opens a transaction on the database's session. Every write on that `MnemicDatabase` from then on, typed or in MQL, belongs to it, until `CommitAsync` commits them together. Here an order and its line commit together:
 
 ```csharp
-using Mnemic.Abstractions.Errors;
 using Mnemic.Client.Remote;
-using Mnemic.Client.Shared;
 
-await using var database = await MnemicDatabaseExtensions.OpenRemoteAsync(
-    "tcps://app:app-password@db.example.com:5150/shop",
-    options => {
-        options.Collection<Product>("[Catalog].[Products]", collection => collection.HasKey(product => product.Sku));
-        options.Collection<Order>("[Shop].[Orders]", collection => collection.HasKey(order => order.Id));
-    });
+await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    Environment.GetEnvironmentVariable("MNEMIC_URL")!,
+    options => { });
 
-var products = database.GetCollection<string, Product>("[Catalog].[Products]");
-var orders = database.GetCollection<Guid, Order>("[Shop].[Orders]");
+var order = Guid.CreateVersion7();
 
-await products.InsertAsync(new Product { Sku = "ELE-2001", Name = "Aurora headphones", Price = 2490m, Stock = 12 });
-
-await using (var transaction = await database.BeginTransactionAsync()) {
-    await orders.InsertAsync(new Order { Id = Guid.NewGuid(), Sku = "ELE-2001", Quantity = 2 });
-    await products.UpdateAsync("ELE-2001", update => update.Set(product => product.Stock, product => product.Stock - 2));
+await using (var transaction = await shop.BeginTransactionAsync()) {
+    await shop.ExecuteAsync("""
+        INSERT INTO [Shop].[Orders]
+          ([Id]: @order, [CustomerId]: 3)
+        """,
+        new { order });
+    await shop.ExecuteAsync("""
+        INSERT INTO [Shop].[Lines]
+          ([OrderId]: @order, [Sku]: 'HOM-3001', [Quantity]: 1, [UnitPrice]: 540)
+        """,
+        new { order });
 
     await transaction.CommitAsync();
 }
 
-public sealed class Product {
-    public string Sku { get; set; } = "";
-    public string Name { get; set; } = "";
-    public decimal Price { get; set; }
-    public int Stock { get; set; }
-}
+var lines = await shop.QueryAsync<LineCount>("""
+    FROM [Shop].[Lines]
+    WHERE [OrderId] = @order
+    SELECT COUNT(*) AS [Lines]
+    """,
+    new { order });
 
-public sealed class Order {
-    public Guid Id { get; set; }
-    public string Sku { get; set; } = "";
-    public int Quantity { get; set; }
+Console.WriteLine($"Placed an order with {lines[0].Lines} line");
+
+await shop.ExecuteAsync("""
+    DELETE FROM [Shop].[Lines]
+    WHERE [OrderId] = @order
+    """,
+    new { order });
+await shop.ExecuteAsync("""
+    DELETE FROM [Shop].[Orders]
+    WHERE [Id] = @order
+    """,
+    new { order });
+
+public sealed class LineCount {
+    public long Lines { get; set; }
 }
 ```
 
-The order and the lower stock are committed together, or, when anything fails before `CommitAsync`, neither is.
+It prints:
+
+```text
+Placed an order with 1 line
+```
+
+The program then deletes the order and its line, so the sample stays as the README made it. When anything fails before `CommitAsync`, neither the order nor its line commits. Disposing a transaction that is still open rolls it back and throws nothing, so the failure that ended the block is the one it throws. The order takes its status and its time from the collection's defaults, and the line its key, since the sample's `[Id]` keys are `SEQUENTIAL`.
+
+What a transaction can end with, in the exceptions the client throws:
+
+| What happened | What the client throws | What to do |
+|---|---|---|
+| `COMMIT` succeeded. | Nothing. | Nothing: every write committed. |
+| A write collided with another transaction's. | `MqlException` of class `Conflict`, such as [`TX_CONFLICT_FWW`](../../MqlReference/errors.md#tx_conflict_fww). | Run the whole transaction again, reading what it decides on again. |
+| The server could not run it now. | `MqlException` of class `Transient` or `ResourcePressure`. | Run the whole transaction again. |
+| A statement was refused. | `MqlException` of another class, and [`TX_ABORTED`](../../MqlReference/errors.md#tx_aborted) for every later statement. | Fix the statement: running it again fails again. |
+| The connection ended before the answer to `COMMIT`. | `IOException`. | Read the data again: the transaction may have committed. |
+| Your cancellation token stopped it before `COMMIT` succeeded. | `OperationCanceledException`. | Nothing: nothing committed. A token cancelled after `COMMIT` succeeded changes nothing, and the call returns ([cancellation](cancellation.md#transactions-and-batches)). |
+| The `ROLLBACK` after a failure failed too. | `TransactionCleanupException`, which answers as the first failure. | Decide by its `Class` and `Code`, as for that failure. |
+
+A failure is one to run again by its class, as in every Mnemic client ([retrying transactions](../conventions.md#retrying-transactions)). `RunTransactionAsync` runs it again for you ([when transactions collide](#when-transactions-collide)).
+
+A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `RunTransactionAsync` runs again.
 
 ## One transaction at a time
 
-A transaction belongs to the session, so a `MnemicDatabase` has at most one open, and the writes of every caller using that database while it is open belong to it. Work that should commit independently opens a database of its own ([how long to keep a database open](connecting.md#how-long-to-keep-a-database-open)).
+A transaction belongs to the session, so a `MnemicDatabase` has at most one open. The writes of every caller that uses the database while it is open belong to it. Work that should commit on its own opens a database of its own ([how long to keep a database open](connecting.md#how-long-to-keep-a-database-open)).
 
-## When a statement fails
+A statement that fails inside a transaction leaves it able only to roll back: every later statement is refused with `TX_ABORTED`, so dispose the transaction and begin again ([a failed statement aborts the transaction](../../MqlReference/transactions.md#a-failed-statement-aborts-the-transaction)).
 
-A statement that fails inside a transaction leaves it able only to roll back: every later statement is refused with `TX_ABORTED`, and the transaction is disposed and begun again.
+## When transactions collide
 
-Two transactions that write the same data at the same time cannot both commit: the second write is refused with an error of class `Conflict`, such as `TX_CONFLICT_FWW`. The whole transaction is then run again, reading what it decides on again:
+Two transactions that write the same data at once cannot both commit: the second is refused with an error of class `Conflict`, such as [`TX_CONFLICT_FWW`](../../MqlReference/errors.md#tx_conflict_fww), and `RunTransactionAsync` then runs the whole function again. It begins a transaction and runs your function. It commits when the function returns, and rolls back and throws when it throws. Once `COMMIT` succeeds, it returns what the function returned:
 
 ```csharp
-for (var attempt = 1; ; attempt++) {
-    try {
-        await using var transaction = await database.BeginTransactionAsync();
-        var product = await products.GetAsync("ELE-2001");
+using Mnemic.Client.Remote;
 
-        if (product!.Body.Stock < 1)
-            break;
+await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    Environment.GetEnvironmentVariable("MNEMIC_URL")!,
+    options => { });
 
-        await orders.InsertAsync(new Order { Id = Guid.NewGuid(), Sku = "ELE-2001", Quantity = 1 });
-        await products.UpdateAsync("ELE-2001", update => update.Set(item => item.Stock, product.Body.Stock - 1), new MutationOptions { ExpectedRevision = product.Revision });
-        await transaction.CommitAsync();
+var placed = await shop.RunTransactionAsync(async (transaction, cancellationToken) => {
+    var order = Guid.CreateVersion7();
+    await transaction.ExecuteAsync("""
+        INSERT INTO [Shop].[Orders]
+          ([Id]: @order, [CustomerId]: 3)
+        """,
+        new { order },
+        cancellationToken);
+    await transaction.ExecuteAsync("""
+        INSERT INTO [Shop].[Lines]
+          ([OrderId]: @order, [Sku]: 'HOM-3001', [Quantity]: 1, [UnitPrice]: 540)
+        """,
+        new { order },
+        cancellationToken);
 
-        break;
-    } catch (MqlException failure) when (failure.Class == EngineErrorClass.Conflict && attempt < 5) {
-        await Task.Delay(TimeSpan.FromMilliseconds(20 * attempt));
-    }
+    return order;
+});
+
+Console.WriteLine($"Placed order {placed}");
+
+await shop.ExecuteAsync("""
+    DELETE FROM [Shop].[Lines]
+    WHERE [OrderId] = @order
+    """,
+    new { order = placed });
+await shop.ExecuteAsync("""
+    DELETE FROM [Shop].[Orders]
+    WHERE [Id] = @order
+    """,
+    new { order = placed });
+```
+
+It prints:
+
+```text
+Placed order <uuid>
+```
+
+The function may run more than once. So it works through the database it is given, reads what it decides on inside the transaction, and leaves effects outside the database, such as sending an email, until `RunTransactionAsync` returns.
+
+The first failure decides what happens next:
+
+| The failure that decides | What `RunTransactionAsync` does |
+|---|---|
+| Of class `Transient`, `Conflict` or `ResourcePressure`, from `BEGIN TRANSACTION`, a statement or `COMMIT` | Rolls back, waits a short random time and runs the function again, up to `MaxAttempts`, 5 by default. Then it throws the last failure. |
+| Of any other class, or your function's own exception | Rolls back and throws it. |
+| The connection ended before `COMMIT` was written, or the server's termination notice failed a request | Runs the function again on a new connection, since a session that ends rolls its transaction back. |
+| A `COMMIT` written and never answered | Throws: the outcome is unknown, since it may have committed. |
+| A statement failed with `ROLLBACK_CLEANUP_FAILED`, an [engine fault](../../MqlReference/errors.md#engine-faults) | Throws, since the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |
+| Your cancellation token stopped it | Throws `OperationCanceledException` and never runs again. |
+
+### Details
+
+- A statement that fails makes the transaction abort-only, so the client watches every statement the function sends. The first one that failed with an error the server answered decides, even when the function caught it. The `TX_ABORTED` of the statements after it decides nothing.
+- Where no statement failed, the failure that ended the attempt decides: its `BEGIN TRANSACTION`'s, the function's own or its `COMMIT`'s.
+- A statement the client refuses before sending it, such as one with a parameter that is not strict UTF-8, throws `ArgumentException` and aborts nothing. It decides only when the function lets it through.
+- An attempt that fails settles the rows of every statement it left unread, and only then sends `ROLLBACK`. A later read of those rows throws `InvalidOperationException`. Rows that cannot be settled stop the function with a `TransactionCleanupException`.
+- A database opened over a client of your own, not with `OpenRemoteAsync`, never runs the function on a new connection: it throws the failure.
+- A session the function opened is disposed before `RunTransactionAsync` returns.
+
+## When a rollback fails
+
+When a `ROLLBACK` that was written fails, the session may still hold the transaction. The client then closes the connection, whose end rolls the transaction back, and throws a `TransactionCleanupException`. Catch it beside the transaction's other failures, and decide what to do by the [outcomes table](#run-a-transaction), as for the failure it answers as.
+
+A `TransactionCleanupException` is an `AggregateException`. Its first inner exception is the attempt's failure, followed by any settlement's failure and then the rollback's. It answers as the attempt's failure: its `Class` and `Code` are that failure's, a batch's first failure's for a batch, and null when the server did not answer that failure.
+
+After the connection closed, a database opened with `OpenRemoteAsync` opens a new session from its pool for its next call. The database and what it handed out go on working, unless the closed session held state a `ROLLBACK` leaves: settings changed with `SET`, a subscription, or a transaction it joined. Then every later call throws `SessionClosedException`, whose `LostState` names what the session held, and you open the database again.
+
+`database.Client` is the closed session's client until a call opens the new session. So raw work fetches its client from `GetClientAsync` each time. An embedded database has no connection to close and stays on its session.
+
+## Options
+
+`TransactionOptions` says how the transaction begins and how patiently it runs again:
+
+```csharp
+using Mnemic.Client.Remote;
+using Mnemic.Client.Shared;
+
+await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    Environment.GetEnvironmentVariable("MNEMIC_URL")!,
+    options => { });
+
+var options = new TransactionOptions {
+    Isolation = TransactionIsolation.Serializable,
+    MaxAttempts = 10,
+    InitialDelay = TimeSpan.FromMilliseconds(20),
+    MaxDelay = TimeSpan.FromMilliseconds(500),
+};
+
+var stock = await shop.RunTransactionAsync(async (transaction, cancellationToken) => {
+    var rows = await transaction.QueryAsync<Stock>("""
+        FROM [Shop].[Products]
+        WHERE [Sku] = 'HOM-3001'
+        SELECT [Stock] AS [Units]
+        """,
+        cancellationToken: cancellationToken);
+
+    return rows[0].Units;
+}, options);
+
+Console.WriteLine($"HOM-3001: {stock} in stock");
+
+public sealed class Stock {
+    public int Units { get; set; }
 }
 ```
 
-A transaction begun this way runs with snapshot isolation. [Transactions](../../MqlReference/transactions.md) in the MQL reference describes the isolation levels, `ISOLATION SERIALIZABLE` among them, and a transaction that several connections share.
+It prints:
+
+```text
+HOM-3001: 8 in stock
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `Isolation` | `SNAPSHOT`, the default on every engine ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)) | `TransactionIsolation.Snapshot` or `TransactionIsolation.Serializable`, whose `COMMIT` can also fail with a `Conflict` that running the function again cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). |
+| `MaxAttempts` | 5 | How many times the function runs at most. `1` runs it once. |
+| `InitialDelay` | 20 milliseconds | The first ceiling of the random wait before an attempt after the first. |
+| `MaxDelay` | 1 second | The ceiling the wait's ceiling doubles up to. |
+
+`TransactionOptions.IsRetryable` tells whether a failure is one the client runs the function again on. It answers for a `TransactionCleanupException` as for the attempt's failure it holds. A transaction `BeginTransactionAsync` begins reads at `SNAPSHOT`, as `RunTransactionAsync` does when `Isolation` is left out.
+
+## Batches
+
+`ExecuteBatchAsync` on the client runs a list of statements as one transaction. It sends `BEGIN TRANSACTION` and waits for its answer, writes the statements without waiting for each answer, and sends `COMMIT` once every statement succeeded. So a batch costs three round trips however many statements it holds, and it returns each statement's answer, in order:
+
+```csharp
+using Mnemic.Abstractions;
+using Mnemic.Abstractions.Errors;
+using Mnemic.Client.Remote;
+
+await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    Environment.GetEnvironmentVariable("MNEMIC_URL")!,
+    options => { });
+
+var client = await shop.GetClientAsync();
+var order = Guid.CreateVersion7();
+
+var answers = await client.ExecuteBatchAsync([
+    new MqlBatchStatement("""
+        INSERT INTO [Shop].[Orders]
+          ([Id]: @order, [CustomerId]: 3)
+        """,
+        new() { ["order"] = order }),
+    new MqlBatchStatement("""
+        INSERT INTO [Shop].[Lines]
+          ([OrderId]: @order, [Sku]: 'HOM-3001', [Quantity]: 1, [UnitPrice]: 540)
+        """,
+        new() { ["order"] = order }),
+]);
+
+Console.WriteLine($"{answers.Count} statements committed together");
+
+await shop.ExecuteAsync("""
+    DELETE FROM [Shop].[Lines]
+    WHERE [OrderId] = @order
+    """,
+    new { order });
+await shop.ExecuteAsync("""
+    DELETE FROM [Shop].[Orders]
+    WHERE [Id] = @order
+    """,
+    new { order });
+
+try {
+    await client.ExecuteBatchAsync([
+        new MqlBatchStatement("""
+            UPDATE [Shop].[Products]
+            SET ([Stock]: [Stock] - 1)
+            WHERE [Sku] = 'HOM-3001'
+            """),
+        new MqlBatchStatement("""
+            INSERT INTO [Shop].[Products]
+              ([Sku]: 'HOM-3001', [Name]: 'Pour-over coffee set', [Price]: 540, [Stock]: 8)
+            """),
+    ]);
+} catch (MqlBatchException failure) {
+    var code = (failure.InnerException as MqlException)?.Code;
+    Console.WriteLine($"Statement {failure.StatementIndex} failed with {code}, after "
+        + $"{failure.CompletedResults.Count} that succeeded, so nothing committed");
+}
+```
+
+It prints:
+
+```text
+2 statements committed together
+Statement 1 failed with UNIQUE_VIOLATION, after 1 that succeeded, so nothing committed
+```
+
+### Details
+
+- The first statement that fails stops the batch with `MqlBatchException`. Its `StatementIndex` is the failed statement's position, `CompletedResults` the answers before it, and `InnerException` the failure.
+- The statements written after it are cancelled, those still unwritten are never sent, and the transaction rolls back, so nothing of the batch commits, also when the failure was a read.
+- A `ROLLBACK` that fails closes the connection, as a transaction function's does. The client throws a `TransactionCleanupException` whose first inner exception is the `MqlBatchException` and which answers as the batch's failure.
+- An empty batch sends nothing and returns no answers.
+- A batch runs on the database's session, so it cannot run while a transaction is open on it. It is one operation in the client's [telemetry](telemetry.md#spans).
+- Its cancellation token stops it the same way and throws `OperationCanceledException`, unless the `COMMIT` already succeeded ([cancellation](cancellation.md#transactions-and-batches)).
+- An embedded database runs a batch's statements one after another under the same rules.
+
+## Distributed transactions
+
+A transaction can span several connections of one user. `BeginDistributedTransactionAsync` begins one on the database's session and returns its `TransactionHandle`. The handle's `Id` is the transaction's identity, the `TransactionId` that `BEGIN TRANSACTION` answers with.
+
+Another database, on another connection, joins the transaction with `JoinTransactionAsync`, which sends `JOIN TRANSACTION @id` with the handle's `Id` bound as a `GUID`. Its writes then belong to the same transaction ([distributed transactions](../../MqlReference/transactions.md#distributed-cross-connection-transactions)):
+
+```csharp
+using Mnemic.Abstractions.Transactions;
+using Mnemic.Client.Remote;
+
+var url = Environment.GetEnvironmentVariable("MNEMIC_URL")!;
+await using var orders = await MnemicDatabaseExtensions.OpenRemoteAsync(url, options => { });
+var order = Guid.CreateVersion7();
+
+TransactionHandle handle = await orders.BeginDistributedTransactionAsync();
+await orders.ExecuteAsync("""
+    INSERT INTO [Shop].[Orders]
+      ([Id]: @order, [CustomerId]: 3)
+    """,
+    new { order });
+
+await using (var warehouse = await MnemicDatabaseExtensions.OpenRemoteAsync(url, options => { })) {
+    await warehouse.JoinTransactionAsync(handle);
+    await warehouse.ExecuteAsync("""
+        INSERT INTO [Shop].[Lines]
+          ([OrderId]: @order, [Sku]: 'HOM-3001', [Quantity]: 1, [UnitPrice]: 540)
+        """,
+        new { order });
+
+    await orders.ExecuteAsync("COMMIT");
+}
+
+Console.WriteLine($"Committed transaction {handle.Id} from two connections");
+
+await orders.ExecuteAsync("""
+    DELETE FROM [Shop].[Lines]
+    WHERE [OrderId] = @order
+    """,
+    new { order });
+await orders.ExecuteAsync("""
+    DELETE FROM [Shop].[Orders]
+    WHERE [Id] = @order
+    """,
+    new { order });
+```
+
+It prints:
+
+```text
+Committed transaction <uuid> from two connections
+```
+
+Only the database that began the transaction commits it, with `COMMIT`, or rolls it back. A database that joined it is refused both with [`INVALID_TRANSACTION_STATE`](../../MqlReference/errors.md#invalid_transaction_state), and its statements after the end are refused with `TX_ABORTED` until it is disposed. The handle is the transaction's identity, not a secret: a join by another user is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege). A joined session holds state the pool resets, so the joining database's connection returns to the pool only through a reset ([the pool](pooling.md#leasing-a-connection)).
+
+## See also
+
+- [Transactions](../../MqlReference/transactions.md) in the MQL reference: isolation levels, abort-only transactions and distributed transactions.
+- [Retrying transactions](../conventions.md#retrying-transactions) in the client conventions.
+- [Errors](errors.md): the exceptions a transaction throws.
+- [Cancellation](cancellation.md#transactions-and-batches): a token on a transaction or a batch.
