@@ -125,6 +125,8 @@ OpenSSL prints it in lower case, such as `SHA2-256(stdin)= 633b852a…`.
 
 ### In the Studio the server serves
 
+The Studio a server serves connects to that server and no other. To work with other servers, install the [desktop application](#get-studio).
+
 1. Choose **Connect** on the toolbar, or press Ctrl+O. The dialog names the server that serves Studio, as `127.0.0.1:5150` in the container.
 2. Enter your login and password, such as `sa` and the password the container was started with, and choose **Connect**.
 3. Check it worked. The Object Explorer on the left shows the server as `sa@127.0.0.1:5150`, with its databases under it.

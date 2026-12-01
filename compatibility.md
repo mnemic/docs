@@ -63,7 +63,7 @@ A plugin declares API version `1` and implements the whole plugin interface. The
 
 ## Studio
 
-Studio's desktop application has the version of the Mnemic release it comes from, as the Studio the server serves does ([get Studio](studio.md#get-studio)). Any Studio 1.x works with any Mnemic 1.x server, since both speak protocol `1` and Studio reaches the server through MQL, as every client does. Upgrade either one without the other.
+Studio's desktop application has the version of the Mnemic release it comes from ([get Studio](studio.md#get-studio)). Any 1.x desktop application works with any Mnemic 1.x server, since both speak protocol `1` and Studio reaches the server through MQL, as every client does. Upgrade either one without the other. The Studio a server serves connects to that server and no other, so it always has the server's version.
 
 ## Versions that are not Mnemic's
 
