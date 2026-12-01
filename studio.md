@@ -15,9 +15,45 @@ Run statements, browse documents and administer a Mnemic server in Studio, in yo
 
 ## Get Studio
 
-The server serves Studio, so a browser needs nothing installed ([open the Studio the server serves](#open-the-studio-the-server-serves)). To run Studio as a Windows application, download it from the release of the version your server runs, on [github.com/mnemic/releases](https://github.com/mnemic/releases/releases):
+The server serves Studio, so a browser needs nothing installed ([open the Studio the server serves](#open-the-studio-the-server-serves)). To run Studio as a Windows application, install it from [github.com/mnemic/releases](https://github.com/mnemic/releases/releases):
 
-1. In PowerShell, download the archive `mnemic-studio-<version>-win-x64.zip` and the release's checksums, `SHA256SUMS`. These commands download version `1.0.0`:
+1. Download `MnemicStudio-win-Setup.exe` from the latest release's **Assets**. In PowerShell, these commands download it:
+
+   ```powershell no-run
+   $release = 'https://github.com/mnemic/releases/releases/latest/download'
+   Invoke-WebRequest "$release/MnemicStudio-win-Setup.exe" -OutFile MnemicStudio-win-Setup.exe
+   ```
+
+2. Run `MnemicStudio-win-Setup.exe`. It installs Studio for you alone, without administrator rights, and starts it.
+
+3. While the Setup is unsigned, Windows SmartScreen may stop it with `Windows protected your PC`. Choose **More info**, check that the app is `MnemicStudio-win-Setup.exe`, and choose **Run anyway**.
+
+4. Check it worked. The window Mnemic Studio opens, and **Mnemic Studio** is in the Start menu. [Connect to a server](#connect-to-a-server) goes on from there.
+
+Studio updates itself. Each time it starts, it looks for a newer release on github.com/mnemic/releases and downloads it in the background. Once you close the last Studio window, the new release replaces the one you ran, and Studio runs it from its next start. Studio never restarts while you work, and a look that fails, such as one without a network, changes nothing.
+
+### Turn updates off
+
+To keep the version you have, set `MNEMIC_STUDIO_UPDATES` to `off` for your Windows account, then start Studio again:
+
+```powershell no-run
+[Environment]::SetEnvironmentVariable('MNEMIC_STUDIO_UPDATES', 'off', 'User')
+```
+
+Studio then looks for no release and applies none it downloaded before. To turn updates off for every user of a computer, an administrator sets the variable with `'Machine'` in place of `'User'`. Remove the variable, or set it to `on`, to turn updates on again.
+
+### Uninstall Studio
+
+1. Open **Settings** > **Apps** > **Installed apps**.
+2. Choose **...** beside **Mnemic Studio**, then **Uninstall**, and confirm.
+
+The uninstall removes the program and its shortcuts. Your settings, recent servers and query history stay in `%LOCALAPPDATA%\Mnemic.Studio`, so an installation later finds them.
+
+### Run Studio without installing it
+
+Each release also holds the archive `mnemic-studio-<version>-win-x64.zip`, a Studio that runs from a folder and never updates itself:
+
+1. Download the archive and the release's checksums, `SHA256SUMS`, and check the archive against them. These commands do it for version `1.0.0`:
 
    ```powershell no-run
    $version = '1.0.0'
@@ -25,26 +61,28 @@ The server serves Studio, so a browser needs nothing installed ([open the Studio
    $archive = "mnemic-studio-$version-win-x64.zip"
    Invoke-WebRequest "$release/$archive" -OutFile $archive
    Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
-   ```
-
-2. Check the archive against its checksum:
-
-   ```powershell no-run
    $line = Get-Content SHA256SUMS | Where-Object { $_.EndsWith("  $archive") }
-   $expected = $line.Split(' ')[0]
-   (Get-FileHash $archive -Algorithm SHA256).Hash -eq $expected
+   (Get-FileHash $archive -Algorithm SHA256).Hash -eq $line.Split(' ')[0]
    ```
 
    It prints `True`. `False` means the download is damaged or is not the release's, so delete it and download it again.
 
-3. Unpack the archive and start Studio:
+2. Unpack the archive and start Studio:
 
    ```powershell no-run
    Expand-Archive $archive -DestinationPath .
    & ".\mnemic-studio-$version-win-x64\Mnemic.Studio.exe"
    ```
 
-   The archive holds the folder `mnemic-studio-<version>-win-x64`. Studio runs from that folder and brings the .NET runtime it needs, so the computer needs no .NET installed. Its window, Mnemic Studio, opens, and [connect to a server](#connect-to-a-server) goes on from there.
+   Studio runs from the folder `mnemic-studio-<version>-win-x64` and brings the .NET runtime it needs. To move to a later release, download its archive.
+
+### Details
+
+- The Setup installs Studio into `%LOCALAPPDATA%\MnemicStudio`, and each release's `SHA256SUMS` lists its checksum too.
+- Studio writes what its updates did, including a look that failed, to `%LOCALAPPDATA%\velopack\velopack_MnemicStudio.log`.
+- `MNEMIC_STUDIO_UPDATE_URL` points Studio at a mirror of the releases: an http or https URL of a folder that holds `releases.win.json` and the packages it lists, or the full path of such a folder. Any other value makes Studio look nowhere.
+- `MNEMIC_STUDIO_UPDATES` keeps updates on only while it is unset, empty or `on`, so any other value turns them off.
+- Updates follow the latest release on github.com/mnemic/releases.
 
 ## Open the Studio the server serves
 
