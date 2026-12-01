@@ -50,7 +50,7 @@ Mnemic is a document database server, and MQL is the one language that every cli
 
 - [Compatibility](compatibility.md) — what stays compatible within 1.x, and where Mnemic runs.
 - [Limitations](limitations.md) — what Mnemic does not do.
-- [Release notes](release-notes/1.0.0.md) — what each release brings.
+- [Release notes](release-notes/1.0.1.md) — what each release brings.
 
 ## Get help
 
