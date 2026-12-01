@@ -61,6 +61,10 @@ A client and a server both speak protocol version `1`. Every field and operation
 
 A plugin declares API version `1` and implements the whole plugin interface. The server loads no plugin written against another version.
 
+## Studio
+
+Studio's desktop application has the version of the Mnemic release it comes from, as the Studio the server serves does ([get Studio](studio.md#get-studio)). Any Studio 1.x works with any Mnemic 1.x server, since both speak protocol `1` and Studio reaches the server through MQL, as every client does. Upgrade either one without the other.
+
 ## Versions that are not Mnemic's
 
 These are not format versions: TLS 1.2 and 1.3, the versions of the client packages and the container image, and the versions an extension gives its own payloads. Neither are the counters Mnemic keeps: commit sequence numbers, log positions, temporal revisions, key generations and archive generations. Nor are the schema and migration levels of your own database, which your application owns ([migrations](MqlReference/migrations.md)).
@@ -73,3 +77,4 @@ A user's password hash is strengthened to the current work factor when the user 
 - [Installation](installation.md#server-container)
 - [Clients](Clients/README.md)
 - [Release notes for 1.0.0](release-notes/1.0.0.md)
+- [Release notes for 1.0.1](release-notes/1.0.1.md)

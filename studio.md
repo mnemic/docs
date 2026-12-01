@@ -15,13 +15,13 @@ Run statements, browse documents and administer a Mnemic server in Studio, in yo
 
 ## Get Studio
 
-The server serves Studio, so a browser needs nothing installed ([open the Studio the server serves](#open-the-studio-the-server-serves)). To run Studio as a Windows application, install it from [github.com/mnemic/releases](https://github.com/mnemic/releases/releases):
+The server serves Studio, so a browser needs nothing installed ([open the Studio the server serves](#open-the-studio-the-server-serves)). To run Studio as a Windows application, install it from downloads.mnemic.io, where each Mnemic release publishes it:
 
-1. Download `MnemicStudio-win-Setup.exe` from the latest release's **Assets**. In PowerShell, these commands download it:
+1. Download the latest release's Setup, [`MnemicStudio-win-Setup.exe`](https://downloads.mnemic.io/studio/MnemicStudio-win-Setup.exe). In PowerShell, these commands download it:
 
    ```powershell no-run
-   $release = 'https://github.com/mnemic/releases/releases/latest/download'
-   Invoke-WebRequest "$release/MnemicStudio-win-Setup.exe" -OutFile MnemicStudio-win-Setup.exe
+   $studio = 'https://downloads.mnemic.io/studio'
+   Invoke-WebRequest "$studio/MnemicStudio-win-Setup.exe" -OutFile MnemicStudio-win-Setup.exe
    ```
 
 2. Run `MnemicStudio-win-Setup.exe`. It installs Studio for you alone, without administrator rights, and starts it.
@@ -30,7 +30,7 @@ The server serves Studio, so a browser needs nothing installed ([open the Studio
 
 4. Check it worked. The window Mnemic Studio opens, and **Mnemic Studio** is in the Start menu. [Connect to a server](#connect-to-a-server) goes on from there.
 
-Studio updates itself. Each time it starts, it looks for a newer release on github.com/mnemic/releases and downloads it in the background. Once you close the last Studio window, the new release replaces the one you ran, and Studio runs it from its next start. Studio never restarts while you work, and a look that fails, such as one without a network, changes nothing.
+Studio updates itself. Each time it starts, it looks for a newer release on downloads.mnemic.io and downloads it in the background. Once you close the last Studio window, the new release replaces the one you ran, and Studio runs it from its next start. Studio never restarts while you work, and a look that fails, such as one without a network, changes nothing.
 
 ### Turn updates off
 
@@ -51,13 +51,13 @@ The uninstall removes the program and its shortcuts. Your settings, recent serve
 
 ### Run Studio without installing it
 
-Each release also holds the archive `mnemic-studio-<version>-win-x64.zip`, a Studio that runs from a folder and never updates itself:
+Each release also has the archive `mnemic-studio-<version>-win-x64.zip`, a Studio that runs from a folder and never updates itself. A release's downloads are at `https://downloads.mnemic.io/studio/<version>/`:
 
-1. Download the archive and the release's checksums, `SHA256SUMS`, and check the archive against them. These commands do it for version `1.0.0`:
+1. Download the archive and the release's checksums, `SHA256SUMS`, and check the archive against them. These commands do it for version `1.0.1`:
 
    ```powershell no-run
-   $version = '1.0.0'
-   $release = "https://github.com/mnemic/releases/releases/download/v$version"
+   $version = '1.0.1'
+   $release = "https://downloads.mnemic.io/studio/$version"
    $archive = "mnemic-studio-$version-win-x64.zip"
    Invoke-WebRequest "$release/$archive" -OutFile $archive
    Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
@@ -78,11 +78,12 @@ Each release also holds the archive `mnemic-studio-<version>-win-x64.zip`, a Stu
 
 ### Details
 
+- Studio's desktop application has the version of the Mnemic release it comes from, and works with any Mnemic 1.x server ([compatibility](compatibility.md#studio)). Each release's notes, such as those of [Mnemic 1.0.1](release-notes/1.0.1.md), say what it changes.
 - The Setup installs Studio into `%LOCALAPPDATA%\MnemicStudio`, and each release's `SHA256SUMS` lists its checksum too.
 - Studio writes what its updates did, including a look that failed, to `%LOCALAPPDATA%\velopack\velopack_MnemicStudio.log`.
+- Studio reads its updates from `https://downloads.mnemic.io/studio/`, which holds `releases.win.json` and the packages it lists, and follows the latest release there.
 - `MNEMIC_STUDIO_UPDATE_URL` points Studio at a mirror of the releases: an http or https URL of a folder that holds `releases.win.json` and the packages it lists, or the full path of such a folder. Any other value makes Studio look nowhere.
 - `MNEMIC_STUDIO_UPDATES` keeps updates on only while it is unset, empty or `on`, so any other value turns them off.
-- Updates follow the latest release on github.com/mnemic/releases.
 
 ## Open the Studio the server serves
 
