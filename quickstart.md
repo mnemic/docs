@@ -150,7 +150,7 @@ Once your first program has run, `shop` is one of the rows. [The shell](shell.md
 
 Studio runs statements and shows their results, your documents and the schema in a browser. Open `https://127.0.0.1:5152`. The browser warns that it does not trust the certificate, because the server made it for itself. [Open the Studio the server serves](studio.md#open-the-studio-the-server-serves) shows how to check it against the fingerprint from step 2. Then choose **Connect** and sign in as `sa` with the password from step 1 ([connect to a server](studio.md#connect-to-a-server)).
 
-Studio also runs as a Windows desktop application ([get Studio](studio.md#get-studio)). To connect it to this server, choose **Connect** and paste the URL that step 3 printed into **Connection URL** ([in the desktop application](studio.md#in-the-desktop-application)).
+Studio also runs as a Windows desktop application: download and run its Setup, [`MnemicStudio-win-Setup.exe`](https://downloads.mnemic.io/studio/MnemicStudio-win-Setup.exe) ([get Studio](studio.md#get-studio)). To connect it to this server, choose **Connect** and paste the URL that step 3 printed into **Connection URL** ([in the desktop application](studio.md#in-the-desktop-application)).
 
 ## If something goes wrong
 

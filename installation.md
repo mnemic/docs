@@ -418,7 +418,7 @@ These entry packages bring their required Mnemic contracts, and the in-process c
 
 ## Studio
 
-Studio is the server's administration tool. The server serves it in a browser on port `5152`, and its Windows desktop application connects to any server. [Studio](studio.md) says how to open it and where to download the desktop application.
+Studio is the server's administration tool. The server serves it in a browser on port `5152`, where it connects to that server. Its Windows desktop application connects to any server, and its Setup is [`MnemicStudio-win-Setup.exe`](https://downloads.mnemic.io/studio/MnemicStudio-win-Setup.exe). [Studio](studio.md) says how to open it in a browser and how to install the desktop application.
 
 ## See also
 
