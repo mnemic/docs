@@ -142,7 +142,7 @@ Returns:
 
 `ABORT MIGRATION` instead removes both views and undoes the insert.
 
-This migration wrote to the sources before `CREATE`, so other sessions' writes to them are held until it commits or aborts. In a migration that writes no source before `CREATE`, those writes go on while the view fills ([writes while a view is created](#writes-while-a-view-is-created)). A held write fails once the migration ends, with the transient [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) or [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable), or with [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable) once it has waited 30 seconds, the engine's lock timeout. Run it again after the migration ends. Reads of the sources wait too, and fail with [`LOCK_TIMEOUT`](errors.md#lock_timeout) after 30 seconds. Only an [embedded .NET engine](../configuration.md#limits-and-background-work) can change the lock timeout, and the standalone server keeps 30 seconds.
+This migration wrote to the sources before `CREATE`, so other sessions' writes to them are held until it commits or aborts. In a migration that writes no source before `CREATE`, those writes go on while the view fills ([writes while a view is created](#writes-while-a-view-is-created)). A held write fails once the migration ends, with the transient [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) or [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable), or with [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable) once it has waited 30 seconds, the engine's lock timeout. Run it again after the migration ends. Reads of the sources wait too, and fail with [`LOCK_TIMEOUT`](errors.md#lock_timeout) after 30 seconds.
 
 <a id="incremental-primary-key-aliases"></a>
 
@@ -663,7 +663,7 @@ The rows a refresh, `ALTER` or rebuild replaces are deleted once the statements 
 | `mnemic.ivm.maintain_us` (histogram) | `mnemic_ivm_maintain_us_count`, `mnemic_ivm_maintain_us_sum` | Each such change's time, in microseconds. |
 | `mnemic.ivm.reconverge_count` (counter) | `mnemic_ivm_reconverge_count_total` | An insert that found its key in the view, or an update that did not. |
 
-`/metrics` totals each instrument over every view. An embedded .NET engine's `Mnemic.Engine` meter also tags them: the first counter with `op` and `matview`, the histogram with `op`, and the last counter with `matview`. The instruments count work that completed, even when its transaction later rolls back, and never change a statement's result.
+`/metrics` totals each instrument over every view. The instruments count work that completed, even when its transaction later rolls back, and never change a statement's result.
 
 ### Failures after commit
 

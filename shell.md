@@ -11,7 +11,7 @@ Run MQL statements by hand or from a script with `mnemic-shell`, the shell the s
   - To create a user and grant it a role: `Owner` on the server, which gives `UserAdmin` on every database.
   - To restore a database, to back up or restore the server's identity, and to rotate the certificate: no role gives these, so only `sa` may.
 - The example of [a statement over several lines](#write-a-statement-over-several-lines) reads the [sample database](MqlReference/sample-database.md) `shop`, which each client guide creates. Every other example needs only the server.
-- A server that asks clients for a certificate admits the shell in its container under every setting of mutual TLS ([details](#details)). A shell on another computer presents one of yours ([present a client certificate](#present-a-client-certificate)).
+- A server that asks clients for a certificate admits the shell in its container under every setting of mutual TLS ([details](#details)). A shell on another computer, in a container of its own, presents one of yours ([present a client certificate](#present-a-client-certificate)).
 - The commands are written for bash. In PowerShell, write each command on one line. Where a command needs more than that, its PowerShell form follows it.
 
 If no server runs yet, start the quickstart's:
@@ -95,11 +95,15 @@ docker exec -it \
   -e MNEMIC_URL mnemic mnemic-shell
 ```
 
-On a computer with the .NET 11 runtime, the shell also installs as a .NET tool. Given no URL, it connects by the `MNEMIC_URL` your terminal holds:
+On a computer that runs no server, run the image's shell in a container of its own. `docker run --entrypoint mnemic-shell` starts the shell instead of the server, and `docker run --rm` removes the container when the session ends. Inside that container `localhost` is the container itself, so the URL names the server's host:
 
 ```bash no-run
-dotnet tool install --global Mnemic.Shell
-mnemic-shell
+docker run \
+  --rm \
+  -it \
+  --entrypoint mnemic-shell \
+  ghcr.io/mnemic/mnemic:1 \
+  "tcps://app@db.example.com/shop?fingerprint=<fingerprint>"
 ```
 
 `-d` binds the session to another database than the URL's, or, with no URL, to a database at all:
@@ -125,14 +129,21 @@ The session is bound to database shop.
 
 A server that requires client certificates asks every client for one in the TLS handshake ([mutual TLS](security.md#mutual-tls)). Give the shell the certificate your operator issued you, and its key:
 
-1. Keep the certificate and its key in the folder you run the shell in, such as `app.pem` and `app.key` from step 1 of [mutual TLS](security.md#mutual-tls).
+1. Keep the certificate and its key in the folder you run the shell from, such as `app.pem` and `app.key` from step 1 of [mutual TLS](security.md#mutual-tls).
 
-2. Give both files beside the URL:
+2. Run the image's shell in a container of its own, with that folder mounted at `/certs`, and give both files beside the URL. `docker run --user` runs the shell as you, so it reads a key that only you can read:
 
    ```bash no-run
-   mnemic-shell "tcps://app@db.example.com/shop?fingerprint=<fingerprint>" \
-     --certificate app.pem \
-     --key app.key
+   docker run \
+     --rm \
+     -it \
+     --user "$(id -u):$(id -g)" \
+     -v "$PWD:/certs:ro" \
+     --entrypoint mnemic-shell \
+     ghcr.io/mnemic/mnemic:1 \
+     "tcps://app@db.example.com/shop?fingerprint=<fingerprint>" \
+     --certificate /certs/app.pem \
+     --key /certs/app.key
    ```
 
 `--certificate` takes a PEM file or a PKCS #12 archive, such as a `.p12` or `.pfx` file. A PEM file may hold the key as well, and an archive always does, so `--key` is left out for either. The shell asks on the terminal for the password of an encrypted key or archive. Without a terminal it refuses an encrypted one, so a script uses a key that is not encrypted and that only you can read.

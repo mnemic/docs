@@ -104,7 +104,7 @@ Two transactions that write the same data at once cannot both commit: the second
 | The connection ending after `COMMIT` was written and before its answer | Returns the `Error::Connection`. The outcome is unknown, since the transaction may have committed, so nothing runs again. |
 | A `ROLLBACK` that fails after a failed attempt | Closes the connection and returns an `Error::RollbackFailed`, whose `failure()` is the attempt's and `rollback()` the rollback's. |
 
-Every Mnemic client retries by this rule ([retrying transactions](../conventions.md#retrying-transactions)). A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `transaction` runs again.
+Every Mnemic client retries by this rule ([retrying transactions](../conventions.md#retrying-transactions)). A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `transaction` runs again.
 
 The closure may run more than once, so read what it decides on inside the transaction and set what it hands back afresh on every run. Leave effects outside the database, such as sending an email, until `transaction` returned. `TransactionOptions` chooses the isolation and how often and how long the client waits between attempts:
 
@@ -174,7 +174,7 @@ reserved one keyboard: true
 
 ### Details
 
-- `Isolation::Default` begins the transaction at the default, `SNAPSHOT` on every engine ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), `Isolation::Snapshot` names `SNAPSHOT`, and `Isolation::Serializable` asks for serializable isolation. A serializable `COMMIT` can also fail with a `Conflict`, which a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
+- `Isolation::Default` begins the transaction at the default, `SNAPSHOT` ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), `Isolation::Snapshot` names `SNAPSHOT`, and `Isolation::Serializable` asks for serializable isolation. A serializable `COMMIT` can also fail with a `Conflict`, which a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
 - A `RetryPolicy` waits a random time up to its initial delay, 20 ms by default, after the first failed attempt. The ceiling doubles after each attempt up to its maximum delay, 1 second by default.
 - Its attempts, 5 by default, count the first run, so `with_max_attempts(1)` runs the closure once.
 - The first failure of a statement the closure sent decides, handled or not, since a statement that fails makes the transaction abort-only. A closure that handles a `Conflict` and returns its own error still runs again. Where no statement failed, the failure of `BEGIN TRANSACTION`, of the closure or of `COMMIT` decides.

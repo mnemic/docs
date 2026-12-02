@@ -79,7 +79,7 @@ What a transaction can end with, in the exceptions the client throws:
 
 A failure is one to run again by its class, as in every Mnemic client ([retrying transactions](../conventions.md#retrying-transactions)). `RunTransactionAsync` runs it again for you ([when transactions collide](#when-transactions-collide)).
 
-A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `RunTransactionAsync` runs again.
+A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `RunTransactionAsync` runs again.
 
 ## One transaction at a time
 
@@ -166,7 +166,7 @@ A `TransactionCleanupException` is an `AggregateException`. Its first inner exce
 
 After the connection closed, a database opened with `OpenRemoteAsync` opens a new session from its pool for its next call. The database and what it handed out go on working, unless the closed session held state a `ROLLBACK` leaves: settings changed with `SET`, a subscription, or a transaction it joined. Then every later call throws `SessionClosedException`, whose `LostState` names what the session held, and you open the database again.
 
-`database.Client` is the closed session's client until a call opens the new session. So raw work fetches its client from `GetClientAsync` each time. An embedded database has no connection to close and stays on its session.
+`database.Client` is the closed session's client until a call opens the new session. So raw work fetches its client from `GetClientAsync` each time.
 
 ## Options
 
@@ -213,7 +213,7 @@ HOM-3001: 8 in stock
 
 | Option | Default | What it does |
 |---|---|---|
-| `Isolation` | `SNAPSHOT`, the default on every engine ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)) | `TransactionIsolation.Snapshot` or `TransactionIsolation.Serializable`, whose `COMMIT` can also fail with a `Conflict` that running the function again cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). |
+| `Isolation` | `SNAPSHOT`, the default ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)) | `TransactionIsolation.Snapshot` or `TransactionIsolation.Serializable`, whose `COMMIT` can also fail with a `Conflict` that running the function again cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). |
 | `MaxAttempts` | 5 | How many times the function runs at most. `1` runs it once. |
 | `InitialDelay` | 20 milliseconds | The first ceiling of the random wait before an attempt after the first. |
 | `MaxDelay` | 1 second | The ceiling the wait's ceiling doubles up to. |
@@ -296,7 +296,6 @@ Statement 1 failed with UNIQUE_VIOLATION, after 1 that succeeded, so nothing com
 - An empty batch sends nothing and returns no answers.
 - A batch runs on the database's session, so it cannot run while a transaction is open on it. It is one operation in the client's [telemetry](telemetry.md#spans).
 - Its cancellation token stops it the same way and throws `OperationCanceledException`, unless the `COMMIT` already succeeded ([cancellation](cancellation.md#transactions-and-batches)).
-- An embedded database runs a batch's statements one after another under the same rules.
 
 ## Distributed transactions
 

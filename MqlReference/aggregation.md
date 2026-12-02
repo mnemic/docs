@@ -333,7 +333,7 @@ Returns:
 - `JOIN_STRING` writes each value that is not NULL as `TO_STRING` does and puts the separator between two values. A number is its canonical text, a `BOOL` `true` or `false`, a time round-trip text and a `STRING` itself.
 - A NaN or an infinity, which has no text, fails with [`INVALID_VALUE`](errors.md#invalid_value). `BYTES`, `OBJECT` and `ARRAY` values are Base64 of the whole value, and a `VECTOR` its component text.
 - A pinned scalar reference gives its identifier without the revision, and a pinned array its whole value. An empty text, `BYTES` value or `OBJECT` still takes a place between separators.
-- A function a plugin or host registers as `TO_STRING` does not change how `JOIN_STRING` writes a value.
+- A function a plugin registers as `TO_STRING` does not change how `JOIN_STRING` writes a value.
 
 ### Details
 

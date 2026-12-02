@@ -59,7 +59,7 @@ The nearest deadline applies, and it replaces the others rather than taking the 
 | The server's default | The standalone server's `MNEMIC_STATEMENT_TIMEOUT` ([connections and sessions](../configuration.md#connections-and-sessions)) | Every statement of every connection. |
 | None | | A statement runs until it ends. |
 
-So a longer `OPTION(TIMEOUT …)` can give one statement more time than the connection's deadline. An embedded engine reads its default from the `DefaultStatementTimeout` its host sets ([engine options](../Clients/DotNet/embedded.md#engine-options)). The server refuses to start with a default of zero, a negative one, or one over `4294967294ms`.
+So a longer `OPTION(TIMEOUT …)` can give one statement more time than the connection's deadline. The server refuses to start with a default of zero, a negative one, or one over `4294967294ms`.
 
 ### Cancelling inside a transaction
 
@@ -201,7 +201,6 @@ Returns:
 - A read of the list sees its own statement, as PostgreSQL's `pg_stat_activity` does.
 - It needs `Read`. A user without `UserAdmin` sees only the statements of their own user name, and a statement no user name is recorded for is hidden from them. `UserAdmin` and `sa` see every statement.
 - A statement that another runs inside it, such as a trigger's body or the upkeep of a materialized view, is part of it: the list shows only the statement that set it off.
-- An embedded engine has no server, and returns the columns with no rows.
 
 `LIST QUERIES` itself returns every column, so it lists its own statement too:
 

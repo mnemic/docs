@@ -65,7 +65,7 @@ Each client's *Connecting* page shows how it takes the fingerprint ([clients](Cl
 A server whose mutual TLS requires a client certificate refuses, in the TLS handshake, a client that presents none or one its client authorities did not issue ([mutual TLS](security.md#mutual-tls)). Under TLS 1.3 the client has finished its side of the handshake by then. So the refusal reaches the client as a connection that ends before the server's first answer, and the server logs `TLS handshake failed from` with the client's address. `mnemic-shell` prints `Could not connect: The connection to <host>:<port> ended after the TLS handshake, before the server answered the Connect`, followed by what such a server does and the reason the platform gives. The .NET client's open fails with the same message.
 
 - Present a certificate one of the server's client authorities issued, as each client guide shows, such as the [.NET client's](Clients/DotNet/connecting.md#mutual-tls).
-- `mnemic-shell` on another computer presents the certificate `--certificate` names ([present a client certificate](shell.md#present-a-client-certificate)). The shell in the server's container needs none of yours: it connects through loopback without one under the default `MNEMIC_TLS_CLIENT_CERTIFICATES=require-remote`, and under `require` presents the one the server issued for its own host. If it runs as another user than the server's, it cannot read that certificate's file and says so.
+- `mnemic-shell` on another computer, in a container of its own, presents the certificate `--certificate` names ([present a client certificate](shell.md#present-a-client-certificate)). The shell in the server's container needs none of yours: it connects through loopback without one under the default `MNEMIC_TLS_CLIENT_CERTIFICATES=require-remote`, and under `require` presents the one the server issued for its own host. If it runs as another user than the server's, it cannot read that certificate's file and says so.
 
 ### Authentication fails
 
@@ -196,9 +196,9 @@ The container's root filesystem may be read-only while `/data`, `/backups` and `
 
 ### An open fails with `DATABASE_FILE_IN_USE`
 
-An embedded program, or the server, opened a database file that another open holds, in another process or in the same one. The open fails with [`DATABASE_FILE_IN_USE`](MqlReference/errors.md#database_file_in_use) and `The database file '/data/shop.mnemic' is already open, in another process or in this one: its lock file '/data/shop.mnemic.lock' is held. One open at a time may hold a database file.`
+The server opened a database file that another open holds, in another process or in the same one. The open fails with [`DATABASE_FILE_IN_USE`](MqlReference/errors.md#database_file_in_use) and `The database file '/data/shop.mnemic' is already open, in another process or in this one: its lock file '/data/shop.mnemic.lock' is held. One open at a time may hold a database file.`
 
-Close the other open first. An embedded program that works on one database from several places opens [sessions](Clients/DotNet/embedded.md#sessions) over its one database instead of opening the file again. A process that crashed or was killed holds nothing, so never delete the `.lock` file to open the database.
+Close the other open first. A process that crashed or was killed holds nothing, so never delete the `.lock` file to open the database.
 
 On Windows, the open also fails with this code when another program keeps the `.lock` file open, with a message of its own ([another program keeps a lock file open](#another-program-keeps-a-lock-file-open)).
 
@@ -206,7 +206,7 @@ On Windows, the open also fails with this code when another program keeps the `.
 
 The database file lies on a file system that does not enforce file locks, so another process could open it at the same time. The open fails with [`DATABASE_FILE_LOCK_UNVERIFIED`](MqlReference/errors.md#database_file_lock_unverified) and a message that begins `The database file '/data/shop.mnemic' is on a file system whose file locks cannot be verified`.
 
-Move the database to a local disk. An embedded .NET program that must open it where it is sets `AllowUnverifiedDatabaseFileLock` in its engine options, which opens the file without that protection and logs a warning at every open ([embedded databases](Clients/DotNet/embedded.md#engine-options)).
+Move the data directory to a local disk. A server that must run where it is sets `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK=true`, which opens every database file of its data directory without that protection and logs a warning at every start ([configuration](configuration.md#data-directory-plugins-and-log)).
 
 ### A connect fails with `DATABASE_FILE_MISSING`
 
@@ -258,9 +258,9 @@ No release converts a file of another format in place, and the server refuses th
 
 ### An open fails with `HEADER_PAGE_SIZE`
 
-The database was created with a page size other than the one the opening engine uses. The open fails with [`HEADER_PAGE_SIZE`](MqlReference/errors.md#header_page_size) and a message that begins `Cannot open database: its file header records a page size of 4096 bytes, but the engine is configured for 8192 bytes`.
+The database file's header records a page size other than the 8192 bytes the server opens. The open fails with [`HEADER_PAGE_SIZE`](MqlReference/errors.md#header_page_size) and a message that begins `Cannot open database: its file header records a page size of 4096 bytes, but the engine is configured for 8192 bytes`.
 
-The standalone server opens 8192-byte pages, so it refuses a database file that an embedded program created with another `PageSize`, with class `StructuralCorruption`. A file whose length is not a whole number of the engine's pages is refused before its header is read, with `PAGE_FILE_ALIGNMENT`. Open the file in the embedded program with its `PageSize` engine option set to the size the file header records, the first size the message names ([engine options](Clients/DotNet/embedded.md#engine-options)).
+The code's class is `StructuralCorruption`. A file whose length is not a whole number of the engine's pages is refused before its header is read, with `PAGE_FILE_ALIGNMENT`. The server cannot open either file, so restore the database from a backup ([back up and restore](backup-restore.md)).
 
 ### Writes return `WAL_FLUSH_FAILED`
 
@@ -280,7 +280,7 @@ Take the database out of service, keep its files, its WAL and the server log, an
 
 A transaction's read fails with [`SNAPSHOT_TOO_OLD`](MqlReference/errors.md#snapshot_too_old), class `Conflict`, when later commits needed the history its snapshot held. The shell prints a message that begins `ERROR SNAPSHOT_TOO_OLD (Conflict): The snapshot at commit sequence <n> is too old: a later commit needed the history it held`. It ends `Retry the transaction; a new one reads a new snapshot.`
 
-Every transaction reads one snapshot by default, on every engine ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), and the server keeps the history open snapshots need within one budget, `MNEMIC_SNAPSHOT_HISTORY_BYTES` ([configuration](configuration.md#standalone-server-environment)). A commit that would carry the history past the budget revokes the oldest snapshots instead, and the writer commits. By statement:
+Every transaction reads one snapshot ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), and the server keeps the history open snapshots need within one budget, `MNEMIC_SNAPSHOT_HISTORY_BYTES` ([configuration](configuration.md#standalone-server-environment)). A commit that would carry the history past the budget revokes the oldest snapshots instead, and the writer commits. By statement:
 
 | Statement | When it fails | Fix |
 |---|---|---|

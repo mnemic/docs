@@ -1,6 +1,6 @@
 # Configuration
 
-Configure the standalone server through its environment variables and arguments, and an embedded .NET engine through its options.
+Configure the standalone server through its environment variables and arguments.
 
 An application in another language connects to a server, and its client's own settings are in the client's guide ([clients](Clients/README.md)).
 
@@ -410,7 +410,7 @@ MQL's [`SET STATEMENT TIMEOUT`](MqlReference/cancellation.md#set-statement-timeo
 
 The server sets nothing beyond these variables and its arguments. A plugin it loads reads its own settings, such as `MNEMIC_VAMANA_PAGE_CACHE_BYTES`, and a plugin setting it refuses fails startup with exit code `2` before any database opens.
 
-Every database opens with the default [engine options](#embedded-engine) apart from what the variables set and the scrub cadence: the server scrubs cold pages every minute, at most 512 pages at a time. Its databases read at a snapshot, the default on every engine ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), share one snapshot history budget and lock their files, as an embedded engine's do ([defaults the server shares](#defaults-the-server-shares)). An engine option no variable sets, such as `MaxInMemoryStreamingState`, keeps its default ([limits and background work](#limits-and-background-work)).
+Every database opens with the engine's defaults apart from what the variables set and the scrub cadence: the server scrubs cold pages every minute, at most 512 pages at a time. Its databases read at a snapshot ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), share one snapshot history budget ([memory](#memory)) and lock their files ([data directory](operations.md#data-directory)). A limit no variable sets, such as the in-memory query state, keeps its default ([limits and background work](#limits-and-background-work)).
 
 The auth plugin's authentication bounds keep their defaults too: its attempt limits per source address and user name, its concurrency bound and its authentication deadline.
 
@@ -465,37 +465,13 @@ The standalone server runs the .NET server garbage collector with background col
 | `DOTNET_GCHeapCount` | Hexadecimal upper bound on the number of heaps. |
 | `DOTNET_GCHeapHardLimitPercent` | Hexadecimal share of physical or container memory the heap may commit. Inside a memory-limited container the default is 75%. |
 
-An embedded engine runs under the collector its application selects.
+## Memory and limits
 
-## Programmatic server host
-
-The standalone server and its image are the way to run a server. The types it is composed from are part of its executable and are not distributed, so no program of yours hosts a server. A server takes the settings the variables and arguments above set. An engine option none of them sets, such as `MaxInMemoryStreamingState`, keeps its default on the server, and an [embedded engine](#embedded-engine) sets it.
-
-## Embedded engine
-
-A .NET application keeps an embedded database in its own process with `MnemicDatabaseExtensions.OpenLocalAsync(path, configure)` of `Mnemic.Client.InProcess` ([embedded databases](Clients/DotNet/embedded.md)). Its overload that takes `EngineOptions` sets every option below, and options such as `WalArchiveUri`, `EncryptionKeyProvider`, the scrub cadence, secure delete and injected providers ([engine options](Clients/DotNet/embedded.md#engine-options)).
-
-The application owns the directory's permissions, the backup destinations, the shutdown, and the lifecycle of its keys and providers. An embedded engine leaves cold-page scrubbing off unless `ColdPageScrubInterval` turns it on.
-
-### Defaults the server shares
-
-An embedded engine opens with the defaults that every database of the standalone server opens with:
-
-| Option | Default | What it does |
-|---|---|---|
-| `SnapshotIsolation` | `true` | A transaction reads one snapshot from its `BEGIN` to its end, and a statement outside one reads one snapshot ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)). `false` gives each statement its own committed read. |
-| `MaxSnapshotHistoryBytes` | `0`: one budget for the process, the lower of 2 GiB and a tenth of the memory available to the process | The bytes of document history open snapshots retain. A commit that would cross the budget ends the oldest open snapshots, whose next read fails with [`SNAPSHOT_TOO_OLD`](MqlReference/errors.md#snapshot_too_old). A positive value gives the engine a budget of its own. The server's counterpart is `MNEMIC_SNAPSHOT_HISTORY_BYTES`. |
-| `AllowUnverifiedDatabaseFileLock` | `false` | Every open holds an exclusive lock on the `.lock` file beside the database file, so a second open fails with [`DATABASE_FILE_IN_USE`](MqlReference/errors.md#database_file_in_use). An open on a file system that cannot prove the lock fails with [`DATABASE_FILE_LOCK_UNVERIFIED`](MqlReference/errors.md#database_file_lock_unverified) unless this is `true`. The server's counterpart is `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK`. |
-
-The budget the process shares is read once per process, and a container's memory limit bounds it. Opening more databases does not multiply it.
-
-### Temporary files
-
-Sort, hash-join and index-build spill, and backup and archive scratch, live in one leased directory per process under the platform temporary directory: `Path.GetTempPath()`, which is `TMPDIR` on Linux and macOS, and `TMP` or `TEMP` on Windows. No `EngineOptions` setting selects a spill directory, so those variables are the only way an embedded application moves them. Point them at a volume sized for the largest sort or index build before the process starts.
+Every database the server opens caches its pages and bounds its statements by the rules below.
 
 ### Memory
 
-Page frames and decoded index nodes are cached in process memory. With `BufferPoolBytes` and `IndexNodeCacheBytes` left at `0`, every database of the process shares one storage-cache budget, split evenly between page frames and decoded nodes:
+Page frames and decoded index nodes are cached in process memory. With `MNEMIC_BUFFER_POOL_BYTES` left at `0`, every database of the server shares one storage-cache budget, split evenly between page frames and decoded nodes:
 
 ```text
 storage-cache budget = max(256 MiB, 50% of (available memory − 1 GiB))
@@ -505,31 +481,33 @@ The available memory is the runtime's, which honours a container's memory limit.
 
 - A database that warms after the others filled the page-frame budget still grows to its fair share of it: the budget divided among the active databases, those that asked for a frame within the last second.
 - Meanwhile a background pass takes cold, clean frames back from the databases above their share.
-- A positive `BufferPoolBytes` gives the database a pool of its own of that capacity, and a node budget of its own as large, never below 64 MiB, unless `IndexNodeCacheBytes` sets one.
+- A positive `MNEMIC_BUFFER_POOL_BYTES` gives each database a pool of its own of that capacity, and a node budget of its own as large, never below 64 MiB.
 
-When `NodeCacheLoadCount` in `[Mnemic].[Metrics]` climbs with the write rate, the indexes' working set has outgrown the node budget. Set `IndexNodeCacheBytes` to give the database a node budget of its own. Beside a pool of the database's own, raise `BufferPoolBytes` instead, which raises both. Setting `BufferPoolBytes` on a database whose pool is automatic replaces both shared budgets with ones of its own of that size.
+When `NodeCacheLoadCount` in `[Mnemic].[Metrics]` climbs with the write rate, the indexes' working set has outgrown the node budget. Set `MNEMIC_BUFFER_POOL_BYTES`, or raise it, to give each database a pool and a node budget of their own of that size.
+
+The snapshot history budget, `MNEMIC_SNAPSHOT_HISTORY_BYTES`, is one budget for the whole server. A container's memory limit bounds its default, and opening more databases does not multiply it.
 
 ### Limits and background work
 
-These options bound what a statement holds and waits for, and how often expired rows are deleted. Every database of the standalone server keeps their defaults:
+These limits bound what a statement holds and waits for, and how often expired rows are deleted. Every database of the standalone server runs with them, and no setting changes them:
 
-| Option | Default | What it bounds |
+| Limit | Value | What it bounds |
 |---|---|---|
-| `MaxInMemoryStreamingState` | 64 MiB | The query state a statement keeps in memory before it spills or is refused, such as a hash join's build side, a window's partition or a covered range's candidates. A covered range past it fails with [`COVERED_STATE_LIMIT`](MqlReference/errors.md#covered_state_limit), and an online index build that tracks more changes fails with [`ONLINE_BUILD_CAPACITY_EXCEEDED`](MqlReference/errors.md#online_build_capacity_exceeded). |
-| `ExpirySweepInterval` | 1 s | How often the engine deletes the rows an expiry index has expired. `null` turns the automatic deletion off. |
-| `LockAcquireTimeoutMs` | 30,000 ms | How long an operation waits for a lock before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
-| `MigrationDrainTimeoutMs` | 30,000 ms | How long a migration, or another catalog change, waits for the statements already admitted to finish before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
+| In-memory query state, `MaxInMemoryStreamingState` in [`[Mnemic].[Capabilities]`](MqlReference/system-collections.md#mnemiccapabilities) | 64 MiB | The query state a statement keeps in memory before it spills or is refused, such as a hash join's build side, a window's partition or a covered range's candidates. A covered range past it fails with [`COVERED_STATE_LIMIT`](MqlReference/errors.md#covered_state_limit). An online index build that tracks more changes fails with [`ONLINE_BUILD_CAPACITY_EXCEEDED`](MqlReference/errors.md#online_build_capacity_exceeded). |
+| Expiry sweep | 1 s | How often the engine deletes the rows an expiry index has expired. |
+| Lock wait | 30,000 ms | How long an operation waits for a lock before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
+| Migration drain | 30,000 ms | How long a migration, or another catalog change, waits for the statements already admitted to finish before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
 
 ### Vector-index cache
 
-The optional Vamana vector-index plugin caches decoded adjacency pages in process memory, up to `VamanaPluginOptions.PageCacheBytes` for each database. Pass the options to `new VamanaVectorPlugin(options)`. Every vector index of the database shares those bytes, so a hot index takes the share a cold one leaves unused, and adding indexes adds no memory.
+The Vamana vector-index plugin the image ships caches decoded adjacency pages in process memory, up to [`MNEMIC_VAMANA_PAGE_CACHE_BYTES`](#data-directory-plugins-and-log) for each database. Every vector index of the database shares those bytes, so a hot index takes the share a cold one leaves unused, and adding indexes adds no memory.
 
 The default, `0`, takes:
 
 - 32 MiB beside an automatic buffer pool;
-- an eighth of the database's own buffer pool, `BufferPoolBytes / 8`, and at least 4 MiB.
+- an eighth of the database's own buffer pool, `MNEMIC_BUFFER_POOL_BYTES / 8`, and at least 4 MiB.
 
-The standalone server constructs the plugin itself and takes the budget from [`MNEMIC_VAMANA_PAGE_CACHE_BYTES`](#data-directory-plugins-and-log). An approximate search whose distinct page working set could exceed the cache declines to the exact path. The `mnemic.vector.ann.page_reads` and `mnemic.vector.ann.page_cache_hits` counters of the plugin's `Mnemic.Engine.Vector.Vamana` meter show how often searches miss the cache. The server's `/metrics` shows them as `mnemic_vector_ann_page_reads_total` and `mnemic_vector_ann_page_cache_hits_total` ([health and metrics](operations.md#health-and-metrics)).
+An approximate search whose distinct page working set could exceed the cache declines to the exact path. The server's `/metrics` shows how often searches miss the cache as `mnemic_vector_ann_page_reads_total` and `mnemic_vector_ann_page_cache_hits_total` ([health and metrics](operations.md#health-and-metrics)).
 
 ## See also
 
@@ -537,4 +515,3 @@ The standalone server constructs the plugin itself and takes the budget from [`M
 - [Security](security.md)
 - [Operations](operations.md)
 - [Troubleshooting](troubleshooting.md#server-exits-with-configuration-code-2)
-- [Embedded databases](Clients/DotNet/embedded.md)

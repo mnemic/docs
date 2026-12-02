@@ -424,7 +424,7 @@ COMMIT MIGRATION;
 - An absent or NULL object and an empty array hold no object to check, while the fields' nullability still applies.
 - CHECKs are stored in the catalog and survive a restart. `DROP COLLECTION` removes them with the collection.
 - A migration adds and drops the CHECKs of an existing collection, of its object fields and of a named type ([ADD CHECK and DROP CHECK](#add-and-drop-check-constraints)). While a CHECK names one of a field's subtypes, or reads a field only that subtype declares, [`ALTER FIELD ... DROP SUBTYPE`](#alter-field--add-subtype-and-drop-subtype) of it is [`INVALID_DEFINITION`](errors.md#invalid_definition).
-- A stored CHECK that cannot be read is a structural corruption, `CHECK_EXPRESSION_INVALID`, and never reads as NULL. It stops the database before its first statement, and one that an embedded engine loads later fails the first statement that uses it and quarantines the catalog ([engine health](health.md)).
+- A stored CHECK that cannot be read is a structural corruption, `CHECK_EXPRESSION_INVALID`, and never reads as NULL. It stops the database before its first statement and quarantines the catalog ([engine health](health.md)).
 
 ### References
 
@@ -738,7 +738,6 @@ A `<path>` names a top-level field (`[Phone]`), a field of an object (`[Dimensio
 - A database runs one migration at a time ([concurrent migrations](migrations.md#concurrent-migrations)). When an online index build changes what a migration depends on before the migration commits, `COMMIT MIGRATION` rolls it back with the transient [`MIGRATION_CONFLICT`](errors.md#migration_conflict). Run the migration again.
 - The actions that rewrite documents (`ADD FIELD`, `DROP FIELD`, `MOVE FIELD`, `SET TYPE`, `ADD SUBTYPE` with fields, `ADD SUBTYPE ... FOR EXISTING DOCUMENTS`, `RENAME SUBTYPE`, `DROP SUBTYPE`, `SET EXTENDS`, `DROP EXTENDS`) read the migration's earlier writes and rows it appended. They may follow DML or an earlier rewrite of the same collection in one migration ([multi-step migration](migrations.md#multi-step-migration)).
 - Once a migration changes a field or a subtype that queries see, it owns the collection's schema, documents and indexes until it commits or rolls back. Its own later statements read the new schema, while other writers retry after it settles and other readers see the committed one. Changes to other collections stay concurrent.
-- An embedded .NET engine can also change a schema through its own API, outside a migration, by the rules of [its engine options](../Clients/DotNet/embedded.md#engine-options).
 - A numeric default reads by MQL's invariant spelling, so the ASCII `-` in `DEFAULT -1` means the same whatever the server's culture.
 
 ### ADD FIELD
@@ -1918,7 +1917,7 @@ A compound array index keeps its ordered key list through subtype changes. A pat
 
 ### Structured computed results preserve the complete field shape
 
-A computed `OBJECT`, `ARRAY` or `VECTOR(n)` keeps its declared shape in every arm of its expression ([computed columns](#computed-columns)). A host that replaces a built-in function cannot change that shape, and a virtual field it breaks fails its reads without quarantining the rest of the schema.
+A computed `OBJECT`, `ARRAY` or `VECTOR(n)` keeps its declared shape in every arm of its expression ([computed columns](#computed-columns)). A plugin that replaces a built-in function cannot change that shape, and a virtual field it breaks fails its reads without quarantining the rest of the schema.
 
 <a id="pitfall-virtual-computed-fields-require-read-time-evaluation-stored-fields-can-use-indexes"></a>
 <a id="virtual-computed-fields-require-read-time-evaluation-stored-fields-can-use-indexes"></a>

@@ -874,7 +874,7 @@ A request can ask for the total count beside the rows ([request options](connect
 
 - A derived source's own count does not carry across the outer query: the outer request counts its own rows, and a request that asks for no count gets no `TotalCount`. The count is absent or a non-negative number, and the wire writes an absent count as `-1` ([ResultEnd](../Protocol/requests.md#resultend)).
 - A count over a stored collection reads the whole filtered input before paging, also when the query has no `WHERE`.
-- The count and the rows come from one read. Every engine reads a statement at one snapshot by default, so a commit that lands while the count runs changes neither ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)). On an engine whose host turns snapshots off, a counted read reads every matching row in one pass before it returns the first, so the count and the rows still agree.
+- The count and the rows come from one read. A statement reads at one snapshot, so a commit that lands while the count runs changes neither ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 - A `WITH` statement reports the count its main query reports on its own, over recursive CTEs too: a query counts before its `SKIP` and `LIMIT`, a [set operation](#set-operations--union--intersect--except) before its trailing `SKIP` and `LIMIT`, and a nested `WITH` statement as its own main query counts.
 - A derived table's own `SKIP` and `LIMIT` are inside the relation: `FROM (… UNION ALL … LIMIT 2) [d]` counts the two rows `[d]` holds, before the outer query's own `SKIP` and `LIMIT`.
 
@@ -1061,7 +1061,7 @@ Arithmetic between two integers of any width yields `INT64`: `INT8 + INT8` is an
 
 ### Metadata
 
-- `[Meta].[Sealed]` is a non-null BOOL wherever other row metadata works: filtering, projection, ordering, grouping, joins, polymorphic envelopes and counts. On a temporal read it is the document's seal state at the read's snapshot, which every engine takes by default ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), not a property of the version the read selects.
+- `[Meta].[Sealed]` is a non-null BOOL wherever other row metadata works: filtering, projection, ordering, grouping, joins, polymorphic envelopes and counts. On a temporal read it is the document's seal state at the read's snapshot ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), not a property of the version the read selects.
 - Its comparisons read the BOOL text forms, `'true'` and `'false'` in any case and `'1'` and `'0'`, with the same result from a literal and a bound value, also when they choose a write's targets.
 - A wildcard over a CTE, derived query or plain view selects its declared fields, without the `Meta` object it carries for explicit references, also for a bare `SELECT *`. Select metadata explicitly, best under an alias when you store its value. A wildcard over a stored collection keeps its `Meta` column.
 
@@ -1244,7 +1244,7 @@ Returns:
 - A set operation can be a CTE's definition, a `WITH` statement's main query, a nested query or a view's body, and an APPLY body reads one as its derived `FROM` relation ([CROSS APPLY](joins.md#cross-apply)).
 - Both sides return the same number of columns, or the statement fails with [`ARITY_MISMATCH`](errors.md#arity_mismatch), and each pair of columns has one value layout, or it fails with [`TYPE_MISMATCH`](errors.md#type_mismatch) naming the first position that differs.
 - Scalar columns may differ in name, role and nullability, so a primary key combines with an ordinary field of its type. The result takes the left column's name, is nullable when either column is, and keeps a primary-key role only when every branch's column is a primary key.
-- Both branches read the statement's one snapshot, which every engine takes by default ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)): a commit that lands after the left branch starts cannot make the right branch see a newer state. Temporal versions resolve at that snapshot before valid-time filtering, and the whole result, including a lazy `UNION ALL`, is produced before the snapshot is released.
+- Both branches read the statement's one snapshot ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)): a commit that lands after the left branch starts cannot make the right branch see a newer state. Temporal versions resolve at that snapshot before valid-time filtering, and the whole result, including a lazy `UNION ALL`, is produced before the snapshot is released.
 
 A result column holds one reference target, so a column that references a collection combines only with a column that references the same collection. `[Shop].[Lines].[Sku]` references `[Shop].[Products]`, so it does not combine with `[Shop].[Products].[Sku]` itself:
 
@@ -1313,7 +1313,7 @@ Returns:
 - `SKIP` takes a non-negative integer and `LIMIT` a positive one, as for a query ([SKIP and LIMIT](#skip-and-limit)). An empty outer input skips no check of a nested set operation's ordering or paging values, and a view checks its ordering when it is stored, while its paging values are inputs of each run.
 - Paging without an order streams in the operator's own order and stops once `LIMIT` is reached. A combined `ORDER BY` reads every combined row before paging, and spills to disk past the 64 MiB a statement keeps in memory ([limits](../configuration.md#limits-and-background-work)), reporting the bytes in `SpilledBytes`.
 - `INTERSECT ALL` and `EXCEPT ALL` keep their occurrence counts within the same bound and spill the rest, independently of the server's query-admission budget ([`MNEMIC_ADMISSION_MAX_BYTES`](../configuration.md#memory-settings)).
-- A request's total count is the combined row count after the operator's `ALL`, distinct or occurrence rule and before the trailing `SKIP` and `LIMIT`, also as a `WITH` statement's main query ([total count](#total-count)). The combined result is kept, spilling as it grows, so only the requested page is returned and the count is exact, over TCP and in process.
+- A request's total count is the combined row count after the operator's `ALL`, distinct or occurrence rule and before the trailing `SKIP` and `LIMIT`, also as a `WITH` statement's main query ([total count](#total-count)). The combined result is kept, spilling as it grows, so only the requested page is returned and the count is exact.
 - `EXPLAIN` shows a set operation as `Concatenation` for `UNION ALL` and `HashSetOperation` for the others, with both branches' plans below it and a `Sort` above it for a combined `ORDER BY` ([EXPLAIN](explain.md)). The combined rows claim no source index or early exit, and `EXPLAIN ANALYZE` runs the whole operator to count its rows.
 - A recursive CTE's seed and member are described with [CTEs](cte.md#recursive-cte).
 

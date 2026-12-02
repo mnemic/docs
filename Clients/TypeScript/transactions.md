@@ -41,7 +41,7 @@ The order and its 1 line committed together.
 
 The client sends `COMMIT` once the function returned and every statement it started succeeded. When the function throws, or any of its statements failed on the server, even one the function caught, the client sends `ROLLBACK`. Nothing the function wrote commits, and the client throws what the function threw, or, when it threw nothing, the first statement's failure.
 
-A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `transaction` runs again.
+A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `transaction` runs again.
 
 ### Details
 
@@ -106,7 +106,7 @@ Reserved one mouse.
 ### Details
 
 - The first wait is a random time from zero up to `initialDelay` milliseconds, 20 by default. The ceiling doubles with each attempt, to at most `maxDelay`, 1,000 by default. After `maxAttempts` attempts, 5 by default, the client throws the last failure. `retry: false` runs the function once.
-- `isolation` is `snapshot`, `SNAPSHOT`, the default on every engine, which `BEGIN TRANSACTION` gives when no isolation is named ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), or `serializable`. A serializable transaction's `COMMIT` can also fail with a `Conflict` that a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
+- `isolation` is `snapshot`, `SNAPSHOT`, the default, which `BEGIN TRANSACTION` gives when no isolation is named ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), or `serializable`. A serializable transaction's `COMMIT` can also fail with a `Conflict` that a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
 - `isRetryableError` tells whether a failure is of a class the client retries: `Transient`, `Conflict` or `ResourcePressure`.
 - When the function threw an error, that error is what the client throws once it stops.
 - On a client, the transaction runs on one leased connection, which it keeps between attempts until the connection ends.

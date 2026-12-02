@@ -61,7 +61,7 @@ The client sends `BEGIN TRANSACTION` and calls the function with the `Transactio
 
 A statement that failed inside the transaction rolls it back too, even when the function caught its exception, since the server's transaction can then only roll back ([pipelining and transactions](../../Protocol/requests.md#pipelining-and-transactions)). Its failure is then what `runTransaction` throws, or it is suppressed in what the function threw when the function threw another exception.
 
-A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `runTransaction` runs again.
+A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `runTransaction` runs again.
 
 ## When transactions collide
 

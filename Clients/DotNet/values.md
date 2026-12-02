@@ -136,7 +136,7 @@ CMP-1102: 3 units
 ELE-2001: 2 units
 ```
 
-Each value binds the MQL type its .NET type names, in process and over TCP:
+Each value binds the MQL type its .NET type names:
 
 | .NET type | Parameter |
 |---|---|

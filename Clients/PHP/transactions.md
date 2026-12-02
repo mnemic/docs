@@ -78,7 +78,7 @@ Placed an order of 1 line
 
 The client sends `BEGIN TRANSACTION`, calls your function with the `Transaction` once the server answered, and sends `COMMIT` once the function returned and every statement it sent succeeded. When the function throws, or one of its statements failed, the client sends `ROLLBACK` instead and throws the failure. `runTransaction` returns what the function returned, and the rows of a query the function left unread stay readable after it returned.
 
-A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `ConflictException` that `runTransaction` runs again.
+A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `ConflictException` that `runTransaction` runs again.
 
 ## When transactions collide
 

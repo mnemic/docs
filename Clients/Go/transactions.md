@@ -86,7 +86,7 @@ The server gives each order a new `[Id]`, which `RETURNING` hands back, and the 
 
 A statement that failed inside the transaction rolls it back too, even when the function handled its error, since the server's transaction cannot commit after it ([pipelining and transactions](../../Protocol/requests.md#pipelining-and-transactions)).
 
-A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `RunTx` runs again.
+A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `RunTx` runs again.
 
 ## When transactions collide
 
@@ -190,7 +190,7 @@ reserved: true
 
 `TxOptions` takes the transaction's `Isolation` and its `Retry` policy:
 
-- `Isolation` is `mnemic.IsolationSnapshot`, `SNAPSHOT`, the default on every engine ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), or `mnemic.IsolationSerializable`, whose `COMMIT` can also fail with a `Conflict` that a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). `mnemic.IsolationDefault`, the zero value, names none, and the transaction runs at SNAPSHOT.
+- `Isolation` is `mnemic.IsolationSnapshot`, `SNAPSHOT`, the default ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), or `mnemic.IsolationSerializable`, whose `COMMIT` can also fail with a `Conflict` that a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). `mnemic.IsolationDefault`, the zero value, names none, and the transaction runs at SNAPSHOT.
 - A `RetryPolicy` waits a random time up to `InitialDelay`, 20 ms by default, after the first failed attempt. The ceiling doubles after each attempt, up to `MaxDelay`, 1 s by default. The wait ends early when the context does.
 - `MaxAttempts`, 5 by default, counts the first run, so `MaxAttempts: 1` runs the function once.
 

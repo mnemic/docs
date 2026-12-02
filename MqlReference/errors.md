@@ -32,7 +32,7 @@ Each client raises the error with its class and its code: [.NET](../Clients/DotN
 - A statement that fails inside an explicit transaction leaves the transaction abort-only, so every later statement fails with [`TX_ABORTED`](#tx_aborted) until `ROLLBACK` ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). A statement that fails inside a migration ends the migration ([migrations](migrations.md#a-failed-statement-ends-the-migration)).
 - `EXPLAIN` fails with the code that running the statement would fail with.
 - A failure that depends on the rows read, such as an overflow, a division by zero, a failed cast or a scalar subquery that returns two rows, has the same code whether it ends the statement or arrives while rows stream. `TRY(<expression>)` turns an expression's failure into NULL ([TRY](functions.md#cast-try_cast-and-try)).
-- An embedded .NET host gets the same class and code, with the exception the failure began with ([where a fault began](health.md#where-a-fault-began)). A statement such a host builds in code follows the rules of its text and fails with the same codes. A remote client receives the class, the code and the message, and no stack trace.
+- A client receives the class, the code and the message, and no stack trace ([where a fault began](health.md#where-a-fault-began)).
 
 ### Multi-row INSERT refusals name their row
 
@@ -70,7 +70,7 @@ The class decides it. A transaction function, which each client offers, runs the
 |---|---|---|
 | `User` | Fix the statement, its parameters, the session's state or the request. The same statement fails the same way. | No |
 | `Validation` | Provide the key, the anchor or the protection the message names. | No |
-| `Conflict` | Run the whole transaction again. A new attempt reads a new snapshot, as every engine's transactions do by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | Yes |
+| `Conflict` | Run the whole transaction again. A new attempt reads a new snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). | Yes |
 | `Transient` | Wait a moment and run the statement again, or the whole transaction it ran in. | Yes |
 | `ResourcePressure` | Wait for the load to drop and run it again, or make it need less memory. | Yes |
 | `Cancellation` | Decide yourself: you, a timeout, an operator or the server stopped the statement. Run it again if you still want its result. | No |
@@ -308,9 +308,9 @@ Message, for example: `The database file '/data/shop.mnemic' is already open, in
 
 On Windows, another program can keep the lock file open: `The database file '<file>' cannot be opened while another program, such as a virus scanner, keeps its lock file '<file>.lock' open. Open it again once that program lets go of the file.`
 
-An open, by an embedded program or by a server, names a database file that another open holds. Every open holds an exclusive lock on the `.lock` file beside the database file until it closes, and the operating system releases the lock of a process that ends. Nothing is opened or changed.
+An open names a database file that another open holds. Every open holds an exclusive lock on the `.lock` file beside the database file until it closes, and the operating system releases the lock of a process that ends. Nothing is opened or changed.
 
-To fix it, close the other open, or share its engine, or open the file again once the other program lets go of its `.lock` file ([troubleshooting](../troubleshooting.md#an-open-fails-with-database_file_in_use)). Not retryable while the other open holds the file. SQLSTATE `55006`.
+To fix it, close the other open, or open the file again once the other program lets go of its `.lock` file ([troubleshooting](../troubleshooting.md#an-open-fails-with-database_file_in_use)). Not retryable while the other open holds the file. SQLSTATE `55006`.
 
 ### `DATABASE_FILE_LOCK_UNVERIFIED`
 
@@ -318,7 +318,7 @@ Message: `The database file '/data/shop.mnemic' is on a file system whose file l
 
 The database file lies on a file system that does not enforce file locks, so the open cannot prove that no other process holds the file.
 
-To fix it, keep the database on a volume with working file locks. An embedded host can set `AllowUnverifiedDatabaseFileLock`, and a server `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK`, to open it without that protection ([configuration](../configuration.md#embedded-engine)). Not retryable. No SQLSTATE analogue.
+To fix it, keep the database on a volume with working file locks. A server started with `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK=true` opens it without that protection ([configuration](../configuration.md#data-directory-plugins-and-log)). Not retryable. No SQLSTATE analogue.
 
 ### `DEPENDENT_OBJECTS_EXIST`
 
@@ -338,7 +338,7 @@ To fix it, drop or change the dependent first, in the same migration. Not retrya
 
 Message: `Document not found in collection '<collection>'.`
 
-An embedded .NET host's write by key, such as a replace or a delete of one document, names a key no document has. An MQL statement that matches no row changes nothing and reports 0 rows instead.
+A write that needs an existing document names a key no document has. An MQL statement that matches no row changes nothing and reports 0 rows instead.
 
 To fix it, insert the document, or write it with an upsert ([.NET documents](../Clients/DotNet/documents.md)). Not retryable. SQLSTATE `02000`.
 
@@ -346,7 +346,7 @@ To fix it, insert the document, or write it with an upsert ([.NET documents](../
 
 Message, for example: `Invalid document payload for collection '[Shop].[Customers]': NOT NULL field row.Email has no value.`
 
-A document does not fit its collection's schema. An embedded .NET host's write sends a malformed value or a key that differs from the document's, or a schema change would leave a stored version without a value for a `NOT NULL` field:
+A document does not fit its collection's schema, or a schema change would leave a stored version without a value for a `NOT NULL` field:
 
 - `ALTER FIELD … SET NOT NULL` over a missing value;
 - a `NOT NULL` field without a default, which `ADD SUBTYPE` gives a subtype that has documents, `FOR EXISTING DOCUMENTS` gives the documents a collection holds, or `SET EXTENDS` inherits.
@@ -416,7 +416,7 @@ To fix it, unset `MNEMIC_STORAGE_KEY_FILE` for this data directory, or start the
 
 Message: `The <current or retained> encryption key has an empty identifier.`
 
-An embedded host's storage key has the nil UUID, `00000000-0000-0000-0000-000000000000`, as its id. A server's key file refuses that id when the server starts, naming the file and its line ([key files](../configuration.md#key-files)).
+A storage key has the nil UUID, `00000000-0000-0000-0000-000000000000`, as its id. The server's key file refuses that id when the server starts, naming the file and its line ([key files](../configuration.md#key-files)), so a server never meets this code.
 
 To fix it, give the key a stable, non-empty id. Not retryable. No SQLSTATE analogue.
 
@@ -424,15 +424,15 @@ To fix it, give the key a stable, non-empty id. Not retryable. No SQLSTATE analo
 
 Message: `The key provider returned identifier '<id>' while resolving '<id>'.`
 
-An embedded host's key provider returns a key under another id than the one asked for. The engine refuses the key rather than decrypt under a key it cannot name.
+A storage key comes back under another id than the one asked for. The engine refuses the key rather than decrypt under a key it cannot name. The server's key file names each key by its own id ([key files](../configuration.md#key-files)), so a server never meets this code.
 
-To fix it, make the provider return the key whose id it is given. Not retryable. No SQLSTATE analogue.
+To fix it, give each key the id it was written under. Not retryable. No SQLSTATE analogue.
 
 ### `ENCRYPTION_KEY_MISSING`
 
 Messages include `Encryption key '<id>' is required by durable storage but was not provisioned.` and, at a server's start, `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE lists no key the databases of the data directory '/data' were encrypted under (ENCRYPTION_KEY_MISSING): they need the key '<id>'.`
 
-A page, a WAL frame or a backup is encrypted under a key the storage key file, or an embedded host's key provider, does not list, such as after a rotation dropped the old key too early. Nothing is decrypted or replayed:
+A page, a WAL frame or a backup is encrypted under a key the storage key file does not list, such as after a rotation dropped the old key too early. Nothing is decrypted or replayed:
 
 - A key the server's own database needs stops the server at its start with exit code `2`.
 - A key one user database needs leaves that database closed, logged at the start, while the server serves the others. Every connect to it fails with this code.
@@ -452,9 +452,9 @@ To fix it, set `MNEMIC_STORAGE_KEY_FILE` to the key file the databases were encr
 
 Message: `The <current or retained> encryption key must contain exactly 32 bytes.`
 
-An embedded host's storage key is not exactly 32 bytes, the size AES-256 takes. The database stays closed.
+A storage key is not exactly 32 bytes, the size AES-256 takes. The database stays closed. The server's key file refuses such a key when the server starts, so a server never meets this code.
 
-To fix it, provide a key of 32 random bytes. A server's key file holds each key as the base64 of 32 bytes ([key files](../configuration.md#key-files)). Not retryable. SQLSTATE `22023`.
+To fix it, provide a key of 32 random bytes. The server's key file holds each key as the base64 of 32 bytes ([key files](../configuration.md#key-files)). Not retryable. SQLSTATE `22023`.
 
 ### `ENGINE_READ_ONLY`
 
@@ -796,7 +796,7 @@ To fix it, `ROLLBACK`. Whether running the transaction again can succeed is the 
 
 Message: `Transaction already completed.`
 
-An embedded .NET host commits, rolls back or writes through a transaction that is over, such as a second `COMMIT`, or one that lost a race to another completer. On a connection, a second `COMMIT` fails with [`INVALID_TRANSACTION_STATE`](#invalid_transaction_state).
+A commit, a rollback or a write reaches a transaction that is already over, such as one that lost a race to another completer. A second `COMMIT` on a connection fails with [`INVALID_TRANSACTION_STATE`](#invalid_transaction_state) instead.
 
 To fix it, complete each transaction once ([.NET transactions](../Clients/DotNet/transactions.md)). Not retryable. SQLSTATE class `25`.
 
@@ -960,13 +960,13 @@ To fix it, apply the clause to a relation of the kind it takes, such as a tempor
 
 ## Conflict
 
-A `Conflict` error means another transaction's commit, or the engine's budget for old versions, made this transaction's work invalid. Run the whole transaction again: a new attempt reads a new snapshot, the default on every engine ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), and a transaction function does it for you ([isolation levels](transactions.md#isolation-levels)).
+A `Conflict` error means another transaction's commit, or the engine's budget for old versions, made this transaction's work invalid. Run the whole transaction again: a new attempt reads a new snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), and a transaction function does it for you ([isolation levels](transactions.md#isolation-levels)).
 
 ### `SNAPSHOT_SCHEMA_CHANGED`
 
 Message: `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.`
 
-A transaction reads a collection whose schema a migration published after the transaction began. A snapshot, which every engine's transactions read by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), holds data, not schema, so the read fails rather than mix two schemas ([schema changes](transactions.md#schema-changes)).
+A transaction reads a collection whose schema a migration published after the transaction began. A transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)) holds data, not schema, so the read fails rather than mix two schemas ([schema changes](transactions.md#schema-changes)).
 
 To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
 
@@ -974,7 +974,7 @@ To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
 
 Message: `The snapshot at commit sequence <n> is too old: a later commit needed the history it held to stay within the snapshot history budget, so its reads can no longer see the state they began from. Retry the transaction; a new one reads a new snapshot.`
 
-A transaction's read fails because later commits needed the old versions its snapshot held, the snapshot every engine's transactions read by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). A commit that would take the kept history past its budget ends the oldest open snapshots and frees what only they could read. The writer commits, and the ended snapshot's next read fails. The budget is one for every database of a server, `MNEMIC_SNAPSHOT_HISTORY_BYTES` ([the history budget](transactions.md#the-history-budget)).
+A transaction's read fails because later commits needed the old versions its snapshot held ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). A commit that would take the kept history past its budget ends the oldest open snapshots and frees what only they could read. The writer commits, and the ended snapshot's next read fails. The budget is one for every database of a server, `MNEMIC_SNAPSHOT_HISTORY_BYTES` ([the history budget](transactions.md#the-history-budget)).
 
 To fix it, run the whole transaction again. When it happens often, keep transactions short, or raise the budget ([configuration](../configuration.md#memory-settings)). Retryable. SQLSTATE `72000`.
 
@@ -982,7 +982,7 @@ To fix it, run the whole transaction again. When it happens often, keep transact
 
 Messages include `Write conflict on page <n>: transaction <n> (<transaction>) conflicts with <n> (<transaction>).`, `A commit after this transaction's snapshot removed the row of '[Shop].[Products]' it writes; retry the transaction.` and `A streaming index read of '[Shop].[Products]' could not follow a concurrent commit's index changes; retry the query.`
 
-Another transaction wrote the same document first: it holds the document's pages, it committed a change to the document after this transaction's snapshot, or it inserted the key an upsert's conflict target names after the snapshot. A trigger body's write is its transaction's write and meets the rule too. Maintaining an incremental view meets the same rule: a recomputation from rows a commit after the snapshot changed fails, and so does a write to the source of a view that recomputes its whole query while another open transaction maintains that view. The first writer wins, and this transaction's write fails ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). On an engine with snapshot reads turned off ([embedded engines](transactions.md#embedded-engines)), a query that reads its rows through an index fails so too when a `DEFRAGMENT` or `SHRINK` moves a row it has still to read ([DEFRAGMENT](maintenance.md#defragment)). Run the query again.
+Another transaction wrote the same document first: it holds the document's pages, it committed a change to the document after this transaction's snapshot, or it inserted the key an upsert's conflict target names after the snapshot. A trigger body's write is its transaction's write and meets the rule too. Maintaining an incremental view meets the same rule: a recomputation from rows a commit after the snapshot changed fails, and so does a write to the source of a view that recomputes its whole query while another open transaction maintains that view. The first writer wins, and this transaction's write fails ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 
 To fix it, run the whole transaction again, which reads the committed change. Retryable. SQLSTATE `40001`.
 
@@ -1114,7 +1114,7 @@ To fix it, restore the archive's health, then run the backup again. Retryable. N
 
 Message, for example: `WAL archive immutable segment publication exceeded its 00:00:30 timeout; the engine revoked the writer lease it carried, and the next publication acquires the lease again.`
 
-An operation on the WAL archive ran past the archive operation timeout, 30 seconds, which an embedded engine sets as `WalArchiveOperationTimeout`: its open, the acquisition of its writer lease, a publication or a read back. The archive's storage did not answer in time, such as a network share that stalled. The engine revoked the lease the operation carried, so the operation publishes nothing if it completes late, and the archive reads `Degraded` until a publication succeeds ([monitor the archive](../wal-archiving-pitr.md#monitor-the-archive)).
+An operation on the WAL archive ran past the archive operation timeout, 30 seconds: its open, the acquisition of its writer lease, a publication or a read back. The archive's storage did not answer in time, such as a network share that stalled. The engine revoked the lease the operation carried, so the operation publishes nothing if it completes late, and the archive reads `Degraded` until a publication succeeds ([monitor the archive](../wal-archiving-pitr.md#monitor-the-archive)).
 
 To fix it, restore the storage's health, then run the statement again, such as `ARCHIVE WAL`, or open the database again. Retryable. No SQLSTATE analogue.
 
@@ -1168,7 +1168,7 @@ Message: `Covered range preparation for '<collection>' index '<index>' exceeds i
 
 A range read that an index answers from its own copies of fields needed more memory than the statement's state budget. The statement is refused before it holds more.
 
-To fix it, narrow the range or add `LIMIT`. The budget is the engine option `MaxInMemoryStreamingState`, 64 MiB by default, which an embedded engine or a programmatic server host can raise. Every database of the standalone server keeps the default ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `53200`.
+To fix it, narrow the range or add `LIMIT`. The budget is the in-memory query state limit, 64 MiB, which no setting of the server changes ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `53200`.
 
 ### `LOG_FILE_RESUMED`
 
@@ -1200,7 +1200,7 @@ Message: `Online-build reconciliation capacity of <n> distinct pointers was exce
 
 An online index build tracked more concurrent changes than its budget holds, so it cannot publish, and the write that crossed the budget can fail ([online builds](indexes.md#online-builds)).
 
-To fix it, build the index again when fewer writes run, or build it in a migration. An embedded engine or a programmatic server host can also raise `MaxInMemoryStreamingState`, which the standalone server keeps at its default ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `53000`.
+To fix it, build the index again when fewer writes run, or build it in a migration. The budget, 64 MiB, is one no setting of the server changes ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `53000`.
 
 ### `REQUEST_QUEUE_FULL`
 
@@ -1267,7 +1267,7 @@ Message, for example: `Invalid server configuration: MNEMIC_ARCHIVE_KEY_FILE is 
 
 The server cannot verify, or may not accept, the protection a backup, a plugin snapshot or the WAL archive records:
 
-- A server started without `MNEMIC_ARCHIVE_KEY_FILE`, and an embedded engine without an archive key, refuse a sealed backup, naming the key and the algorithm it was sealed under. The standalone server's answer also names the variable, whichever statement meets the sealed backup, as in `The backup '<file>' is sealed under the archive key '<key id>' with AES-256-GCM-HKDF-CHUNKED-v1, and MNEMIC_ARCHIVE_KEY_FILE is not set, so the server has no archive key to open it. Set MNEMIC_ARCHIVE_KEY_FILE to a key file that lists that key, and start the server again.`
+- A server started without `MNEMIC_ARCHIVE_KEY_FILE` refuses a sealed backup, naming the key and the algorithm it was sealed under. Its answer also names the variable, whichever statement meets the sealed backup, as in `The backup '<file>' is sealed under the archive key '<key id>' with AES-256-GCM-HKDF-CHUNKED-v1, and MNEMIC_ARCHIVE_KEY_FILE is not set, so the server has no archive key to open it. Set MNEMIC_ARCHIVE_KEY_FILE to a key file that lists that key, and start the server again.`
 - A server started with an archive key refuses history written without one, and a point-in-time base protected only by a digest, which anyone who can write the archive or the backups can compute again. Such an object is refused as a downgrade.
 - A server whose WAL archive does not fit its archive key setting exits at its start with code `2`, naming the variable and the code.
 
@@ -1380,7 +1380,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="catalog_spill_stale_reference"></a>`CATALOG_SPILL_STALE_REFERENCE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_spill_truncated"></a>`CATALOG_SPILL_TRUNCATED` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_transaction_overlay_mismatch"></a>`CATALOG_TRANSACTION_OVERLAY_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
-| <a id="check_expression_invalid"></a>`CHECK_EXPRESSION_INVALID` | StructuralCorruption | A stored `CHECK` cannot be read. The engine checks every stored `CHECK` before a database's first statement, so such a `CHECK` fails that statement, even a read, and quarantines the catalog. One that an embedded engine loads later fails the first statement that reads it the same way: an `ALTER` of the collection's fields, a `DROP CHECK` or a write it validates. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
+| <a id="check_expression_invalid"></a>`CHECK_EXPRESSION_INVALID` | StructuralCorruption | A stored `CHECK` cannot be read. The engine checks every stored `CHECK` before a database's first statement, so such a `CHECK` fails that statement, even a read, and quarantines the catalog. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
 | <a id="check_registry_drop_owner_missing"></a>`CHECK_REGISTRY_DROP_OWNER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="check_registry_owner_identity_unavailable"></a>`CHECK_REGISTRY_OWNER_IDENTITY_UNAVAILABLE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="check_registry_scope_duplicate"></a>`CHECK_REGISTRY_SCOPE_DUPLICATE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1395,7 +1395,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="commit_sequence_exhausted"></a>`COMMIT_SEQUENCE_EXHAUSTED` | ContractViolation | The database used up its commit sequence, so it takes no more commits, and reads go on. Load its data into a new database, and report it. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="commit_transient_after_marker"></a>`COMMIT_TRANSIENT_AFTER_MARKER` | ContractViolation | A lock timeout or contention arrived after the commit was recorded. The commit is durable: do not run it again. Reopen the database, whose recovery finishes it. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="compound_key_corrupt"></a>`COMPOUND_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
-| <a id="computed_expression_invalid"></a>`COMPUTED_EXPRESSION_INVALID` | StructuralCorruption | A stored computed field's expression cannot be read. The engine checks every stored expression before a database's first statement, so such an expression fails that statement, even a read, and quarantines the catalog. One that an embedded engine loads later fails the first statement that reads it the same way: an `ALTER` of the collection's fields or a read of the collection. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
+| <a id="computed_expression_invalid"></a>`COMPUTED_EXPRESSION_INVALID` | StructuralCorruption | A stored computed field's expression cannot be read. The engine checks every stored expression before a database's first statement, so such an expression fails that statement, even a read, and quarantines the catalog. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
 | <a id="connection_terminal_failure"></a>`CONNECTION_TERMINAL_FAILURE` | Internal | A connection ended on a failure that stops the process, such as running out of memory, and the server stops. Give it more memory, and start it again. | [Server log](../configuration.md#standalone-server-log) |
 | <a id="covered_blob_corrupt"></a>`COVERED_BLOB_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="covered_compound_key_corrupt"></a>`COVERED_COMPOUND_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |

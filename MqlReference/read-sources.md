@@ -148,7 +148,7 @@ Over the sample database, each statement below reports these reads and entries. 
 
 ## Reading them
 
-The sources travel in the result schema frame, once per result and before the first row, behind a collection flag only a result carries ([result schema](../Protocol/result-schema.md#read-sources)). A result without them sends the schema frame it sends when they are not asked for. A client hands them to the application with the result's schema, before its first row, in process and over TCP.
+The sources travel in the result schema frame, once per result and before the first row, behind a collection flag only a result carries ([result schema](../Protocol/result-schema.md#read-sources)). A result without them sends the schema frame it sends when they are not asked for. A client hands them to the application with the result's schema, before its first row.
 
 They say where values were read, which is not the named type or enum identity a result column keeps for a composite or enum field ([composite types](composite-types.md)).
 

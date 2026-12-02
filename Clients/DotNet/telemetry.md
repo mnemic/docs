@@ -136,11 +136,7 @@ SET STATEMENT TIMEOUT '30s'
 ...
 ```
 
-An embedded database takes the same option from `OpenLocalAsync`. A value the client sends as a parameter, as every typed operation and LINQ query sends the values it carries, is never in the text.
-
-## An embedded database
-
-A database [kept in your own process](connecting.md#an-embedded-database) records the same spans and durations. Its `db.namespace` is the name of its file without the extension, `shop` for `shop.mnemic`, or the name after `:memory:` for an in-memory database. It has no server, so its spans and durations carry no `server.address` or `server.port`, and no pool reports its connections.
+A value the client sends as a parameter, as every typed operation and LINQ query sends the values it carries, is never in the text.
 
 ## See also
 

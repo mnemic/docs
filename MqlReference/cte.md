@@ -238,9 +238,9 @@ SELECT [Id];
 - The main query's `WHERE`, `ORDER BY`, `SKIP`, `LIMIT` and `SELECT` apply to a definition's rows as to any source's.
 - A recursive definition runs after every recursive definition its seed or member reads, directly or through others, and otherwise in the order written, so each reference sees a whole result.
 - Recursive definitions that read each other run in the order written, and a reference to one written later reads only its seed's rows, so their result depends on that order.
-- A statement reads one snapshot, which every engine takes by default ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), so the seed, every level and the main query read the same committed state. A commit after the seed starts cannot appear in a later level, and temporal versions resolve at that snapshot before valid-time filtering.
+- A statement reads one snapshot ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), so the seed, every level and the main query read the same committed state. A commit after the seed starts cannot appear in a later level, and temporal versions resolve at that snapshot before valid-time filtering.
 - A definition's columns and subtypes are fixed before the main query reads them, and a level's columns before the next level runs, also for a result read row by row. A definition that reads itself outside a recursive member's join, directly or through another definition, fails with [`INVALID_STATEMENT`](errors.md#invalid_statement), and a member whose columns differ from the seed's with [`TYPE_MISMATCH`](errors.md#type_mismatch), before any row is returned.
-- A recursive walk's rows, the keys it has reached and its two latest levels share the statement's in-memory query state limit, 64 MiB by default ([limits](../configuration.md#limits-and-background-work)), and spill to disk past their shares. A spilled result is still read by every reference, reports its spilled bytes, and frees its disk space when the statement ends, fails, is cancelled or its result is closed.
+- A recursive walk's rows, the keys it has reached and its two latest levels share the statement's in-memory query state limit, 64 MiB ([limits](../configuration.md#limits-and-background-work)), and spill to disk past their shares. A spilled result is still read by every reference, reports its spilled bytes, and frees its disk space when the statement ends, fails, is cancelled or its result is closed.
 - `EXPLAIN` shows the main query's operators apart from a definition's plan, and estimates the main query's rows through its paging and aggregation, never from a seed's estimate. A recursive walk's rows are unknown, and its seed and member show as children ([EXPLAIN](explain.md)).
 
 <a id="correlated-predicates"></a>
@@ -281,7 +281,7 @@ A collection may join definitions that are derived, grouped, paged or recursive.
 
 ### A set operation in a WITH query keeps its own rules
 
-A definition or a main query that is a `UNION`, `INTERSECT` or `EXCEPT` follows [set operations](queries.md#set-operations): rows compare with the equality of `GROUP BY`, so `'Cafe'` and `'cafe'` are one row, `INTERSECT` binds more tightly than `UNION` and `EXCEPT`, and a trailing `ORDER BY`, `SKIP` and `LIMIT` apply to the combined rows, never to the last branch. Both branches, like a recursive walk's levels, read one snapshot, as every engine reads a statement by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+A definition or a main query that is a `UNION`, `INTERSECT` or `EXCEPT` follows [set operations](queries.md#set-operations): rows compare with the equality of `GROUP BY`, so `'Cafe'` and `'cafe'` are one row, `INTERSECT` binds more tightly than `UNION` and `EXCEPT`, and a trailing `ORDER BY`, `SKIP` and `LIMIT` apply to the combined rows, never to the last branch. Both branches, like a recursive walk's levels, read one snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 
 <a id="pitfall-recursive-cte-member-frontier-joins-and-the-seed-schema"></a>
 

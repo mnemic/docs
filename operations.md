@@ -113,7 +113,7 @@ To run on a file system whose locks cannot be verified anyway, set `MNEMIC_UNSAF
 
 ### One open per database file
 
-Every database file is held the same way, by the lock file beside it, such as `shop.mnemic.lock`, which the database removes when it closes. A program that opens a database file the server holds, such as an embedded .NET program, fails with [`DATABASE_FILE_IN_USE`](troubleshooting.md#an-open-fails-with-database_file_in_use). Its message begins `The database file '/data/shop.mnemic' is already open, in another process or in this one`.
+Every database file is held the same way, by the lock file beside it, such as `shop.mnemic.lock`, which the database removes when it closes. A second open of a database file the server holds fails with [`DATABASE_FILE_IN_USE`](troubleshooting.md#an-open-fails-with-database_file_in_use). Its message begins `The database file '/data/shop.mnemic' is already open, in another process or in this one`.
 
 ### Remove a database
 

@@ -423,7 +423,7 @@ Returns:
 
 ### Reading history
 
-- With equality on the declared primary key, `IN BETWEEN` reads the key's overlapping versions through the temporal index, which `EXPLAIN` shows as the `TemporalRange` access ([EXPLAIN](explain.md)). Other conditions then filter each version. Without that equality, the read scans every version. So does a read inside a transaction with pending changes, or one whose snapshot needs earlier bodies: every engine reads at a snapshot by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- With equality on the declared primary key, `IN BETWEEN` reads the key's overlapping versions through the temporal index, which `EXPLAIN` shows as the `TemporalRange` access ([EXPLAIN](explain.md)). Other conditions then filter each version. Without that equality, the read scans every version. So does a read inside a transaction with pending changes, or one whose snapshot needs earlier bodies ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 - An unordered read streams the history. Sorting, aggregation and an exact total count buffer it as they buffer any read.
 - `ANALYZE` counts every retained version, past and future, so a temporal collection's statistics describe versions, not current documents ([ANALYZE](analyze.md)).
 - The `LAST PER` calendar is generated as the read advances, so a long period holds no list of its buckets in memory, and a cancelled statement stops between two boundaries.

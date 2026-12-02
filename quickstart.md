@@ -106,14 +106,6 @@ Pick your language. Its guide installs the client, creates the collections of th
 
 Run the guide's commands in the terminal where you set `MNEMIC_URL`. In a new terminal, run step 3 again first.
 
-### Remote .NET
-
-The .NET client's [first program](Clients/DotNet/README.md#a-first-program) connects to this server by `MNEMIC_URL`, as the other six clients' programs do.
-
-### Embedded .NET
-
-A .NET application on Windows x64 can instead run the database engine in its own process, on a file and with no server ([embedded databases](Clients/DotNet/embedded.md)).
-
 ## Run statements by hand
 
 Type MQL statements and read their answers without writing a program, in the shell or in Studio. Both come with the server.

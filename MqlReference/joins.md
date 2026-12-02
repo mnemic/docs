@@ -365,7 +365,7 @@ Returns:
 - A raw or plain nested result follows the chosen `{outer, inner}` tree. A result whose `ORDER BY`, `SELECT` or wildcard modifiers read a raw path keeps the written order, also when another query reads it as a derived table, CTE, view or set-operation branch, so `[d].[outer].[inner].[x]` names the second written relation on every plan. Flatten fields with `AS` for a result whose shape no plan changes.
 - [Read sources](read-sources.md#entries) report no entry under the envelope of such a raw result over two or more joins, and report one at each relation's place when a derived table reads it.
 - The engine picks each join's algorithm when it runs. An equality on the joined collection's primary key reads that collection by key for each outer row, and switches to a hash join once those reads reach the collection's row count, so a long outer side costs at most about twice the cheaper of the two.
-- A joined temporal collection read at a snapshot, which every engine takes by default ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), takes a hash join instead. Any other `JOIN`, and a primary-key join whose keys have different types, reads a joined collection of at most 50 rows once into a nested loop, and a larger one into a hash join.
+- A joined temporal collection read at a snapshot ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)) takes a hash join instead. Any other `JOIN`, and a primary-key join whose keys have different types, reads a joined collection of at most 50 rows once into a nested loop, and a larger one into a hash join.
 - Above the engine's in-memory bound, a join's hash tables, sorts and counts spill to temporary files in the server's spill directory ([`--spill-dir`](../configuration.md#standalone-server-arguments)), and `EXPLAIN ANALYZE` reports the bytes in `SpilledBytes` ([EXPLAIN ANALYZE](explain.md#explain-analyze)).
 
 <a id="omit-inner-key"></a>
@@ -515,7 +515,7 @@ Use APPLY where the inner rows depend on the outer row in a way a `JOIN`'s equal
 Queries nest at most 100 levels deep, counting derived tables, set operations, CTE definitions, APPLY bodies, `EXISTS`, scalar and list subqueries:
 
 - Every derived source, set-operation branch, `WITH` body, CTE definition and nested query is a level. A chain of derived set operations, each in a branch of the one before, takes three levels per derived table, so 33 fit, and a chain of `WITH` clauses, each inside the previous CTE's definition, takes two per `WITH`, so 50 fit.
-- Deeper text fails with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) when the statement parses. Every statement within the bound runs, and an embedded caller that has already used most of its stack is refused with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) instead of ending the process.
+- Deeper text fails with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) when the statement parses. Every statement within the bound runs.
 - A chain of references, a CTE that reads the one before it or a view that reads another view, is no nesting and has no such bound. The views a statement reads do not count toward the 9,362 definitions a `WITH` list holds ([CTEs](cte.md#syntax-ctes)).
 
 ### Errors

@@ -343,10 +343,6 @@ For a URL the client refuses, `TryParse` returns `false` with the reason `OpenRe
 
 The parts are `Scheme`, `Host`, `Port`, `Database`, `User`, `Password` and `Fingerprint`. `Port` is `5150` when the URL names none. `User`, `Password` and `Fingerprint` are `null` when the URL holds none, and `Fingerprint` is in upper case. The parsed value's own text, its `ToString()`, leaves the password out.
 
-## An embedded database
-
-To keep the database to your application, run the database engine in your own process with the in-process client, `Mnemic.Client.InProcess`, on a file or in memory, with no server. Everything on these pages works the same on it, except what concerns the connection ([embedded databases](embedded.md)).
-
 ## See also
 
 - [Sessions](../../MqlReference/connecting.md) in the MQL reference: the URL, TLS and request options every client shares.

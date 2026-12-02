@@ -83,7 +83,7 @@ Placed an order of 1 CMP-1101
 
 `run_transaction` returns what the function returned. The function makes a new order id each time it runs, so the program places a new order every time it runs, and a failed attempt leaves nothing behind. Every statement the function sent is answered before the `COMMIT`, including a query whose rows it left unread, which stay readable after `run_transaction` returned.
 
-A transaction reads at `SNAPSHOT`, the default on every engine, server and embedded: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `ConflictError` that `run_transaction` runs again.
+A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `ConflictError` that `run_transaction` runs again.
 
 ## When transactions collide
 
@@ -169,7 +169,7 @@ It prints:
 Reserved: True
 ```
 
-`isolation` is `Isolation.SNAPSHOT` or `Isolation.SERIALIZABLE`. It is `None` unless you give one, and the transaction then begins with `BEGIN TRANSACTION`, which gives `SNAPSHOT`, the default on every engine ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A serializable transaction's `COMMIT` can also fail with a `Conflict` when another transaction wrote what it read, which a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). A `RetryPolicy` waits a random time from zero up to its ceiling after each failed attempt, with every Mnemic client's defaults ([defaults](../conventions.md#defaults)):
+`isolation` is `Isolation.SNAPSHOT` or `Isolation.SERIALIZABLE`. It is `None` unless you give one, and the transaction then begins with `BEGIN TRANSACTION`, which gives `SNAPSHOT`, the default ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A serializable transaction's `COMMIT` can also fail with a `Conflict` when another transaction wrote what it read, which a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). A `RetryPolicy` waits a random time from zero up to its ceiling after each failed attempt, with every Mnemic client's defaults ([defaults](../conventions.md#defaults)):
 
 | Field | Default | What it does |
 |---|---|---|

@@ -6,7 +6,7 @@ Install the Mnemic server as a container on a host of your own, and add a client
 
 - A Linux Docker host, `linux/amd64` or `linux/arm64`, with Docker Compose, for the server
 - For an application, the runtime its client runs on, which [clients](#clients) lists for each language
-- Windows x64 for Studio's desktop application and for embedded databases
+- Windows x64 for Studio's desktop application
 - Room for two volumes on the Docker host, one for the databases and one for backups, which the compose file below creates
 
 ## Run the server
@@ -408,13 +408,7 @@ In the project folder of a .NET application that connects to a server, add the r
 dotnet add package Mnemic.Client.Remote
 ```
 
-In the project folder of a .NET application that keeps an embedded database in its own process, add the in-process client:
-
-```shell no-run
-dotnet add package Mnemic.Client.InProcess
-```
-
-These entry packages bring their required Mnemic contracts, and the in-process client its language engine, storage engine and production providers, transitively. Do not add internal provider packages unless the application is deliberately composing the engine. The [.NET client](Clients/DotNet/README.md) describes both.
+It brings the contracts it needs, `Mnemic.Abstractions` and `Mnemic.Client.Shared`, transitively. The [.NET client](Clients/DotNet/README.md) describes it.
 
 ## Studio
 

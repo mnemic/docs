@@ -105,16 +105,11 @@ The archive key seals what a data directory writes from the start that first giv
 
 [The server exits at its start with an archive key code](troubleshooting.md#the-server-exits-with-wal_archive_protection_unsupported-or-wal_archive_key_missing) quotes each message.
 
-## Bring existing data under the archive key
+<a id="bring-existing-data-under-the-archive-key"></a>
 
-> [!IMPORTANT]
-> Bringing databases or backups written without the archive key under it needs an embedded .NET engine ([embedded engine](configuration.md#embedded-engine)). The container image seals only what a data directory writes from its first start with the key.
+## Data written without the archive key
 
-An engine with an archive key reads only archive history its key authenticates, so it fails to open over an archive written without a key, with `WAL_ARCHIVE_PROTECTION_UNSUPPORTED`. It also restores only sealed backups, and refuses a bare one, such as a backup taken before the key was given, with `BACKUP_INVALID`. To bring such a database under the key, the embedded application:
-
-1. backs the database up on an engine without the key;
-2. opens that backup file as a database on an engine with the key and an archive at a new, empty location;
-3. takes a new `REQUIRE PITR` base backup there.
+The server seals only what a data directory writes from its first start with the key, and cannot bring databases or backups written without it under the key ([limitations](limitations.md#deployment)). A server with an archive key reads only archive history its key authenticates, so it fails to open over an archive written without a key, with `WAL_ARCHIVE_PROTECTION_UNSUPPORTED`. It also restores only sealed backups, and refuses a bare one, such as a backup taken before the key was given, with `BACKUP_INVALID`.
 
 Pointing the original database at a new archive location is not enough. Its WAL keeps the archive timeline it was writing, so that open fails with `WAL_ARCHIVE_TIMELINE_NOT_FOUND`, naming the archive and the timeline.
 
