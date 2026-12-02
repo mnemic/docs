@@ -25,8 +25,6 @@ dotnet add package Mnemic.Client.Remote
 
 Each program on these pages is the whole of the project's `Program.cs`, and `dotnet run` runs it.
 
-`Mnemic.Client.Remote` connects to a server and holds no database engine. To keep the database inside your own process instead, install `Mnemic.Client.InProcess` ([embedded databases](embedded.md)).
-
 ## The examples' collections
 
 The examples run on `shop`, the [sample database](../../MqlReference/sample-database.md): an online shop with products, customers, orders and payments. Put this program in `Program.cs`. It creates the collections with the sample's setup script, then fills them with its data:
@@ -306,4 +304,3 @@ A statement or a sign-in the server refuses throws `MqlException`, whose `Class`
 - [Cancellation](cancellation.md): cancellation tokens, what a cancelled write reports, and statement timeouts.
 - [Telemetry](telemetry.md): spans and metrics for OpenTelemetry.
 - [Reading and writing](documents.md): inserting, reading, replacing, updating, upserting and deleting documents, with revision checks and attribution.
-- [Embedded databases](embedded.md): a database inside your own process, in a file or in memory, its sessions and its backups.

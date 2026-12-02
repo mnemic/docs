@@ -91,11 +91,11 @@ A connect to a database whose files cannot be opened is refused with the error t
 
 ## Session execution ownership
 
-One connection is one session, and so is each session an embedded database opens ([.NET embedded sessions](../Clients/DotNet/embedded.md#sessions)). Statements on different sessions run and commit concurrently, each with its own transaction and settings.
+One connection is one session. Statements on different sessions run and commit concurrently, each with its own transaction and settings.
 
 - **One statement at a time.** Statements sent on one session at the same time run one after another, so a transaction and its [snapshot](transactions.md#what-a-server-transaction-gets), a migration, a cancellation and `SET` never cross between them. Send each statement after the answer to the one before it whenever their order matters, especially around `BEGIN`, `COMMIT` and `ROLLBACK`.
-- **Whole results.** Over a connection, the next statement runs once the one before it delivered every row. An embedded session takes its next statement as soon as a result is returned, even while its rows are still read.
-- **Parallel work.** Open more connections, or more embedded sessions, to run statements in parallel.
+- **Whole results.** The next statement runs once the one before it delivered every row.
+- **Parallel work.** Open more connections to run statements in parallel.
 
 ### Cancel a statement
 

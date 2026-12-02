@@ -40,7 +40,7 @@ Example: "The call rejects with a `MnemicError`. Branch on its `code`."
 
 A paragraph has at most 120 words in a guide and 200 in the reference and the specifications. Give a second topic a subheading.
 
-Example: a 484-word paragraph on the embedded engine becomes the subsections "Temporary files", "Memory" and "Vector-index cache".
+Example: a 484-word paragraph on the server's memory becomes the subsections "Memory", "Limits and background work" and "Vector-index cache".
 
 ### 7. Lists, steps and tables
 
@@ -76,7 +76,7 @@ Example: "50% of (available memory − 1 GiB), and at least 256 MiB".
 
 ### 13. Define terms, describe behaviour
 
-Define a term where it first appears, or link it to `MqlReference/concepts.md`. User pages describe behaviour a reader can observe, never engine types, syntax trees, frames or allocations. .NET API names appear only on .NET pages and embedded-engine pages. `Protocol/` and `release-notes/` are exempt from the ban on internals.
+Define a term where it first appears, or link it to `MqlReference/concepts.md`. User pages describe behaviour a reader can observe, never engine types, syntax trees, frames or allocations. .NET API names appear only on .NET pages. `Protocol/` and `release-notes/` are exempt from the ban on internals.
 
 Example: `` `Meta`, the row's revision and timestamps ([Meta fields](system-collections.md#meta-fields)) ``.
 
@@ -288,7 +288,7 @@ Since every program leaves the database as the README made it, each prints what 
 - `## Next steps`: your own types, a transaction and a subscription, each with a reason, and the shell and Studio for statements run by hand.
 - `## What the client is made of`: links `protocol-core.md` where the client has one, keeping `<a id="the-protocol-core">` on that bullet.
 - `## Errors` (anchor kept): two sentences and a link to `errors.md`.
-- `## Pages`, in the canonical order: Connecting, Queries, Your own types, Values, Transactions, Errors, Subscriptions, Temporal collections, The pool, Cancellation, Telemetry and Code generation. The client's own extras follow (.NET "Reading and writing" and "Embedded databases", Java "Kotlin"), and The protocol core comes last.
+- `## Pages`, in the canonical order: Connecting, Queries, Your own types, Values, Transactions, Errors, Subscriptions, Temporal collections, The pool, Cancellation, Telemetry and Code generation. The client's own extras follow (.NET "Reading and writing", Java "Kotlin"), and The protocol core comes last.
 
 ### Client guide topic page
 

@@ -169,7 +169,7 @@ A detector in background work, such as checkpointing, statistics refresh, expiry
 | [`PAGE_CHECKSUM`](errors.md#page_checksum) | Quarantined | A page failed its checksum, in the domain its owner names. |
 | [`DOCUMENT_PAYLOAD_CORRUPT`](errors.md#document_payload_corrupt) | Quarantined | A stored row breaks its schema's layout. Reading stops. |
 | [`ARRAY_PAYLOAD_CORRUPT`](errors.md#array_payload_corrupt) | Quarantined | A stored array has a wrong element count, a cut element, or bytes after its elements. |
-| [`CHECK_EXPRESSION_INVALID`](errors.md#check_expression_invalid), [`COMPUTED_EXPRESSION_INVALID`](errors.md#computed_expression_invalid) | Quarantined, on `Catalog` | A stored `CHECK` or computed-field expression cannot be read. It fails a database's first statement, even a read, and one an embedded engine loads later fails the first statement that reads it ([CHECK constraints](ddl.md#check-constraints)). |
+| [`CHECK_EXPRESSION_INVALID`](errors.md#check_expression_invalid), [`COMPUTED_EXPRESSION_INVALID`](errors.md#computed_expression_invalid) | Quarantined, on `Catalog` | A stored `CHECK` or computed-field expression cannot be read. It fails a database's first statement, even a read ([CHECK constraints](ddl.md#check-constraints)). |
 | [`INDEX_POINTER_INVALID`](errors.md#index_pointer_invalid) | Quarantined | An index entry points at a page or slot that cannot hold its row. A query that meets it fails rather than return part of its result. |
 | [`INDEX_REDO_DIVERGED`](errors.md#index_redo_diverged) | Degraded, on the index's domain | Recovery could not replay an index from the WAL, so the open rebuilds it from its collection's rows. A secondary index answers by scans until its rebuild is done. |
 | [`TYPED_INDEX_RECORD_DIVERGED`](errors.md#typed_index_record_diverged) | Degraded, on `Wal` | A commit's compact record of an index change did not reproduce the page it logs. The page is logged whole instead, compact records stay off until the database reopens, and a checkpoint runs, so recovery does not depend on them. `ALTER ENGINE RESUME 'Wal'` clears the row and does not turn the records back on. |
@@ -182,8 +182,7 @@ The standalone server stops on a worker's failure that ends the process, and exi
 
 A fault keeps the failure its detector met, with its type, message and stack trace, beside its code and message. That failure stays inside the server's process: `[Mnemic].[Health]` and every answer on the wire carry the code and message only, so no stack reaches a remote client.
 
-- The standalone server writes the failure on the log row of the fault ([server log](../configuration.md#standalone-server-log)).
-- An embedded .NET host reads it as the `Cause` of each entry of `IEngineHealthState.Faults` and of a statement's error, and from the engine's `Mnemic-Engine` event source, which `dotnet-trace` captures without a logger ([embedded databases](../Clients/DotNet/embedded.md)).
+The standalone server writes the failure on the log row of the fault ([server log](../configuration.md#standalone-server-log)).
 
 ## Read-only and draining databases
 
@@ -237,7 +236,6 @@ It answers with the policy in force, such as `Admission updated: maxBytes=268435
 |---|---|
 | [`INVALID_VALUE`](errors.md#invalid_value) | The points are out of order (`Watermarks must be strictly ordered: warn < spill < reject`), not strictly between 0 and 1, fall on one byte, or `MaxBytes` is not positive. |
 | [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | The statement runs in a transaction or migration: `Cannot ALTER ENGINE SET ADMISSION while a transaction is active. COMMIT or ROLLBACK first.` It ends the migration, or makes the transaction abort-only, as any failed statement does. |
-| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | An embedded engine runs without an admission budget, which its host did not configure. A server always has one. |
 | [`LOCK_TIMEOUT`](errors.md#lock_timeout) | Another change of the policy held the setting longer than the lock wait allows. Nothing changed. |
 
 A policy stored in the database that is not one the statement writes fails the database's open with [`DOCUMENT_PAYLOAD_CORRUPT`](errors.md#document_payload_corrupt), rather than fall back to the defaults.

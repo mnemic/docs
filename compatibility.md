@@ -6,7 +6,7 @@ Check what Mnemic 1.x runs on, which client packages speak to it, and what every
 
 - The server runs on Linux, in its [container image](installation.md#server-container), for `linux/amd64` and `linux/arm64`.
 - Applications connect through a client in .NET, TypeScript, Python, Go, Java, Rust or PHP, on the runtimes [client packages](#client-packages) lists.
-- Studio's desktop application and embedded databases run on Windows x64.
+- Studio's desktop application runs on Windows x64.
 
 ## Compatibility within 1.x
 
@@ -30,7 +30,7 @@ Every client speaks protocol version `1`, the version Mnemic 1.x speaks ([client
 
 | Client | Package | Registry | Runtimes | Protocol |
 |---|---|---|---|---|
-| [.NET](Clients/DotNet/README.md) | `Mnemic.Client.Remote`, and `Mnemic.Client.InProcess` for an embedded database | NuGet | .NET 11 | `1` |
+| [.NET](Clients/DotNet/README.md) | `Mnemic.Client.Remote` | NuGet | .NET 11 | `1` |
 | [TypeScript](Clients/TypeScript/README.md) | `@mnemic/client` | npm and JSR | Node.js 22.12 or later, Bun, Deno and Cloudflare Workers | `1` |
 | [Python](Clients/Python/README.md) | `mnemic` | PyPI | CPython 3.11 or later | `1` |
 | [Go](Clients/Go/README.md) | `mnemic.io/go` | The Go module proxy | Go 1.26 or later | `1` |

@@ -476,7 +476,7 @@ Keep the key file off the data volume, since a copy of the volume beside its key
 
 Encryption at rest covers what the server writes. Encrypt the volume as well where crash dumps or the operating system's swap can hold a database's pages, and test recovery with the real key lifecycle. Page checksums detect corruption in every database. Without storage encryption they do not conceal what a page holds.
 
-An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_KEY_FILE` has no [point-in-time recovery](wal-archiving-pitr.md). This holds on every host ([limitations](limitations.md#deployment)).
+An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_KEY_FILE` has no [point-in-time recovery](wal-archiving-pitr.md) ([limitations](limitations.md#deployment)).
 
 ### Rotate the storage key
 
@@ -534,7 +534,7 @@ A user database whose key the file does not list does not stop the start. The se
 
 A plaintext backup cannot become a database of an encrypted server, so take the backups an encrypted server restores from that server, and keep each key its backups need in the key file. `RESTORE` refuses a plaintext backup with `The backup is a plaintext database and this database is encrypted, so the backup cannot be restored into it. Restore a backup of an encrypted database.`
 
-An application that hosts the engine sets the storage key through `EngineOptions.EncryptionKeyProvider`, which `FileDatabaseEncryptionKeyProvider` reads from a key file, or `EncryptionKey` ([embedded engine](configuration.md#embedded-engine)). The engine never derives a key from a password.
+The engine never derives a key from a password.
 
 ### The archive key
 

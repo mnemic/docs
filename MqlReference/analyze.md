@@ -168,8 +168,6 @@ The engine refreshes statistics that exist in the background, every 15 minutes, 
 - Only statistics that exist are refreshed. A collection never analyzed stays so until you run `ANALYZE`.
 - The counts of writes start again when the database reopens. The statistics themselves, and the 15-minute refresh, carry on.
 
-An embedded .NET engine sets these defaults, the 50% drift and the 30% selectivity threshold with `AutoAnalyzeInterval`, `AutoAnalyzeWriteThreshold`, `AutoAnalyzeWriteRatio`, `StatsStaleWriteRatio` and `IndexSelectivityThreshold` ([engine options](../Clients/DotNet/embedded.md#engine-options)).
-
 ## CREATE STATISTICS
 
 <a id="declaring-column-group-statistics"></a>

@@ -223,7 +223,7 @@ Returns:
 
 - `TRY` and `TRY_CAST` return NULL for a conversion failure, a numeric failure such as a zero divisor or an overflow, and a text slice out of bounds.
 - Neither recovers a binding error, an unknown function, an aggregate's overflow, cancellation, a resource failure, corruption or a failure of a function a plugin registered.
-- `TRY` and `EXACT_EQUALS` are part of the language, and no plugin or host can replace them.
+- `TRY` and `EXACT_EQUALS` are part of the language, and no plugin can replace them.
 
 ## Text functions
 
@@ -617,14 +617,16 @@ Returns:
 | 1490 | 690 | 2490 | 1090 | 690 |
 | 2490 | 1490 | 0 | 1090 | 690 |
 
-## Functions a plugin or host registers
+<a id="functions-a-plugin-or-host-registers"></a>
 
-A plugin, and the application that embeds the engine, can register scalar functions of their own and replace the built-in ones other than `TRY` and `EXACT_EQUALS`. `[Mnemic].[Functions]` lists them while they are registered.
+## Functions a plugin registers
+
+A plugin can register scalar functions of its own and replace the built-in ones other than `TRY` and `EXACT_EQUALS`. `[Mnemic].[Functions]` lists them while they are registered.
 
 - A registration holds for the whole process and takes effect at once. Each statement keeps the functions it started with for every row, retry and nested query, and for every row its result streams later, so it never mixes two versions of a function.
 - The next statement sees a replacement, including one served from the plan cache.
 - Names compare without regard to case. The registering call itself fails when the fewest arguments are negative or more than the most, so no statement sees such a function.
-- A function a host registers declares no argument types and no result type, so its result is a `STRING` and it reads any argument.
+- A function a plugin registers declares no argument types and no result type, so its result is a `STRING` and it reads any argument.
 - A persisted computed field and a vector index's filter call only the built-in implementations, so replacing a function never changes a value already stored ([vector search](vectors.md#optional-vamana-index)).
 
 ## Common mistakes

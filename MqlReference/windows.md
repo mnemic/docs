@@ -161,7 +161,7 @@ Returns:
 | 'ELE-2001' | 2490 | 4960 | 1240 | 3 |
 
 - `SUM` and `AVG` take a number, as over a group. A known non-numeric argument, including a numeric-looking `STRING`, a `CAST` to another type, a function with a text result such as `UPPER` and a concatenation, fails with [`TYPE_MISMATCH`](errors.md#type_mismatch), also over an empty input and in `EXPLAIN`.
-- An argument whose type only its values show, such as a `CASE` whose arms differ or a function a host registers, is checked as its values contribute, with the same code.
+- An argument whose type only its values show, such as a `CASE` whose arms differ or a function a plugin registers, is checked as its values contribute, with the same code.
 - `MIN` and `MAX` keep an `OBJECT`'s, `ARRAY`'s or `VECTOR`'s whole schema when every arm's layout agrees, also over an empty or all-NULL input and in `EXPLAIN`, and give a `STRING` otherwise. A `VECTOR` literal or parameter alone gives a `STRING`.
 - An `ARRAY`'s extremes compare its stored bytes, and a `VECTOR`'s compare its components, as over a group. NULL values take no part, and an empty or all-NULL frame gives NULL.
 - `FILTER (WHERE <condition>)` before `OVER` limits the rows that contribute, and other functions of the `SELECT` read every row. A row it keeps out stays in its partition and its frame, and never evaluates the argument, on every plan.
@@ -387,7 +387,7 @@ A window streams its rows when the query's `ORDER BY` already orders them by its
 | The whole input | The window's order differs from the query's, so the whole input is sorted first. | None |
 
 - `EXPLAIN ANALYZE`'s `StreamingMode` says only whether the result streams to the client, never how a window runs ([EXPLAIN](explain.md)).
-- A statement's window state counts against the engine's in-memory query state limit, 64 MiB by default ([limits](../configuration.md#limits-and-background-work)), which the standalone server keeps at its default. State past it fails with [`RESOURCE_PRESSURE`](errors.md#resource_pressure), before any row is returned or while the rows stream.
+- A statement's window state counts against the engine's in-memory query state limit, 64 MiB ([limits](../configuration.md#limits-and-background-work)). State past it fails with [`RESOURCE_PRESSURE`](errors.md#resource_pressure), before any row is returned or while the rows stream.
 - A window that holds one partition at a time spills the partition's rows to disk, while the values it computes from them stay in memory and count against the limit. A function whose state does not grow per row, such as `NTILE`, runs over a partition of any size.
 - A window over the whole input keeps the input in memory and fails with [`RESOURCE_PRESSURE`](errors.md#resource_pressure) before any row is returned when it passes the limit, also when the rows fit but the values computed from them do not. A polymorphic source counts its rows rebuilt with every subtype's fields.
 - `LAG` with offset `n` keeps the `n` rows before, and `LEAD` with offset `n`, or a frame that ends `n FOLLOWING`, keeps the `n + 1` rows ahead, also when the rows arrive in order. Memory grows with the offset, so prefer a join to a huge offset.

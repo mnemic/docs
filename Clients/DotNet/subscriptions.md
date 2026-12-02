@@ -143,7 +143,7 @@ Update HOM-3002
 Update in [Shop].[Products]
 ```
 
-`SubscribeWhereAsync`'s notification is the untyped `DocumentChangeEvent` (`Mnemic.Abstractions.ChangeTracking`), whose document key is in its encoded form. An embedded database has no counterpart: its session refuses `SUBSCRIBE`, and its collections' `OnChangeAsync` tells it about their changes.
+`SubscribeWhereAsync`'s notification is the untyped `DocumentChangeEvent` (`Mnemic.Abstractions.ChangeTracking`), whose document key is in its encoded form.
 
 ## Dependencies
 

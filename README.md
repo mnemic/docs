@@ -2,7 +2,7 @@
 
 Keep your application's documents in typed collections, read those that keep their history as they were at any instant, and get notified when they change.
 
-Mnemic is a document database server, and MQL is the one language that every client, tool and administrator speaks to it. Clients exist for .NET, TypeScript, Python, Go, Java, Rust and PHP, and a .NET application can also run the database engine in its own process. New to Mnemic? Start with the [quickstart](quickstart.md), continue in your language's guide, then take [a tour of MQL](MqlReference/tour.md).
+Mnemic is a document database server, and MQL is the one language that every client, tool and administrator speaks to it. Clients exist for .NET, TypeScript, Python, Go, Java, Rust and PHP. New to Mnemic? Start with the [quickstart](quickstart.md), continue in your language's guide, then take [a tour of MQL](MqlReference/tour.md).
 
 ## Start here
 
@@ -37,10 +37,6 @@ Mnemic is a document database server, and MQL is the one language that every cli
 - [Security](security.md) — certificates and their fingerprints, mutual TLS, encryption at rest and audit.
 - [Upgrade](upgrade.md) — move to a new release, and roll back by restoring a backup.
 - [Troubleshooting](troubleshooting.md) — look up the message you see and what fixes it.
-
-## Embed the engine in .NET
-
-[Embedded databases](Clients/DotNet/embedded.md) shows how a .NET application on Windows x64 keeps its database in its own process, and [Configuration](configuration.md#embedded-engine) lists the embedded engine's options.
 
 ## Write a client
 

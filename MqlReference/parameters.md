@@ -38,7 +38,7 @@ FROM [Shop].[Products] WHERE [Sku] = @sku SELECT [Name];
 
 ### Rules
 
-- A parameter's name is exact and case-sensitive: `@sku` binds only the value named `sku`, never `SKU`. A statement and its `EXPLAIN` bind it the same way, in process and over the wire.
+- A parameter's name is exact and case-sensitive: `@sku` binds only the value named `sku`, never `SKU`. A statement and its `EXPLAIN` bind it the same way.
 - A name is strict UTF-8 of at most 255 bytes, and one request binds at most 65,535 values.
 - A parameter stands for a value, and for a subtype's name in a subtype test (`SUBTYPE IS @t`), never for a collection or a field: `FROM @collection` is a [`SYNTAX_ERROR`](errors.md#syntax_error).
 - `'@sku'` in quotes is the text `@sku`, not a parameter.
@@ -49,7 +49,7 @@ FROM [Shop].[Products] WHERE [Sku] = @sku SELECT [Name];
 A parameter travels as its name, a type tag and its value in that tag's encoding, so a client in any language binds the types the tags define ([parameter tags](../Protocol/values.md#parameter-tags)): `STRING`, `BOOL`, `INT8`, `INT16`, `INT32`, `INT64`, `FLOAT64`, `DECIMAL`, `GUID`, `DATETIME`, `DATEONLY`, `TIMEONLY`, `BYTES` and `VECTOR`, or NULL. Each client's guide gives the type of its language that binds each tag, at the links above.
 
 - A `VECTOR` parameter keeps its 32-bit floating-point components as sent. The field or the query it meets checks its dimension and that its values are finite.
-- A `STRING` parameter is text strict UTF-8 can carry. Text that holds an unpaired UTF-16 surrogate is refused, by an embedded engine and by every client before it sends the request, while a surrogate pair such as an emoji is accepted. A value is never written with U+FFFD in place of what it held ([strict UTF-8](../Protocol/framing.md#strict-utf-8)).
+- A `STRING` parameter is text strict UTF-8 can carry. Text that holds an unpaired UTF-16 surrogate is refused by every client before it sends the request, while a surrogate pair such as an emoji is accepted. A value is never written with U+FFFD in place of what it held ([strict UTF-8](../Protocol/framing.md#strict-utf-8)).
 - A NULL parameter is no value, as `= NULL` is.
 - A value of a type the client has no tag for is refused, or converted as its guide says. Convert it to a tagged type first when the statement needs the exact wire type.
 - A parameter in a computed `SELECT` item gives the column its tag's type: an `INT8` parameter projects an `INT8` column, a `DECIMAL` one a `DECIMAL` column, and so on for every tag. Bytes stay bytes rather than Base64 text, and a vector stays its components. A NULL binding takes the type of the value beside it, so `COALESCE([GuidField], @null)` stays a `GUID`, and projected alone it is a `STRING`.
@@ -77,7 +77,7 @@ A parameter is checked against the field it is compared with, on a first run and
 - in an aggregate's `FILTER (WHERE ...)` over a `JOIN`, against the field its qualifier names, and in a `WHERE` after a join likewise;
 - in a path that subtypes declare differently, against every subtype's declaration ([subtypes](polymorphism.md#same-extension-name-in-more-than-one-subtype)).
 
-A statement keeps the values it was sent. An embedded program that reuses its buffers after the call returns does not change the values of a result it is still reading.
+A statement keeps the values it was sent.
 
 ### Coercion edge cases
 

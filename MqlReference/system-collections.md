@@ -375,13 +375,13 @@ Returns:
 |---|---|---|
 | `IsolationLevel` | `Transactions` | The isolation a transaction gets by default ([transactions](transactions.md)). |
 | `MaxQueryParallelism` | `Query` | The workers a stage of a query may use, without `OPTION(MAXDOP …)`. |
-| `PageStore` | `Storage` | `BufferPool` for a database on disk, and `InMemory` for one in memory. |
+| `PageStore` | `Storage` | `BufferPool`: the database's pages are on disk, and cached in the buffer pool. |
 | `DeadlockDetection` | `Transactions` | Whether the engine looks for deadlocks. |
 | `SlowQueryLog`, `SlowQueryRingCapacity` | `Observability` | Whether the database's default records slow statements, and the size of their history, `0` until it is on ([slow queries](health.md#alter-engine-set-slowquery)). |
 | `StatementStats` | `Observability` | Whether [`[Mnemic].[StatementStats]`](#mnemicstatementstats) collects. |
 | `AutoAnalyze` | `Query` | Whether statistics refresh in the background ([auto-analyze](analyze.md#auto-analyze)). |
 | `StatementTimeout` | `Query` | The default deadline in hours, minutes and seconds, such as `'00:00:30'`, or `'None'` ([where a deadline comes from](cancellation.md#where-a-deadline-comes-from)). |
-| `AdmissionController` | `ResourcePressure` | Which admission control the database runs with: `Bounded`, which admits queries against a memory budget, as on the server, `None`, which admits every query, as an embedded engine does unless its host sets a budget, or `Custom`, one an embedded host supplies ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). |
+| `AdmissionController` | `ResourcePressure` | `Bounded`: the database admits queries against the server's memory budget ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). |
 | `Encryption` | `Security` | Whether the database is encrypted at rest ([data at rest](../security.md#data-at-rest)). |
 | `Plugins` | `Plugins` | How many plugins are loaded into the database, such as `'2'`. |
 | `MaxInMemoryStreamingState` | `ResourcePressure` | The bytes a statement holds in memory before it spills to disk. |
@@ -448,11 +448,11 @@ Returns:
 
 ### `[Mnemic].[ActiveQueries]`
 
-One row for each statement running on the server: what `LIST QUERIES` returns, and what [`CANCEL QUERY`](cancellation.md#cancel-query) names. Its columns and who sees which rows are on [timeouts and cancellation](cancellation.md#list-queries). An embedded engine returns the columns with no rows.
+One row for each statement running on the server: what `LIST QUERIES` returns, and what [`CANCEL QUERY`](cancellation.md#cancel-query) names. Its columns and who sees which rows are on [timeouts and cancellation](cancellation.md#list-queries).
 
 ### `[Mnemic].[Sessions]`
 
-One row for each open client connection, as PostgreSQL's `pg_stat_activity` has. An embedded engine has no connections and returns the columns with no rows.
+One row for each open client connection, as PostgreSQL's `pg_stat_activity` has.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -501,10 +501,10 @@ One row for each lock that has timed out since the database opened, with how oft
 | `SiteName` | `STRING` | The resource the waits were for, such as `EngineCollection._commitFlushLock`, which every wait on it reports, whatever the operation. |
 | `Count` | `INT64` | The timeouts there. |
 
-- The rows add up to `LockTimeoutCount` in [`[Mnemic].[Metrics]`](#mnemicmetrics), and the engine's meter counts the same as `mnemic.lock.timeouts`, tagged by `site`.
-- A wait for several resources under one budget, such as a backup's start, reports the resource it held, or the budget's own site when the budget ran out first. Under the default settings, a backup that waits for its commit point reports `TransactionManager._backupPrefixDrain`.
+- The rows add up to `LockTimeoutCount` in [`[Mnemic].[Metrics]`](#mnemicmetrics), and the server's `/metrics` counts the same as `mnemic_lock_timeouts_total` ([health and metrics](../operations.md#health-and-metrics)).
+- A wait for several resources under one budget, such as a backup's start, reports the resource it held, or the budget's own site when the budget ran out first. A backup that waits for its commit point reports `TransactionManager._backupPrefixDrain`.
 
-A host can give a site a lock wait of its own, keyed by its `SiteName`. Where a schema change drains work already admitted, the drain instead waits as long as the engine's migration drain allows, and a statement that waits to be admitted behind it keeps its site's own wait. The exceptions are exactly these sites:
+A wait for a lock lasts as long as the engine's lock wait allows. Where a schema change drains work already admitted, the drain waits as long as the engine's migration drain allows instead ([limits and background work](../configuration.md#limits-and-background-work)). The exceptions are exactly these sites:
 
 - `MigrationDrainCoordinator.BeginMigrationDrain` — a migration's wait for the statements running when it began.
 - `MigrationDrainCoordinator.CatalogPublication` — a schema publication's wait for an earlier publication and for the statements it admitted.
@@ -608,7 +608,7 @@ The history holds only the read: `ALTER ENGINE SET SLOWQUERY` started before its
 ### `[Mnemic].[StatementStats]`
 
 > [!IMPORTANT]
-> `[Mnemic].[StatementStats]` collects only where it is turned on: on the standalone server with [`MNEMIC_STATEMENT_STATS_CAPACITY`](../configuration.md#memory-settings), and on an embedded engine with `StatementStatsCapacity` ([engine options](../Clients/DotNet/embedded.md#engine-options)). Otherwise it returns no rows: use [`[Mnemic].[SlowQueries]`](#mnemicslowqueries) for slow statements.
+> `[Mnemic].[StatementStats]` collects only where the server turns it on with [`MNEMIC_STATEMENT_STATS_CAPACITY`](../configuration.md#memory-settings). Otherwise it returns no rows: use [`[Mnemic].[SlowQueries]`](#mnemicslowqueries) for slow statements.
 
 Running totals for each kind of statement, as PostgreSQL's `pg_stat_statements` keeps. Each row counts every statement of one fingerprint: its text with each constant replaced by `?`, so `WHERE [Id] = 5` and `WHERE [Id] = 9` count as `WHERE [Id] = ?`. Parameters, `NULL` and `NOW` stay, since they change what the statement means, and a credential prints as `'***'`.
 
@@ -724,7 +724,7 @@ Returns:
 - Use `Meta` in `WHERE`, `ORDER BY`, `SELECT`, `EXPECTED REVISION`, grouping keys and aggregate arguments.
 - `[Meta].[Revision]` compares as an `INT64` field does, and an ordered comparison with a whole number outside the `INT64` range fails with [`RANGE_LITERAL_OUT_OF_SIGNED_RANGE`](errors.md#range_literal_out_of_signed_range).
 - `[Meta].[CreatedBy]` keeps the bytes as they are, valid UTF-8 or not. Equality and `IN` compare them byte for byte, `ORDER BY` and ranges compare them as unsigned bytes, and text operators do not take them. Compare it with a bound byte parameter, or with a Base64 literal such as `'BwAAAAAAAAA='`. A `COLLECTION` policy stores the actor's primary key in its binary form: an `INT64` key is its 8 little-endian bytes, so actor `7` reads back as `'BwAAAAAAAAA='`.
-- `[Meta].[Sealed]` belongs to the document, not to one version: an `AS OF` read reports the seal as the snapshot of its transaction sees it, a snapshot every engine reads by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- `[Meta].[Sealed]` belongs to the document, not to one version: an `AS OF` read reports the seal as the snapshot of its transaction sees it ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 - A join carries only the outer row's `Meta`. Project an inner row's `Meta` through a `WITH` query first.
 - A row of an aggregation has no `Meta`, since it stands for no single version.
 - `SELECT * EXCLUDE ([Meta])` fails with [`UNKNOWN_FIELD`](errors.md#unknown_field), since `Meta` is no declared field. `DESCRIBE COLLECTION` does not list it.

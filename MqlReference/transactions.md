@@ -107,7 +107,7 @@ ROLLBACK;
 - `COMMIT` ends the session's transaction even when it fails. A commit refusal together with a failed cleanup is reported as [`ROLLBACK_CLEANUP_FAILED`](errors.md#rollback_cleanup_failed), with both causes in its message.
 - A transaction whose commit reached the write-ahead log is committed, even when `COMMIT` then fails because applying its pages failed. The database refuses ordinary statements with [`COMMIT_APPLY_FAILED_AFTER_MARKER`](errors.md#commit_apply_failed_after_marker) until it is reopened, and reopening completes the commit, so never run that transaction again.
 - A trigger or plugin that runs `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` while the statement that called it still runs fails with [`TRANSACTION_COMPLETION_INSIDE_OPERATION`](errors.md#transaction_completion_inside_operation), and that statement keeps the outcome. Called from an ordinary statement, the transaction or migration stays open. Called from the `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` itself, as a plugin's hook is, that statement goes on to commit or roll back as it would have. A plugin that ignores a failed write it ran still leaves the transaction abort-only.
-- The rows of a read inside a transaction hold what the statement read: the transaction's snapshot with its writes before the statement. An embedded session can read them after `COMMIT`, while `ROLLBACK` ends them, so the next row fails with `The query stream is no longer valid because its transaction rolled back.` Read or close them before `ROLLBACK`.
+- The rows of a read inside a transaction hold what the statement read: the transaction's snapshot with its writes before the statement.
 - A write can wait briefly while another statement physically changes a page it needs or moves a row to another page, which is no conflict. A write of a unique key another transaction is removing waits for that transaction's outcome ([unique indexes](indexes.md)).
 
 ## What a server transaction gets
@@ -141,7 +141,7 @@ A statement outside a transaction is held to no snapshot: it writes the row as t
 
 ### The history budget
 
-While a snapshot is open, the server keeps in memory every version of a document that the snapshot can still read. The databases of a process share one budget for that history: `MNEMIC_SNAPSHOT_HISTORY_BYTES` on a standalone server ([configuration](../configuration.md#standalone-server-environment)), and by default the lower of 2 GiB and 10% of the memory available to the process.
+While a snapshot is open, the server keeps in memory every version of a document that the snapshot can still read. The server's databases share one budget for that history, `MNEMIC_SNAPSHOT_HISTORY_BYTES` ([configuration](../configuration.md#standalone-server-environment)). By default it is the lower of 2 GiB and 10% of the memory available to the process.
 
 A commit that would carry the history past the budget still commits. It revokes the oldest open snapshots instead, as many as it needs, and each revoked snapshot's next read fails with `SNAPSHOT_TOO_OLD`, whatever it reads:
 
@@ -153,10 +153,6 @@ Keep transactions short, and read large results promptly. The history lives only
 ### Schema changes
 
 A snapshot holds data, not schema, so a transaction never reads its snapshot's rows under a schema a migration published after its `BEGIN`. That read fails with `SNAPSHOT_SCHEMA_CHANGED` instead, and the transaction runs again as for any conflict.
-
-### Embedded engines
-
-An embedded engine reads snapshots by default too, and its host turns them off with `EngineOptions.SnapshotIsolation = false`, which gives each read what was committed when it ran ([.NET embedded databases](../Clients/DotNet/embedded.md#snapshot-reads)).
 
 ## Isolation levels
 
@@ -329,7 +325,7 @@ The answer to `BEGIN TRANSACTION` carries the transaction's identity, a `GUID` (
 ### Rules
 
 - The identity names the transaction everywhere a client sees it: in `TX_CONFLICT_SERIALIZABLE` and `DEADLOCK` messages, and in `[Mnemic].[Transactions]`, `[Mnemic].[Locks]` and `[Mnemic].[SlowQueries]`.
-- Only the user who began the transaction can join it. The identity is no secret, so another user's `JOIN TRANSACTION` fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) and binds nothing. Sessions without a user, such as an embedded engine's, join each other's transactions.
+- Only the user who began the transaction can join it. The identity is no secret, so another user's `JOIN TRANSACTION` fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) and binds nothing.
 - Only the creator runs `COMMIT` or `ROLLBACK`, and a joiner's fails with `INVALID_TRANSACTION_STATE`. Every bound session reads and writes, one statement at a time across them.
 - A joiner that disconnects leaves the transaction as it is.
 - Once the creator commits, rolls back or disconnects, a joiner's next statement fails with `INVALID_TRANSACTION_STATE`, naming the outcome, and over a connection each later one fails with `TX_ABORTED` until the joiner's `ROLLBACK`:

@@ -128,7 +128,7 @@ Returns:
 | [`SYNTAX_ERROR`](errors.md#syntax_error) | `NEAREST` without `TOP`, or `SEARCH_LIST` without `APPROXIMATE`. | Write `TOP <k>`, and `APPROXIMATE` before a `SEARCH_LIST`. |
 | [`INVALID_VALUE`](errors.md#invalid_value) | A query vector of another dimension, with a component that is not finite or, for `COSINE`, all zero, and a `TOP` or `SEARCH_LIST` out of its range. | Pass a vector of the field's dimension, and values in range. |
 | [`TYPE_MISMATCH`](errors.md#type_mismatch) | The query vector is a parameter of another type, or the field's declarations differ between subtypes. | Bind a vector, or declare one vector type in every subtype. |
-| [`RESOURCE_PRESSURE`](errors.md#resource_pressure) | The `TOP` rows do not fit the statement's in-memory query state limit. | Reduce `TOP`, project fewer fields in a derived source, or raise the limit. |
+| [`RESOURCE_PRESSURE`](errors.md#resource_pressure) | The `TOP` rows do not fit the statement's in-memory query state limit. | Reduce `TOP`, or project fewer fields in a derived source. |
 
 ```sql
 -- fails with INVALID_VALUE
@@ -146,7 +146,7 @@ SELECT [Sku];
 - A subtype's vector field works, including a leaf of one type beneath parent `OBJECT`s whose shapes differ by subtype. Repeated declarations need one schema, including the dimension, and a missing or NULL leaf is skipped, while incompatible declarations fail with [`TYPE_MISMATCH`](errors.md#type_mismatch), also over an empty input and in `EXPLAIN`.
 - A vector path reads the source's ordinary field scope: `[r].[Body].[Embedding]` names a child of a declared `Body` even when that child is missing, the `Body` shorthand applies only to a source without a `Body` field, and an alias takes precedence over another source's collection name.
 - `DISTINCT` after a correlated `WHERE` compares the columns it has without that `WHERE`: a plain `DISTINCT` its keys' last parts, such as `Width` for `[Dimensions].[Width]`, and a computed, aggregate or grouped one its whole projection. Its count and page describe those distinct values among the `TOP` rows.
-- The exact ranking keeps at most `TOP` rows in memory, within the statement's in-memory query state limit, 64 MiB by default ([limits](../configuration.md#limits-and-background-work)). `EXPLAIN` shows a `Nearest` row with the strategy `VectorTopK` above the source's access ([EXPLAIN](explain.md)).
+- The exact ranking keeps at most `TOP` rows in memory, within the statement's in-memory query state limit, 64 MiB ([limits](../configuration.md#limits-and-background-work)). `EXPLAIN` shows a `Nearest` row with the strategy `VectorTopK` above the source's access ([EXPLAIN](explain.md)).
 - With `AS OF`, a physical inner relation of a join reads at the inherited instant while the composed relation is ranked.
 
 <a id="optional-vamana-index"></a>
@@ -215,7 +215,7 @@ The options of `WITH`:
 - Each option appears at most once, and a value outside its range, a non-finite `ALPHA` or a `FILTER_FIELDS` that repeats a path, without regard to case, fails with [`INVALID_VALUE`](errors.md#invalid_value).
 - A partial index, one with `WHERE`, serves only a query whose `WHERE` is the same condition, written in canonical form. An index without `WHERE` may serve a filtered query, since every candidate is checked.
 - `FILTER_FIELDS` lets a query use the index when its top-level `AND`ed `WHERE` compares every listed field with a literal or parameter by `=`, as for tenants or categories that vary. It is independent of the index's `WHERE`, which fixes the members to one condition.
-- An index's vectors, labels and the fields its `WHERE` reads come from stored fields: a virtual computed field, or a field inside one, must be declared `STORED` first. Its `WHERE` calls no function that a plugin or host can replace, so filter on a stored computed field instead.
+- An index's vectors, labels and the fields its `WHERE` reads come from stored fields: a virtual computed field, or a field inside one, must be declared `STORED` first. Its `WHERE` calls no function that a plugin can replace, so filter on a stored computed field instead.
 - An index follows its collection through a rename. A new collection that takes the old name may take the index's name too, without touching the renamed collection's index, and their pending changes stay apart.
 - `LIST VECTOR INDEXES` needs read permission only, changes nothing, runs inside a transaction or migration, and returns one row per index of the database, or of one collection, ordered by collection and name. The definitions live in the plugin's own catalog, which `FROM` cannot read.
 
@@ -251,7 +251,7 @@ CREATE VECTOR INDEX [in_migration] ON [Shop].[Products] ([Embedding]) USING VAMA
 ### How ANN results stay exact
 
 - An index returns candidate identities only. The engine reads the current documents again, applies visibility and `WHERE`, computes exact distances and ranks them, so an index affects recall and speed and never returns a stale, invisible or filtered-out row.
-- A read at a snapshot, as every engine reads by default ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)), skips the index when its collection changed after the snapshot was taken, since an index describes only the latest committed state. A collection unchanged since then is read through it.
+- A read at a snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)) skips the index when its collection changed after the snapshot was taken, since an index describes only the latest committed state. A collection unchanged since then is read through it.
 - An approximate read checks the index's candidates against the collection incarnation and the changes the index searched. The exact path runs instead where no compatible index exists, that check loses a race, the candidates are malformed or too many, the plugin fails or returns stale identities, or too few candidates are left after filtering.
 - Candidates are deduplicated by the primary key's equality, including a `STRING` key's case-insensitive identity, so too few unique candidates turn to the exact path before any candidate row is read.
 - A search never changes the query vector, the exact ranking or a bound vector parameter, and filter labels copied from parameters never change the `WHERE`. Their copies count against the statement's in-memory limit, and labels that do not fit are left out, so an index that needs them yields to the exact path.

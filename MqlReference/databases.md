@@ -16,7 +16,7 @@ Returns:
 | 'shop' |
 | 'inventory' |
 
-Only `sa` creates, drops and reopens databases: they need `ServerAdmin`, which no grant gives ([users and roles](auth-admin.md#roles-and-per-database-authorization)). An engine an application embeds holds one database and has no server, so it refuses every statement on this page with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+Only `sa` creates, drops and reopens databases: they need `ServerAdmin`, which no grant gives ([users and roles](auth-admin.md#roles-and-per-database-authorization)).
 
 ## CREATE DATABASE
 
@@ -96,7 +96,6 @@ A server plugin that keeps state for the database retires it in the same step as
 - A successful drop deletes the database file, its WAL file, WAL control and checkpoint files and WAL segment directory, a restore staged for it, a pending [orphan-page reclamation](maintenance.md#reclaim-orphan-pages), and the lock file `<file>.lock` that a killed server process left.
 - A WAL segment directory that is a symbolic link loses the link, and the directory it points to stays.
 - When a file cannot be deleted, the drop leaves a durable record of its intent, and the server refuses the name until a restart finishes deleting the files.
-- A server whose host keeps databases in process memory releases the dropped database's pages and WAL the same way, so a database created later under the name starts empty.
 
 ## REOPEN DATABASE
 

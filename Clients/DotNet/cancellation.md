@@ -49,15 +49,13 @@ The connection carries on: 5 products
 
 A statement still waiting to be sent is withdrawn and never sent. The server is sent a cancel for one it already runs, and the client reads on to the statement's answer, so the connection carries on with the next statement. The call throws `OperationCanceledException`.
 
-A database [kept in your own process](embedded.md) throws it too, for the same token, so a cancellation is one behaviour however the database is opened. Its `InnerException` is the engine's answer, an `MqlException` of class `Cancellation` and code [`CANCELLED`](../../MqlReference/errors.md#cancelled).
-
 ## A write that completed is not cancelled
 
 A cancel can reach the server after a statement ran to completion. The server then answers with the statement's outcome, and the client reports that outcome rather than the cancellation:
 
 - A write that committed returns what it changed, and the rows of its `RETURNING` arrive whole, so a committed write is never reported cancelled.
 - A query's rows stop with the cancellation, and the rows read before it are not a result.
-- `QueryAsync`, `QueryBinaryAsync` and `QueryPageAsync` read a statement's rows with no token of their own. So a caller who cancels after a write returned still receives its `RETURNING` rows whole, in an embedded database as over TCP.
+- `QueryAsync`, `QueryBinaryAsync` and `QueryPageAsync` read a statement's rows with no token of their own. So a caller who cancels after a write returned still receives its `RETURNING` rows whole.
 
 Until its answer ends, a cancelled statement's rows are held, since they may still be the statement's outcome, up to 1 MiB of rows received and still unread. A cancelled statement whose answer does not arrive within 5 seconds, or whose rows pass that bound, closes the connection, since nothing then tells what the statement did. The call throws `IOException`, a write's outcome is unknown, and the pool never hands that connection out again.
 

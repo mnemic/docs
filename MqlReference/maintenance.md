@@ -160,7 +160,7 @@ A refused restore stages nothing and leaves an earlier staged restore as it was.
 
 ## Server identity
 
-The server's identity is what every database and session on it shares: its users, roles and grants, its TLS key and so its fingerprint, the catalog of its databases, and its admission and audit state. The server keeps it in a database of its own. Four statements back it up, restore it and give it a new key. Each runs on any connection, a server-level one or one bound to a database, and needs `ServerAdmin`, which only `sa` holds. An engine an application embeds has no server, so it refuses all four with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+The server's identity is what every database and session on it shares: its users, roles and grants, its TLS key and so its fingerprint, the catalog of its databases, and its admission and audit state. The server keeps it in a database of its own. Four statements back it up, restore it and give it a new key. Each runs on any connection, a server-level one or one bound to a database, and needs `ServerAdmin`, which only `sa` holds.
 
 ```
 BACKUP SERVER TO '<file>'
@@ -302,7 +302,7 @@ Returns:
 
 ## WAL archiving and point-in-time recovery
 
-A database with a WAL archive can be restored to any commit since a [point-in-time base backup](#point-in-time-base-backups). A database archives its WAL when it opens with an archive: the standalone server's `MNEMIC_WAL_ARCHIVE_URI` gives each database one ([configure the archive](../wal-archiving-pitr.md#configure-the-archive)), and an embedded .NET engine sets `WalArchiveUri` ([engine options](../Clients/DotNet/embedded.md#engine-options)). [Point-in-time recovery](../wal-archiving-pitr.md) covers monitoring, drills, capturing the last WAL after an incident, and key rotation.
+A database with a WAL archive can be restored to any commit since a [point-in-time base backup](#point-in-time-base-backups). A database archives its WAL when it opens with an archive: the standalone server's `MNEMIC_WAL_ARCHIVE_URI` gives each database one ([configure the archive](../wal-archiving-pitr.md#configure-the-archive)). [Point-in-time recovery](../wal-archiving-pitr.md) covers monitoring, drills, capturing the last WAL after an incident, and key rotation.
 
 - The built-in archive takes an absolute `file:` URI. A database kept in memory cannot archive.
 - The archive takes a cut of the WAL at least once a minute by default, so a healthy archive lags by at most about that.
@@ -538,7 +538,7 @@ It answers `Defragmentation complete.` Follow it with [`SHRINK`](#shrink) to ret
 ### Rules
 
 - It moves the live rows off pages that hold deleted ones, in small units, and follows its own moves until none of the space it found at its start is left. On a database without concurrent writes, it leaves no reclaimable space behind.
-- It takes no lock on the whole database: queries and writes run beside it, and indexes stay in use. On an engine with snapshot reads turned off ([embedded engines](transactions.md#embedded-engines)), a query that reads its rows through an index while `DEFRAGMENT` moves some of them can fail with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww). Run it again. A snapshot read, the default, never fails so.
+- It takes no lock on the whole database: queries and writes run beside it, and indexes stay in use.
 - Space that writes leave while it runs waits for the next `DEFRAGMENT` or `DEFRAGMENT INCREMENTAL`, so a steady stream of writes cannot keep it running.
 - A crash during `DEFRAGMENT` leaves a consistent database, and the next `DEFRAGMENT` goes on where it stopped. No repair is needed.
 - It always works on every collection. To work on one, use `DEFRAGMENT INCREMENTAL`.
@@ -581,7 +581,6 @@ It answers `Shrink complete.`
 - It returns only the free pages above the highest page it cannot move. These pages stay in place: index pages, the catalog's pages, the pages that track free space, a collection's last data page, and an overflow page whose row sits below every free page. A free page below one of them stays in the file, and later writes use it.
 - Rebuilding a secondary index after `DEFRAGMENT`, by `DROP INDEX` and `CREATE INDEX` in a migration, writes the new index into the lowest free pages and frees the old one, after which `SHRINK` can return more.
 - It returns only pages that no running read still uses. A page a read holds waits for a later `SHRINK`.
-- Like `DEFRAGMENT`, its moves can fail a query that reads its rows through an index, with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww), only on an engine with snapshot reads turned off ([DEFRAGMENT](#defragment)).
 
 ## RECLAIM ORPHAN PAGES
 

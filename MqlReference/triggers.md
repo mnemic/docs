@@ -275,7 +275,7 @@ Returns:
 - Cancelling the firing statement stops the body's statements too, and rolls back the body and the write. A body never runs on after its statement ends.
 - A body may run `SEAL` and `UNSEAL`, which change no row and so fire no `INSERT`, `UPDATE` or `DELETE` trigger. They maintain the incremental views that read row metadata, whose own triggers then fire for the view rows that change ([materialized views](materialized-views.md#lifecycle-and-dependency-rules)).
 - A body obeys the seal of the row it writes, also when an enum rewrite fired it.
-- A body's writes are its transaction's writes, held to its snapshot as the firing statement's are. In a transaction at `SNAPSHOT`, the default on every engine, a body that writes a row another session's commit changed after `BEGIN` fails the write with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww). A write outside a transaction takes no snapshot, and its body writes the row as the last commit left it ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- A body's writes are its transaction's writes, held to its snapshot as the firing statement's are. In a transaction at `SNAPSHOT`, the default, a body that writes a row another session's commit changed after `BEGIN` fails the write with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww). A write outside a transaction takes no snapshot, and its body writes the row as the last commit left it ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 - Triggers run for writes made through MQL. A write the engine makes on its own, such as in recovery at open, in defragmentation or for a plugin, has no session to run a body in. It skips the matching triggers and logs a warning that says `matching trigger(s) skipped`.
 
 ### When the catalog is damaged
@@ -299,7 +299,7 @@ Returns:
 - An upsert lists the `INSERT` triggers, and with `DO UPDATE` the `UPDATE` triggers too. An `INSERT` on a temporal collection lists both, since it fires the `UPDATE` triggers of a document that has versions. `CANCEL VERSION`, which fires no triggers, lists none.
 - `EXPLAIN ANALYZE` adds a `TriggerFire(<name> ON <collection>)` stage for each body it ran, with its time and the rows it produced.
 - The counter `mnemic.trigger.fired_count` counts each body run, including failed and cancelled runs, and the histogram `mnemic.trigger.body_us` holds each run's time in microseconds.
-- The standalone server's `/metrics` shows them as `mnemic_trigger_fired_count_total`, and `mnemic_trigger_body_us_count` with `mnemic_trigger_body_us_sum`, totalled over every trigger ([health and metrics](../operations.md#health-and-metrics)). An embedded .NET engine's `Mnemic.Engine` meter also tags the counter with `trigger` and `collection`, and the histogram with `trigger`.
+- The standalone server's `/metrics` shows them as `mnemic_trigger_fired_count_total`, and `mnemic_trigger_body_us_count` with `mnemic_trigger_body_us_sum`, totalled over every trigger ([health and metrics](../operations.md#health-and-metrics)).
 
 ## Common mistakes
 

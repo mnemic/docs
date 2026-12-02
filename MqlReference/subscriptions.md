@@ -59,7 +59,6 @@ Each notification names the collection, the document's primary key, the kind of 
 - **A migration's writes are sent once `COMMIT MIGRATION` has published them**, and name their collections as the migration left them. The new schema level reaches every connection bound to the database as a [`SchemaChanged`](../Protocol/push.md#schemachanged) notification, without a subscription ([migrations](migrations.md#rules)).
 - **A temporal boundary is checked when it is due.** `VersionActivated` is sent only when a version still begins at the scheduled instant, and `VersionExpired` only when the document is not valid at the instant its version ended, so a cancelled or rescheduled version sends nothing.
 - **Subscribing needs `Read` on the collection**, or it fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege), and every read gate a plugin registers must allow the read before the subscription exists. A collection-wide subscription is a scan to a gate, a filter is classified as a query's `WHERE` is, and a dependency subscription is a point read. A refusal creates nothing.
-- **A subscription needs a server connection.** An embedded session refuses `SUBSCRIBE TO` a collection, `SUBSCRIBE TO DEPENDENCY`, `SUBSCRIBE TO PLUGIN` and `UNSUBSCRIBE` with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) (`SUBSCRIBE requires a server connection context. Use the TCP server protocol.`, and `SUBSCRIBE TO PLUGIN` or `UNSUBSCRIBE` in place of `SUBSCRIBE` for those), and an embedded database subscribes through its client's own calls ([.NET subscriptions](../Clients/DotNet/subscriptions.md)).
 
 ### Errors
 
@@ -71,14 +70,13 @@ Each notification names the collection, the document's primary key, the kind of 
 | [`TYPE_MISMATCH`](errors.md#type_mismatch) | A parameter does not fit the field it is compared with. | Bind a value of the field's type. |
 | [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The user lacks `Read` on the collection. A plugin's read gate that refuses the read fails it with its own code. | Grant `Read`, or subscribe as a user who has it. |
 | [`TX_ABORTED`](errors.md#tx_aborted) | The session's transaction is abort-only. | `ROLLBACK` first ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). |
-| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | The session is an embedded engine's, which has no connection to push to. | Subscribe through the client's own calls. |
 | [`ENGINE_QUARANTINED`](errors.md#engine_quarantined) | The database is quarantined. | Read `[Mnemic].[Health]`, and subscribe again once a resume or a reopen clears the fault ([health](health.md)). |
 
 ### Details
 
 - A filter whose subqueries read other relations evaluates each change in a serializable transaction of its own, apart from any transaction of the subscriber. It reads what was committed, and runs again when a concurrent change touches what it read, at most three times in all. Each run again counts in the server's retries in [`[Mnemic].[Metrics]`](system-collections.md#virtual-collections).
 - A plain view in a filter is expanded when each change is evaluated, so the filter follows an `ALTER VIEW` and a rename of the view or its sources. A migration that publishes while a change is evaluated makes the server evaluate it again under the new catalog. A relation the migration dropped fails the evaluation as a missing collection, and its drop ends the subscription with `COLLECTION_NOT_FOUND` ([a committed drop ends the subscription](#a-committed-drop-ends-the-subscription)).
-- Each subscription holds at most 64 changes waiting for their filter, and their images within the server's in-memory query budget, 64 MiB by default ([limits](../configuration.md#limits-and-background-work)). A change past either bound, a filter that keeps meeting concurrent changes and a filter that fails are dropped for that subscription alone, and the subscription stays.
+- Each subscription holds at most 64 changes waiting for their filter, and their images within the server's in-memory query budget, 64 MiB ([limits](../configuration.md#limits-and-background-work)). A change past either bound, a filter that keeps meeting concurrent changes and a filter that fails are dropped for that subscription alone, and the subscription stays.
 - A filter's work is the server's, not a statement of the session: `[Mnemic].[ActiveQueries]` does not list it, and no statement timeout applies.
 - Registration checks the filter's fields and subqueries without reading rows, and validates, resolves and registers the filter against one catalog. So a collection dropped and created again under its name meanwhile is never watched by a filter checked against the old one.
 - A change keeps the schema it was written with, so a notification sent after a migration reads a removed field as NULL, also within nested objects and array elements.
@@ -108,7 +106,7 @@ WHERE [Id] = '40000000-0000-4000-8000-000000000001';
 | Code | When it happens | How to fix it |
 |---|---|---|
 | [`SYNTAX_ERROR`](errors.md#syntax_error) | The `WHERE` is missing, holds a second predicate, or compares with something other than a literal or a parameter. | Write one `[<primary key>] = <literal>`, or `= @<parameter>`. |
-| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | The equality names a field other than the primary key, or the session is an embedded engine's. | Name the primary key, and subscribe over a server connection. |
+| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | The equality names a field other than the primary key. | Name the primary key. |
 | [`INVALID_VALUE`](errors.md#invalid_value) | The key does not fit the primary key's type (`Document identifier 'not-a-guid' is not valid for primary-key field 'Id' of type GUID on '[Shop].[Reviews]'.`), or a number is a fraction (`SUBSCRIBE WHERE clause numeric value must be an integer.`). | Write the key as the collection declares it. |
 | [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter) | The key's parameter is not bound, or is NULL (`Parameter '@id' was not provided.`). | Bind it. |
 | [`TYPE_MISMATCH`](errors.md#type_mismatch) | The key's parameter holds a type no key has. | Bind text, a `GUID` or an integer, as the key declares. |
@@ -142,7 +140,6 @@ SUBSCRIBE TO PLUGIN '0f8c6e2a-5b1d-4a3e-9c7f-2d4b6a8e1c30' CHANNEL 'task_ready';
 
 | Code | When it happens | How to fix it |
 |---|---|---|
-| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | The session is an embedded engine's (`SUBSCRIBE TO PLUGIN requires a server connection context. Use the TCP server protocol.`). | Subscribe over a server connection. |
 | [`INVALID_VALUE`](errors.md#invalid_value) | The plugin literal does not read as a UUID (`SUBSCRIBE TO PLUGIN names the plugin by the UUID LIST PLUGINS lists; got 'nope' at position <n>.`), the plugin is the empty UUID, the channel is empty or white space, or a parameter is NULL. | Name the plugin by the identity `LIST PLUGINS` lists, and the channel by its text. |
 | [`TYPE_MISMATCH`](errors.md#type_mismatch) | The plugin's parameter is not a `GUID`, as text holding the identity is not, or the channel's parameter is not text. | Bind the plugin as a `GUID` and the channel as text. |
 | [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter) | A parameter is not bound. | Bind it. |
@@ -186,7 +183,6 @@ UNSUBSCRIBE 'sub_0000000000000001';
 | [`TYPE_MISMATCH`](errors.md#type_mismatch) | The parameter holds a value no identifier is, such as a `BOOL`. | Bind the identifier as text. |
 | [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter) | The parameter is not bound, or is NULL. | Bind it. |
 | [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The user lacks `Read`. | Unsubscribe as a user who has it. |
-| [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported) | The session is an embedded engine's (`UNSUBSCRIBE requires a server connection context. Use the TCP server protocol.`). | End an embedded subscription through the client's own calls. |
 
 ## How a subscription ends
 
@@ -208,7 +204,6 @@ When a drop commits that removes the subscribed collection, or a collection, mat
 - The drop's own rows send no `Delete`: the end stands for their removal. Every change committed before the drop still reaches the subscription before its end, and the changes still waiting for a relational filter are dropped, as `UNSUBSCRIBE` drops them.
 - A drop that does not commit, such as one in an aborted migration, ends nothing. A rename, a namespace rename and a materialized view's `REFRESH` or `ALTER` never end a subscription.
 - A view's sources cannot be dropped while it reads them, so only the view's own drop, or a `CASCADE` drop that takes it along, ends a subscription whose filter reads it.
-- An embedded engine ends its subscriptions the same way, without the notification, and closing it ends every subscription still live.
 
 ## Common mistakes
 

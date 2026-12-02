@@ -241,7 +241,7 @@ Returns:
 |---|---|
 | 'ELE-2001' | 11 |
 
-A transaction reads a snapshot by default, `SNAPSHOT` isolation, on every engine, a server's and an embedded one: every read sees the database as it stood at `BEGIN`, plus the transaction's own writes. What a transaction's reads and writes see, and when it fails with a conflict, is in [what a server transaction gets](transactions.md#what-a-server-transaction-gets).
+A transaction reads a snapshot by default, `SNAPSHOT` isolation: every read sees the database as it stood at `BEGIN`, plus the transaction's own writes. What a transaction's reads and writes see, and when it fails with a conflict, is in [what a server transaction gets](transactions.md#what-a-server-transaction-gets).
 
 ## Subscriptions
 
