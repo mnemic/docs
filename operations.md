@@ -195,13 +195,24 @@ The diagnostics listener serves plain HTTP on port `5151`, or the port `MNEMIC_D
 | Endpoint | Answers |
 |---|---|
 | `/health/live` | HTTP `200` while the server process runs. |
-| `/health/ready` | HTTP `200` when the server accepts connections and its own database is not quarantined, and HTTP `503` otherwise. A user database's quarantine affects that database alone: read it from that database's `[Mnemic].[Health]` ([health](MqlReference/health.md)). |
-| `/metrics` | Prometheus text metrics of the server and its plugins, without database, user, statement or path labels. |
+| `/health/ready` | HTTP `200` when the server accepts connections, its own database is not quarantined and no plugin health check that counts toward readiness is unhealthy, and HTTP `503` otherwise. A user database's quarantine affects that database alone: read it from that database's `[Mnemic].[Health]` ([health](MqlReference/health.md)). |
+| `/health` | The server's health, as `{"status":"healthy","ready":true,"acceptsWrites":true,"checks":[…]}`: HTTP `200` while it is `healthy` or `degraded`, and HTTP `503` when it is `unhealthy`, which is exactly when it is not ready. Each check reads `{"name":"server","status":"healthy","contributesToReadiness":true,"reasons":[]}`, the server's own check first and then those its plugins registered; a check that has a say in where writes go also carries `acceptsWrites`. `reasons` holds codes such as `NOT_REPORTED`; the server's log holds the messages. |
+| `/health/{name}` | One check, as a check reads in `/health`: HTTP `200` while it is `healthy` or `degraded`, and HTTP `503` when it is `unhealthy`. `/health/server` is the server's own check. HTTP `404` for a name no check has. |
+| `/health/writable` | `{"acceptsWrites":true}` with HTTP `200` when the server is ready, its own database's role is writable and every check that has a say in where writes go says yes; `{"acceptsWrites":false}` with HTTP `503` otherwise. Route writes by it. |
+| `/metrics` | Prometheus text metrics of the server and its plugins, without database, user, statement or path labels, and the meters a plugin exports, with the labels it declares. `mnemic_server_health` (`0` healthy, `1` degraded, `2` unhealthy), `mnemic_server_accepts_writes` and `mnemic_server_health_check{check="<name>"}` follow the health endpoints, and `mnemic_server_metric_series_dropped_total` counts the measurements of exported meters left out. HTTP `503` while four scrapes are already being served. |
 | `/tls` | The client port's certificate, as `{"fingerprint":"<64 hex digits>","notAfter":"<UTC instant>","port":5150}`, which `mnemic-shell` connects by. Under `MNEMIC_TLS_CLIENT_CERTIFICATES=require` a `clientCertificate` member follows them, the path of the file that holds the client certificate the server issued at its start for clients on its own host ([mutual TLS](security.md#mutual-tls)). HTTP `404` when TLS is off. |
 
 The image's health check runs `dotnet Mnemic.Server.dll --check-ready`, which asks `/health/ready` and exits with `0` when the server is ready, reading `MNEMIC_DIAGNOSTICS_ADDRESS` and `MNEMIC_DIAGNOSTICS_PORT` as the server does. Authenticated statements read more: `[Mnemic].[Health]`, `[Mnemic].[Capabilities]`, the active queries and sessions, the archive and the statement statistics ([system collections](MqlReference/system-collections.md)).
 
-The listener binds `127.0.0.1` inside the container unless `MNEMIC_DIAGNOSTICS_ADDRESS` names another address. It has no TLS and no authentication, and serves no database content: only the process's state, the certificate's public fingerprint and, under `require`, the path of the issued client certificate's file, which only the server's user can read. The health check reaches a listener on `0.0.0.0` or `::` through loopback, so it needs no change.
+The listener binds `127.0.0.1` inside the container unless `MNEMIC_DIAGNOSTICS_ADDRESS` names another address. It has no TLS and no authentication, and serves no database content: only the process's state, its health checks' names and codes, the certificate's public fingerprint and, under `require`, the path of the issued client certificate's file, which only the server's user can read. The health check reaches a listener on `0.0.0.0` or `::` through loopback, so it needs no change.
+
+### Read the server's health
+
+The server's own check, `server`, is `unhealthy` while the server does not accept connections (`NOT_ACCEPTING`) or its own database is quarantined (`MASTER_QUARANTINED`), and `degraded` while its own database is degraded (`MASTER_DEGRADED`). A plugin can register more checks when the server starts. A check a plugin has not reported on yet is `unhealthy` with `NOT_REPORTED`, and one whose last report has lapsed is `unhealthy` with `REPORT_EXPIRED`. A check that does not count toward readiness (`"contributesToReadiness":false`) makes the server `degraded` at worst and never takes it out of readiness. When the server cannot read its own state, every health endpoint answers `503` with `SNAPSHOT_FAILED`.
+
+The server writes a row to its log each time a check's status or codes change, with the check's name, the plugin that registered it, and each reason's message.
+
+When a plugin exports a meter, the server writes a row to its log at the start with the meter's name, the labels it publishes and the most series one of its instruments publishes. Past that bound, a counter's further label sets add up in one series labelled `otel_metric_overflow="true"`.
 
 ### Scrape the metrics with Prometheus
 
