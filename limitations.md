@@ -6,7 +6,7 @@ Query-specific syntax and workarounds remain authoritative in the [MQL reference
 
 ## Deployment
 
-- One server owns each writable database file. Built-in replication, high availability, sharding, and multi-writer clustering are absent.
+- One server owns each writable database file. Replication, high availability, sharding, and multi-writer clustering are absent.
 - The production target is a trusted single-node deployment, not hostile multi-tenant isolation within one server process.
 - Tier-1 targets are the server on Linux, in its container image for `linux/amd64` and `linux/arm64`, and Studio's desktop application on Windows x64, on .NET 11. Each client runs on the runtimes [compatibility](compatibility.md#client-packages) lists for it.
 - The standalone server, which the container image runs, resolves only the settings in [configuration](configuration.md#standalone-server-environment). It opens every database with the engine's defaults apart from what those settings set, plus the plugins it loads ([what the server leaves at its defaults](configuration.md#what-the-server-leaves-at-its-defaults)).
