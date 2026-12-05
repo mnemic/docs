@@ -236,7 +236,7 @@ The help ends with the plugin folder's variable, `MNEMIC_PLUGIN_DIR`, and then t
 
 Duplicate, positional, malformed, and unknown host arguments fail with exit code `2`. The database port and the diagnostics port must differ, wherever each is set. A server started with both on one port exits with code `2`, such as `Invalid server configuration: --port and the diagnostics port must differ; both are 5151. Name another with --diagnostics-port or MNEMIC_DIAGNOSTICS_PORT.`
 
-The server process exits with `0` when it stopped on request, and with `2` when it refused its arguments or configuration, including a loaded plugin's settings. It exits with `3` when it ended on a failure, at startup or while it ran or stopped. That failure is the last row of its [log](#standalone-server-log), at `crit`. Any other status is the runtime's or the operating system's, such as `137` for a process that was killed.
+The server process exits with `0` when it stopped on request, and with `2` when it refused its arguments or configuration, including a setting a loaded plugin refuses. It exits with `3` when it ended on a failure, at startup or while it ran or stopped. That failure is the last row of its [log](#standalone-server-log), at `crit`. Any other status is the runtime's or the operating system's, such as `137` for a process that was killed.
 
 `--check-ready` exits with `0` for a ready server and with `1` otherwise. `--capture-wal-tail` exits with `0` once it reported or published the tail, and with `3` when the capture fails. It exits with `2` for a configuration it refuses, such as no `MNEMIC_WAL_ARCHIVE_URI`, a plugin setting the plugin refuses or a data directory a server holds.
 
@@ -408,7 +408,12 @@ MQL's [`SET STATEMENT TIMEOUT`](MqlReference/cancellation.md#set-statement-timeo
 
 ### What the server leaves at its defaults
 
-The server sets nothing beyond these variables and its arguments. A plugin it loads reads its own settings, such as `MNEMIC_VAMANA_PAGE_CACHE_BYTES`, and a plugin setting it refuses fails startup with exit code `2` before any database opens.
+The server sets nothing beyond these variables and its arguments. A plugin it loads reads its own settings, such as `MNEMIC_VAMANA_PAGE_CACHE_BYTES`. A setting the plugin refuses fails startup with exit code `2`, and the server prints one line that begins `Invalid server configuration:`, with no `crit` row:
+
+- A plugin that reads the setting when it is loaded refuses it before any database opens.
+- A plugin that reads it as a database opens at the start, or as the plugin starts, refuses it later. The server then first stops what it started and closes its databases.
+
+`--capture-wal-tail` and `--restore-server` exit with `2` in the same way when a plugin refuses its setting as they open the master database.
 
 Every database opens with the engine's defaults apart from what the variables set and the scrub cadence: the server scrubs cold pages every minute, at most 512 pages at a time. Its databases read at a snapshot ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), share one snapshot history budget ([memory](#memory)) and lock their files ([data directory](operations.md#data-directory)). A limit no variable sets, such as the in-memory query state, keeps its default ([limits and background work](#limits-and-background-work)).
 
@@ -432,14 +437,15 @@ Each row is one line:
 | Level | `trce`, `dbug`, `info`, `warn`, `fail` or `crit`. |
 | Category | The component that wrote the row. |
 | `[CODE]` | The stable error code of the outcome the row reports, the same code a client is answered with, absent on a row that reports none. |
+| `event=` | The number of the row's event, where its writer gave one, such as a plugin that numbers the events it documents. The server's own rows carry none, except a row it writes in place of one it could not render, which keeps that row's number. |
 | `db=` | The database the row concerns, absent on a row of the server itself. |
 | `conn=` | The first eight hexadecimal digits of the connection's id, which its `Client connected` row carries in full. A row no session caused has none. |
 | `user=` | The session's authenticated user. |
 | Message | The text after the colon. An exception follows it as its type, message and stack frames, separated by ` \| `. |
 
-A row never spans lines: line breaks and other control characters are written as escapes, and an over-long message or stack is cut with a count of what was left out.
+A row never spans lines: line breaks and other control characters are written as escapes, and an over-long message or stack is cut with a count of what was left out. The parts keep their names and their order, and a row shows a part only when it has a value for it.
 
-The level says whose failure a row reports. An error a client is answered with, such as a constraint violation or a syntax error, is one `info` row under its code without a stack, and the engine's own row for it is `dbug`. `warn` and above mean the server needs attention: `fail` is a failure of the server or an engine with its stack. `crit` means an engine entered quarantine or the server process ended on a failure. Alert on `warn` and above, or on a `[CODE]`.
+The level says whose failure a row reports. An error a client is answered with, such as a constraint violation or a syntax error, is one `info` row under its code without a stack, and the engine's own row for it is `dbug`. `warn` and above mean the server needs attention: `fail` is a failure of the server or an engine with its stack. `crit` means an engine entered quarantine or the server process ended on a failure. Alert on `warn` and above, on a `[CODE]`, or on an `event=` number a plugin documents.
 
 With audit on, `crit` also means the audit trail lost its proof of what came before. A restore of the server's identity rolled the trail back ([restore a server whose volumes are lost](backup-restore.md#restore-a-server-whose-volumes-are-lost)), or a start with `MNEMIC_AUDIT_ANCHOR_REPROVISION` made a new anchor ([audit](security.md#audit)). Nothing else is logged at `crit`: a plugin's failure, and a row of the web server the Studio plugin runs, is logged at `fail` at most.
 
