@@ -35,7 +35,8 @@ It answers `Database 'reports' created.`
 ### Rules
 
 - Write the name in brackets. Names compare without regard to case, so `[Reports]` names the same database as `[reports]`.
-- The server creates the database's file, `<name>.mnemic` in its data directory, and opens it before it registers the database. A create whose file cannot be made or opened registers nothing, so the name stays free.
+- The server creates the database's file, `<name>.mnemic` in its data directory, and opens it before it registers the database. Before it makes the file it saves a record of its intent, so a create that fails, or a server that stops, before the registration is saved leaves no file behind: the server deletes what the create made, at once or when it next starts, and the name stays free.
+- A database file the server does not list, left under the name, becomes the database with what it holds. Files an open or a file's creation leaves beside a database, such as a lock file, are not a database and are replaced.
 - Connecting as `sa` to a database the server does not hold creates it too ([the session's database](connecting.md#the-sessions-database)). Any other user's connection is refused with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) and creates nothing.
 - There is no `IF NOT EXISTS`. Run `LIST DATABASE` first when a script must work whether or not the database exists.
 - A name must work as a file name on every platform, so the rules below hold for `CREATE DATABASE`, `DROP DATABASE` and a connection that creates its database.
@@ -53,8 +54,10 @@ CREATE DATABASE [shop];
 | [`INVALID_VALUE`](errors.md#invalid_value) | The name holds a path separator, `..`, `:`, a NUL or control character, or one of `< > * ? " \|`, or ends with a dot or a space: `Invalid database name: 'a/b'. Names must not contain path separators.` | Choose a name that is a portable file name. |
 | [`RESERVED_NAME`](errors.md#reserved_name) | The name is `_master`, which holds the server's own catalog, or a Windows device name such as `CON`, `NUL` or `COM1`, alone or before an extension (`CON.db`). | Choose another name. |
 | [`SYNTAX_ERROR`](errors.md#syntax_error) | The brackets hold nothing or only white space: `CREATE DATABASE []`. | Write a name. |
-| [`DATABASE_DROP_IN_PROGRESS`](errors.md#database_drop_in_progress) | A drop of the same name has not finished: `Database 'reports' is being dropped. Retry once the drop has completed.` The class is `Transient`. | Retry once the drop has finished. |
+| [`DATABASE_DROP_IN_PROGRESS`](errors.md#database_drop_in_progress) | A drop of the same name has not finished: `Database 'reports' is being dropped. Retry once the drop has completed.` Also a create of the name the server cannot settle until it starts again. The class is `Transient`. | Retry once the drop has finished, or after the server restarted. |
 | [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller is not `sa`. | Run it as `sa`. |
+
+A server plugin that keeps state for each database records it in the same step as the create, and may refuse the create, as one that enforces a quota of databases does. When a plugin refuses or fails there, the create fails with that plugin's error, with its class and code, and creates nothing, a connection that would have created its database included.
 
 ## DROP DATABASE
 

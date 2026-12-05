@@ -1026,9 +1026,9 @@ To fix it, run the statement again: it reads the new definitions. Retryable. SQL
 
 Message: `Database 'shop' is being dropped. Retry once the drop has completed.`
 
-A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a database whose drop is still closing it and deleting its files ([DROP DATABASE](databases.md#drop-database)).
+A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a database whose drop is still closing it and deleting its files ([DROP DATABASE](databases.md#drop-database)). The same code answers for a database whose create the server cannot settle until it starts again, because whether its registration was saved is unknown (`Database 'shop' was being created, and the server cannot tell whether its registration committed. …`), and for a name whose earlier create or drop left files the server could not delete yet.
 
-To fix it, run it again once the drop finishes. The name is free then, and a second `DROP` fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
+To fix it, run it again once the drop finishes, or once the server has restarted for a create it could not settle. The name is free then, or the database is there, and a second `DROP` of a dropped name fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
 
 ### `DEADLOCK`
 
@@ -1405,7 +1405,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="createdby_source_missing"></a>`CREATEDBY_SOURCE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="createdby_target_missing"></a>`CREATEDBY_TARGET_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="database_catalog_semantics"></a>`DATABASE_CATALOG_SEMANTICS` | StructuralCorruption | A database row of the server's catalog is damaged, so the server does not open that database. Restore the server's identity backup. | [Restore a server](../backup-restore.md#restore-a-server-whose-volumes-are-lost) |
-| <a id="database_drop_intent"></a>`DATABASE_DROP_INTENT` | StructuralCorruption | The record of an unfinished drop is damaged, so the server start refuses to delete a file. Restore the server's data directory from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="database_drop_intent"></a>`DATABASE_DROP_INTENT` | StructuralCorruption | The record of an unfinished create or drop is damaged, so the server refuses to delete a file. Restore the server's data directory from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="database_file_missing"></a>`DATABASE_FILE_MISSING` | StructuralCorruption | The server lists the database, and its file is missing. Put the file back, or restore a backup under its catalog entry, which keeps its grants, with `RESTORE DATABASE … VERIFY` and `REOPEN DATABASE`. | [Restore a database whose file is gone](../backup-restore.md#restore-a-database-whose-file-is-gone) |
 | <a id="data_chain_cycle"></a>`DATA_CHAIN_CYCLE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="data_chain_link_range"></a>`DATA_CHAIN_LINK_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |

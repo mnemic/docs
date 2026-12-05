@@ -294,10 +294,10 @@ Returns:
 | Column | Type | Meaning |
 |---|---|---|
 | `Timestamp` | `DATETIME` | When the server decided. |
-| `Username` | `STRING` | The user the statement ran as. |
+| `Username` | `STRING` | The user the statement ran as, or `Plugin <identity>` for a `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` a server plugin ran, which no user name can be, since user names are stored in lower case. The plugin's name is in `Reason`. |
 | `Statement` | `STRING` | The statement's text, with each credential masked. |
 | `Decision` | `STRING` | `Allow` or `Deny`. |
-| `Reason` | `STRING` | The permission decided, such as `UserAdmin denied`. |
+| `Reason` | `STRING` | The permission decided, such as `UserAdmin denied`, or, for a server plugin's operation, the permission and the plugin, such as `ServerAdmin granted to plugin 'Catalog'`. A server plugin's operation is always allowed, and recorded only when audit records allows. |
 | `TargetDatabase` | `STRING` (nullable) | The database the statement ran on, or `NULL` for a server-wide one. |
 
 ### Rules
