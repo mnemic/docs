@@ -56,10 +56,13 @@ Make a pool of your own with `TcpTransportPoolOptions` and pass it to `OpenRemot
 |---|---|---|
 | `MaxConnectionsPerKey` | 16 | The most connections the pool holds for one set of settings, in use and idle together. |
 | `AcquireTimeout` | 10 seconds | How long an open waits for a connection when all are in use. `TimeSpan.Zero` fails at once. |
+| `ConnectTimeout` | 5 seconds | How long opening a new connection's TCP connection may take, resolving the host's name and trying every address it resolves to. |
+| `ConnectAnswerTimeout` | 30 seconds | How long a new connection waits for the server's answer to its `Connect`, the server's own deadline for authenticating a connection. |
 | `IdleTimeout` | 5 minutes | How long an idle connection is kept. `TimeSpan.Zero` keeps it. |
 | `HealthCheckOnAcquire` | `true` | Whether a reused connection is sent a `Ping` before an open takes it. |
 | `HealthCheckBypassWindow` | 500 milliseconds | How recently the connection must have heard from its server to be taken without a `Ping`. `TimeSpan.Zero` sends one every time. |
 | `EvictionInterval` | 60 seconds | How often idle connections and connections the server closed are closed. |
+| `TimeProvider` | `TimeProvider.System` | The clock the pool measures its waits and timeouts on. |
 
 Opens wait in the order they asked. One that waits longer than `AcquireTimeout` throws `ConnectionPoolExhaustedException` (`Mnemic.Client.Shared`), which names the host, the port, the database, the pool's capacity and how long it waited. Nothing reached the server, so it reports connections the application holds, not a server that did not answer:
 
@@ -96,7 +99,20 @@ It prints:
 1 connection to shop, all in use
 ```
 
+Opening a new connection has bounds of its own, which `AcquireTimeout` does not count. `ConnectTimeout` bounds the TCP connection, `ClientTlsOptions.HandshakeTimeout` the TLS handshake, and `ConnectAnswerTimeout` the server's answer to the `Connect` ([timeouts](connecting.md#timeouts-and-the-heartbeat)). When one passes, the pool closes the connection and the open throws `TimeoutException`, because the network or the server did not answer. So an open throws `ConnectionPoolExhaustedException` only while it waits for a connection, and `TimeoutException` only while it opens one.
+
 The pool reports its connections, the opens waiting and how long they wait through the client's metrics ([telemetry](telemetry.md#metrics)).
+
+### Run the pool on a clock of your own
+
+The pool measures each of its waits and timeouts on its `TimeProvider`:
+
+- `AcquireTimeout`.
+- `ConnectTimeout`, `ClientTlsOptions.HandshakeTimeout` and `ConnectAnswerTimeout`.
+- The `Ping` of a reused connection: its `HealthCheckBypassWindow` and its 2-second wait.
+- `IdleTimeout` and `EvictionInterval`.
+
+A test that gives the pool a fake clock, such as `FakeTimeProvider` from the `Microsoft.Extensions.TimeProvider.Testing` package, sees each of them pass when it advances the clock, and never before. A connection's heartbeat, the grace of a cancelled statement and the reset of a connection given back run on the system clock.
 
 ## Closing
 

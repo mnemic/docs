@@ -236,11 +236,11 @@ Opening a connection fails with `TimeoutException`, and the connection closes, w
 
 | Bound | What it covers |
 |---|---|
-| 5 seconds | Opening the TCP connection: resolving the host's name and trying every address it resolves to. |
+| The pool's `ConnectTimeout`, 5 seconds by default | Opening the TCP connection: resolving the host's name and trying every address it resolves to. |
 | `ClientTlsOptions.HandshakeTimeout`, 10 seconds by default | The whole TLS handshake, including the operating system's check of the server's certificate with its online revocation check, and a validator of yours. |
-| 30 seconds | The server's answer to the client's `Connect`, the server's own deadline for authenticating a connection. |
+| The pool's `ConnectAnswerTimeout`, 30 seconds by default | The server's answer to the client's `Connect`, the server's own deadline for authenticating a connection. |
 
-A pooled open of a new connection is bounded by the three together. The open's cancellation token fails it with `OperationCanceledException` instead. Where .NET looks a name up with a call that cannot be stopped, as on Linux and macOS, the client stops waiting for the lookup, which finishes on a thread-pool thread with its answer dropped.
+A pooled open of a new connection is bounded by the three together, and never by the pool's `AcquireTimeout`. A pool of your own sets the first and the last ([sizing and waiting](pooling.md#sizing-and-waiting)). The open's cancellation token fails it with `OperationCanceledException` instead. Where .NET looks a name up with a call that cannot be stopped, as on Linux and macOS, the client stops waiting for the lookup, which finishes on a thread-pool thread with its answer dropped.
 
 An open connection that sent nothing for 20 seconds sends a `Ping`. That keeps it inside the server's limit for a silent connection, 60 seconds unless its operator chose another. `transport.HeartbeatInterval` in the transport callback changes the interval, and `TimeSpan.Zero` turns the pings off. A statement runs as long as the server lets it ([statement timeouts](cancellation.md#statement-timeouts)), and its own cancellation token stops it sooner ([cancellation](cancellation.md)).
 
