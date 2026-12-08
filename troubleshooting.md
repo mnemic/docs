@@ -250,7 +250,7 @@ The data file is a Mnemic database of another format, which this release does no
 
 No release converts a file of another format in place, and the server refuses the connect with class `StructuralCorruption`. Create the database again with this release.
 
-1.0.0 and 1.0.1 read format version `1` only. They report `format version 2 is unsupported; exact version 1 is required` for a database a plugin that takes part in its commits has moved to version `2`. Open it with this release, or restore into it a backup taken before that plugin first registered.
+1.0.0 and 1.0.1 read format version `1` only. They report `format version 2 is unsupported; exact version 1 is required` for a database a plugin that takes part in its commits, or one that applies changes to it from another database, has moved to version `2`. Open it with this release, or restore into it a backup taken before that plugin first registered or first offered the database a change.
 
 > [!CAUTION]
 > `DROP DATABASE` deletes the database's files and its grants, and cannot be undone. Copy the file off the volume first if you may need it.
