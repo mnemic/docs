@@ -246,9 +246,11 @@ The server refuses the connect, and `REOPEN DATABASE`, with class `StructuralCor
 
 ### An open fails with `HEADER_FORMAT_VERSION` or `HEADER_STORAGE_LAYOUT`
 
-The data file is a Mnemic database of another format, which this release does not read. It reads format version `1` and storage layout `RGT1` only ([one version for each format](compatibility.md#one-version-for-each-format-and-protocol)). The open fails with [`HEADER_FORMAT_VERSION`](MqlReference/errors.md#header_format_version) or [`HEADER_STORAGE_LAYOUT`](MqlReference/errors.md#header_storage_layout). The message begins `Cannot open database: format version 2 is unsupported` or `Cannot open database: storage layout`, with the value the file holds.
+The data file is a Mnemic database of another format, which this release does not read. It reads format versions `1` and `2` and storage layout `RGT1` only ([one version for each format](compatibility.md#one-version-for-each-format-and-protocol)). The open fails with [`HEADER_FORMAT_VERSION`](MqlReference/errors.md#header_format_version) or [`HEADER_STORAGE_LAYOUT`](MqlReference/errors.md#header_storage_layout). The message begins `Cannot open database: format version 3 is unsupported` or `Cannot open database: storage layout`, with the value the file holds.
 
 No release converts a file of another format in place, and the server refuses the connect with class `StructuralCorruption`. Create the database again with this release.
+
+1.0.0 and 1.0.1 read format version `1` only. They report `format version 2 is unsupported; exact version 1 is required` for a database a plugin that takes part in its commits has moved to version `2`. Open it with this release, or restore into it a backup taken before that plugin first registered.
 
 > [!CAUTION]
 > `DROP DATABASE` deletes the database's files and its grants, and cannot be undone. Copy the file off the volume first if you may need it.

@@ -53,6 +53,10 @@ The versions are independent, so one boundary can change without the others.
 
 A 1.x release that changes a format writes it under a new version of that format's own marker, and keeps reading every version an earlier 1.x release wrote. The wire protocol stays at version `1` for all of 1.x.
 
+The database file and the WAL also have a version `2`, which records the commit origin position a plugin that takes part in a database's commits needs. Only such a database is written in it, from the open where that plugin first registers: its file header becomes version `2`, in both of its copies, and so do the WAL segments it writes from then on, including the copies of them that its backups and its WAL archive hold. The backup and WAL archive formats themselves stay at version `1`. Every other database stays at version `1`, byte for byte. A database at version `2` stays there, also when it is opened without the plugin.
+
+1.0.0 and 1.0.1 read only version `1`. They refuse a database whose header is version `2`, before they write anything, with `HEADER_FORMAT_VERSION`: `Cannot open database: format version 2 is unsupported; exact version 1 is required. Recreate the database.` To go back to one of them, restore a backup taken before the plugin first registered ([roll back](upgrade.md#roll-back)).
+
 A file, a record or a message of a version no 1.x release wrote is refused rather than interpreted, and so is one whose version is missing or malformed. Mnemic never guesses at bytes another layout wrote, since reading them as its own could produce a database that looks right and is not.
 
 ## Clients, servers and plugins

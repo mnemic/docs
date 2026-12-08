@@ -394,7 +394,7 @@ One row: the release and the database's format, as PostgreSQL's `version()` retu
 |---|---|---|
 | `Product` | `STRING` | `Mnemic`. |
 | `Version` | `STRING` | The release and the source revision it was built from, such as `1.0.0+bdc3c49…`, as a server's [Connect-Ok](../Protocol/connection.md#connect-ok) names it. |
-| `FormatVersion` | `INT32` | The database file's format version ([compatibility](../compatibility.md)). |
+| `FormatVersion` | `INT32` | The database file's format version: `1`, or `2` once a plugin that takes part in the database's commits has registered ([compatibility](../compatibility.md#one-version-for-each-format-and-protocol)). |
 | `PageSize` | `INT32` | The page size in bytes. |
 | `Runtime`, `Os`, `ProcessArchitecture` | `STRING` | What the server runs on. |
 | `AppliedCommitSequenceNumber` | `INT64` | The last commit applied to the database's pages. |
