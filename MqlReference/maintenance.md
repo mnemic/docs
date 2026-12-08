@@ -157,6 +157,7 @@ A refused restore stages nothing and leaves an earlier staged restore as it was.
 | [`WAL_ARCHIVE_KEY_MISSING`](errors.md#wal_archive_key_missing) | The backup is sealed under a key the server's key file does not list. The message names the key. The class is `Validation`. | Add the key to the key file, below the current one. |
 | [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](errors.md#wal_archive_protection_unsupported) | The backup is sealed, and the server has no archive key, or cannot open its seal. The class is `Validation`. | Start the server with the archive key file. |
 | [`WAL_ARCHIVE_AUTHENTICATION_FAILED`](errors.md#wal_archive_authentication_failed) | A byte or the length of a sealed backup is not the one it was sealed with. It quarantines nothing. | Treat the copy as damaged, and restore another. |
+| [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | A server plugin takes part in each commit of the database, and the restore, with or without `USING ARCHIVE`, would replace the database underneath it. | Restore while no plugin takes part in the database's commits. `VERIFY RESTORE` still checks the backup. |
 
 ## Server identity
 
@@ -457,6 +458,7 @@ A preflight replays nothing and reports zero in every replay count. A rehearsal 
 | [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](errors.md#wal_archive_protection_unsupported) | The engine cannot verify the protection the archive or the base records, or refuses it as weaker than it requires, such as integrity-only history on a server with an archive key. The class is `Validation`. | Configure the archive key the archive was written with. |
 | [`WAL_ARCHIVE_DAMAGED`](errors.md#wal_archive_damaged) | An object of the archive does not parse, its digest or the segments' hash chain does not verify, or it contradicts the objects it is bound to. It quarantines nothing: the statement fails and the database keeps serving. | Recover the archive from an independent copy, or take a new `REQUIRE PITR` base. |
 | [`WAL_ARCHIVE_AUTHENTICATION_FAILED`](errors.md#wal_archive_authentication_failed), [`WAL_ARCHIVE_METADATA_AUTHENTICATION_FAILED`](errors.md#wal_archive_metadata_authentication_failed) | A protected archive object or the base fails authentication. It quarantines nothing. | Treat the object as tampered with, and recover it from an independent copy. |
+| [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | A server plugin takes part in each commit of the database, and `RESTORE … USING ARCHIVE` would replace the database underneath it. `VERIFY RESTORE` stays allowed. | Restore while no plugin takes part in the database's commits. |
 
 ### WAL archive retention
 

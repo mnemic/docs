@@ -331,6 +331,7 @@ The answer to `BEGIN TRANSACTION` carries the transaction's identity, a `GUID` (
 - Once the creator commits, rolls back or disconnects, a joiner's next statement fails with `INVALID_TRANSACTION_STATE`, naming the outcome, and over a connection each later one fails with `TX_ABORTED` until the joiner's `ROLLBACK`:
   - `The distributed transaction was committed by the creator; no further statements may be submitted.`
   - `The distributed transaction was rolled back by the creator.`
+  - `The creator's commit of the distributed transaction has an outcome the engine does not know (COMMIT_OUTCOME_UNKNOWN); it is resolved when the database reopens, so do not repeat the transaction's work before then.`, when the creator's commit left its outcome unknown ([`COMMIT_OUTCOME_UNKNOWN`](errors.md#commit_outcome_unknown)). After the database reopens, read whether the work is there before you run it again.
   - `Transaction has been aborted by the creator.`, when the creator disconnected.
 
   Use the outcome to decide whether to run the work again, so committed work is not applied twice.

@@ -752,6 +752,24 @@ BEGIN MIGRATION 0;
 
 To fix it, read the level, `FROM [Mnemic].[Migrations]` lists it, and decide which migration still applies ([BEGIN MIGRATION](migrations.md#begin-migration)). Not retryable unchanged. SQLSTATE `55000`.
 
+### `STRUCTURAL_CHANGE_REQUIRES_STATEMENT`
+
+Messages include `Creating the collection '[Shop].[Orders]' cannot happen outside an MQL statement while a plugin takes part in this database's commits: make the change with an MQL statement, and open an existing collection only with options that match its definition.` and, for a restore, which no statement can carry either, `Restoring a backup over this database cannot happen while a plugin takes part in this database's commits: it would replace the database underneath that plugin; restore while no plugin takes part in its commits, or check the backup without replacing the database, as VERIFY RESTORE does.`
+
+A server plugin takes part in each commit of the database, and an application that embeds the engine, or a plugin, changed the database's structure through an engine API instead of an MQL statement. Only a statement's text can be handed to the plugin, so these calls are refused: creating a collection, opening an existing one with options that differ from its definition, altering, renaming or dropping a collection, defining or dropping an index, registering or dropping an enum or named type, renaming a namespace, setting the created-by policy, and restoring a backup over the database through the engine's restore calls. The call is refused before its change takes effect, or the commit that carries the change is refused before it takes part, so nothing of it remains. Collections in the `[Mnemic]` and `[Mnemic.*]` system namespaces are never refused, verifying or rehearsing a point-in-time restore, which leaves the database unchanged, stays allowed, and so does a plugin's snapshot install, which only stages an image that the next open of the database installs.
+
+To fix it, make the change with an MQL statement, such as [`CREATE COLLECTION`](ddl.md#create-collection) or [`ALTER COLLECTION`](ddl.md#alter-collection), open an existing collection only with options that match its definition, or restore while no plugin takes part in the database's commits. Not retryable unchanged. SQLSTATE `0A000`.
+
+### `STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`
+
+Messages include `RESTORE cannot run while a plugin takes part in this database's commits: it would replace the database underneath that plugin; restore while no plugin takes part in its commits, or check the backup with VERIFY RESTORE.` and, for a plugin's statement, `<statement> cannot run while a plugin takes part in this database's commits: it is a plugin statement that defines structure of the plugin's own, which another engine can reproduce only from text its plugin gives for a statement that commits on its own; run it while no plugin takes part in the database's commits.` A plugin's statement whose plugin gives no such text for it reports `<statement> cannot run while a plugin takes part in this database's commits: its plugin gives no text that reproduces it, as for a statement that reads a parameter its text cannot carry; write the values into the statement, or run it while no plugin takes part in the database's commits.`
+
+A server plugin takes part in each commit of the database, and the statement would change the database in a way the plugin cannot be handed as the statement's text: a [`RESTORE … VERIFY`](maintenance.md#restore--verify), with or without `USING ARCHIVE`, which would replace the database underneath the plugin, a statement a plugin adds to MQL that changes the database and needs DDL permission, which defines structure of that plugin's own that no user row carries, or a statement that reads a parameter its text cannot carry. A plugin's statement runs all the same when it commits on its own and its plugin gives the text that reproduces it, every parameter written in as its value, as [`CREATE VECTOR INDEX` and `DROP VECTOR INDEX`](vectors.md#vector-indexes) do unless the index's `WHERE` reads a parameter. The statement is refused before it runs, so nothing changed. [`VERIFY RESTORE`](maintenance.md#verify-restore), which replaces nothing, stays allowed.
+
+A statement in a migration that writes rows is refused too when it writes them outside the steps whose rows the plugin is handed as written: filling a materialized view, the referential actions for the keys a materialized view loses when it is refreshed or rebuilt, reconciling an incremental view at `COMMIT MIGRATION`, the deletes of `DROP SUBTYPE`, the referential actions of `DROP COLLECTION`, and the rewrite of `ALTER ENUM … REPLACE`. That refusal comes as the statement writes the rows, and the migration rolls back, so nothing it changed remains.
+
+To fix it, restore the database, or run the plugin's statement, while no plugin takes part in its commits, write the parameter's value into the statement, or run the migration while no plugin takes part in the database's commits. Not retryable. SQLSTATE `0A000`.
+
 ### `SYNTAX_ERROR`
 
 Message, for example: `Expected FROM but found 'SELECT' (Select) at position 0.`
@@ -1022,6 +1040,14 @@ A migration or a schema change published new definitions while the statement ran
 
 To fix it, run the statement again: it reads the new definitions. Retryable. SQLSTATE `40001`.
 
+### `COMMITS_CLOSING`
+
+Message: `The engine is closing, so it refused the commit and nothing was committed. Run the transaction again once the database is open.`
+
+The database was closing, as when the server stops or `REOPEN DATABASE` closes it, while a server plugin takes part in each of its commits. A commit the plugin had not received yet is refused and writes nothing. The commits the plugin had already received get a short grace period, 10 seconds by default, for the plugin to answer, and each finishes with that answer. One the plugin has not answered when the grace period ends returns [`COMMIT_OUTCOME_UNKNOWN`](#commit_outcome_unknown).
+
+To fix it, run the transaction again once the database is open. Retryable. No SQLSTATE analogue.
+
 ### `DATABASE_DROP_IN_PROGRESS`
 
 Message: `Database 'shop' is being dropped. Retry once the drop has completed.`
@@ -1162,6 +1188,14 @@ A statement needed a page while every frame of the buffer pool that holds it was
 
 To fix it, run the statement again when the load drops, or give each database a larger buffer pool, the server's `MNEMIC_BUFFER_POOL_BYTES` ([memory settings](../configuration.md#memory-settings)). Retryable. SQLSTATE `53200`.
 
+### `COMMIT_CHANGESET_TOO_LARGE`
+
+Message: `The transaction's row changes need <n> bytes, more than the <n> bytes one commit may carry, so the write failed and nothing was committed. Split the work into smaller transactions.`
+
+A server plugin takes part in each commit of the database, and a write would take the rows its transaction changed past what one commit may hand it: 256 MiB, counting each changed row's key and row images plus 256 bytes for the row itself, so a statement that changes many small rows, such as a large `DELETE`, can meet the limit too. The write fails before the commit. Outside a transaction, the statement writes nothing. Inside one, the transaction becomes abort-only, and only a rollback ends it ([transactions](transactions.md)).
+
+To fix it, split the work into smaller transactions, such as a large `UPDATE` or `DELETE` into ranges of keys. The limit is one no setting of the server changes. Retryable by its class, but running the same transaction again meets the same limit. SQLSTATE `54000`.
+
 ### `COVERED_STATE_LIMIT`
 
 Message: `Covered range preparation for '<collection>' index '<index>' exceeds its <n>-byte retained candidate budget.`
@@ -1229,6 +1263,24 @@ Messages include `Statement cancelled: timeout exceeded after 30s (elapsed 30.04
 The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, or a drop or close of its database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)).
 
 To fix it, run the statement again if you still want it, with a longer timeout if it ran out. Not retryable by class. SQLSTATE `57014`.
+
+### `COMMIT_OUTCOME_UNKNOWN`
+
+Message: `The commit's outcome is not known to this engine; it is resolved when the engine reopens.`
+
+The database does not know whether your commit happened. A server plugin takes part in each commit of the database, and it failed without refusing your commit, did not answer within its deadline or before the database finished closing, or accepted the commit and the database then failed before writing it. Unlike other `Cancellation` errors, nothing is rolled back: the database wrote nothing of the commit, but the plugin may have acted on it. Committing or rolling back the transaction again returns the same error. A session joined to the transaction is told the outcome is unknown, never that it was rolled back ([`JOIN TRANSACTION`](transactions.md#join-transaction)).
+
+The database then stops accepting commits ([`COMMITS_HALTED`](#commits_halted)), and `[Mnemic].[Health]` shows a `Degraded` row with this code that only reopening the database clears ([faults the engine reports](health.md#faults-the-engine-reports)). Reads go on.
+
+To fix it, find the cause in the server's log, then open the database again with [`REOPEN DATABASE`](databases.md#reopen-database) or a server restart. After that, read whether your change is there before you run it again. Not retryable by class. No SQLSTATE analogue.
+
+### `COMMITS_HALTED`
+
+Message: `Commits are halted until the engine reopens: <reason>`, where the reason says what halted them.
+
+The database stopped accepting commits. A server plugin that takes part in each commit left a commit's outcome unknown ([`COMMIT_OUTCOME_UNKNOWN`](#commit_outcome_unknown)), a commit the plugin accepted could not be written, the plugin gave a commit a position that does not follow the one before it, or a statement completed without its change reaching the plugin ([`COMMIT_PARTICIPANT_CONTRACT`](#commit_participant_contract)). A later commit could then be written behind one whose outcome the database does not know, or behind a change the plugin lacks, so it refuses every commit until it opens again. `[Mnemic].[Health]` shows the cause as a `Degraded` row that only reopening the database clears ([faults the engine reports](health.md#faults-the-engine-reports)). Nothing of a refused commit is written, and reads go on.
+
+To fix it, find the cause in the message and the server's log, then open the database again with [`REOPEN DATABASE`](databases.md#reopen-database) or a server restart. Not retryable by class. No SQLSTATE analogue.
 
 ### `SESSION_TERMINATED`
 
@@ -1392,6 +1444,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="commit_chain_role_not_held"></a>`COMMIT_CHAIN_ROLE_NOT_HELD` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="commit_collection_catalog_missing"></a>`COMMIT_COLLECTION_CATALOG_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="commit_collection_lock_missing"></a>`COMMIT_COLLECTION_LOCK_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_participant_contract"></a>`COMMIT_PARTICIPANT_CONTRACT` | ContractViolation | A statement's change may not have reached the server plugin that takes part in each commit of the database, so the statement failed. A refused commit wrote nothing. A statement that succeeded after a commit of its was written also halts the database's commits: every later commit fails with [`COMMITS_HALTED`](#commits_halted) until you reopen the database with [`REOPEN DATABASE`](databases.md#reopen-database) or a server restart, `[Mnemic].[Health]` shows a `Degraded` row with this code that `ALTER ENGINE RESUME` refuses, and reads go on. When the statement is a plugin's, its plugin misused the scope that marks the commit carrying the statement: it committed twice inside the scope, opened the scope from a statement the engine does not hand to that server plugin, or committed the statement's change outside the scope. Report that to the plugin's author. Otherwise it is an engine defect: report it with the statement and the server log. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="commit_sequence_exhausted"></a>`COMMIT_SEQUENCE_EXHAUSTED` | ContractViolation | The database used up its commit sequence, so it takes no more commits, and reads go on. Load its data into a new database, and report it. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="commit_transient_after_marker"></a>`COMMIT_TRANSIENT_AFTER_MARKER` | ContractViolation | A lock timeout or contention arrived after the commit was recorded. The commit is durable: do not run it again. Reopen the database, whose recovery finishes it. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="compound_key_corrupt"></a>`COMPOUND_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
@@ -1604,7 +1657,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="temporal_unique_owner_resolver_missing"></a>`TEMPORAL_UNIQUE_OWNER_RESOLVER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="temporal_valid_from_missing"></a>`TEMPORAL_VALID_FROM_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="temporal_version_valid_from_missing"></a>`TEMPORAL_VERSION_VALID_FROM_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="transaction_completion_inside_operation"></a>`TRANSACTION_COMPLETION_INSIDE_OPERATION` | ContractViolation | A trigger or plugin tried to commit, roll back or end the transaction or migration whose statement still runs it, from an ordinary statement or from that `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` itself. The attempt is refused and the running statement keeps the outcome. Complete the transaction or migration from the session, after the statement. | [Transactions](transactions.md#details) |
+| <a id="transaction_completion_inside_operation"></a>`TRANSACTION_COMPLETION_INSIDE_OPERATION` | ContractViolation | A trigger or plugin tried to commit, roll back or end the transaction or migration whose statement still runs it, from an ordinary statement or from that `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` itself; or a plugin that takes part in the database's commits tried to commit on the same database while it decided on a commit, which waits for its answer, or, while such a plugin takes part, a plugin's hook that runs before a commit tried to commit on the same database, which waits for that commit. The attempt is refused and the running statement keeps the outcome. Complete the transaction or migration from the session, after the statement; a plugin that takes part in commits writes elsewhere, and a hook that runs before a commit writes after that commit. | [Transactions](transactions.md#details) |
 | <a id="transaction_completion_owner_suspended"></a>`TRANSACTION_COMPLETION_OWNER_SUSPENDED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="transaction_hook_context_missing"></a>`TRANSACTION_HOOK_CONTEXT_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="transaction_lifecycle_observer_failed"></a>`TRANSACTION_LIFECYCLE_OBSERVER_FAILED` | StructuralCorruption | A plugin's observer failed after a transaction ended, and the database is quarantined. Reopen the database, and check the plugin. | [Recovery](health.md#faults-that-require-recovery) |
