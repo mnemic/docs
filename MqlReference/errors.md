@@ -458,11 +458,11 @@ To fix it, provide a key of 32 random bytes. The server's key file holds each ke
 
 ### `ENGINE_READ_ONLY`
 
-Message: `INSERT: Engine is read-only — <reason>`
+Messages: `INSERT: Engine is read-only — <reason>` and `INSERT: Engine is fenced — <reason>`
 
-The database's role is `ReadOnly`, which a plugin set, and the statement writes. Reads, `COMMIT` and `ROLLBACK` still run. The message names the statement's kind and the role's reason.
+The database's role is `ReadOnly` or `Fenced`, which a plugin set, and the statement writes. Reads and `ROLLBACK` still run, and under `ReadOnly` so does `COMMIT`, so changes staged earlier can settle. The message names the statement's kind, the role and its reason. A plugin can give a role's refusals a class and code of its own instead, with the same message.
 
-To fix it, send the write to a writable database, or wait for the role to change ([read-only and draining databases](health.md#read-only-and-draining-databases)). Not retryable against this database. SQLSTATE `25006`.
+To fix it, send the write to a writable database, or wait for the role to change ([read-only, draining and fenced databases](health.md#read-only-draining-and-fenced-databases)). Not retryable against this database. SQLSTATE `25006`.
 
 ### `FEATURE_NOT_SUPPORTED`
 
@@ -1069,7 +1069,7 @@ To fix it, run the whole transaction again. When it happens often, take locks in
 
 Message: `INSERT: Engine is draining — <reason>`
 
-The database's role is `Draining`, which a plugin set to take it out of service in steps. Work already begun finishes, and a new transaction, migration or write outside one fails ([read-only and draining databases](health.md#read-only-and-draining-databases)).
+The database's role is `Draining`, which a plugin set to take it out of service in steps. Work already begun finishes, and a new transaction, migration or write outside one fails ([read-only, draining and fenced databases](health.md#read-only-draining-and-fenced-databases)).
 
 To fix it, run it again once the role changes, or against another database. Retryable. SQLSTATE `57P03`.
 

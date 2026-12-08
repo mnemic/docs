@@ -270,7 +270,7 @@ Returns:
 - A range must start where a retained record ends and cover every level up to `to`. A range that cuts through an earlier merge, or crosses a gap in the history, fails with `INVALID_VALUE` instead of moving or dropping statements.
 - Both levels are zero or more, `from` is below `to`, and `to` is at most the current level, or the statement fails with `INVALID_VALUE` (`Cannot merge through level 5: committed schema level is 3.`).
 - Run it outside a transaction or migration: inside one it fails with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) (`Cannot merge migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. The rewrite commits in one transaction, and it waits for a `COMMIT MIGRATION` or another `MERGE MIGRATION` that runs at the same time.
-- It needs a writable database. A read-only one refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and a draining one with [`ENGINE_DRAINING`](errors.md#engine_draining) ([engine roles](health.md)).
+- It needs a writable database. A read-only or fenced one refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and a draining one with [`ENGINE_DRAINING`](errors.md#engine_draining) ([engine roles](health.md#read-only-draining-and-fenced-databases)).
 
 ### Errors
 
@@ -278,7 +278,7 @@ Returns:
 |---|---|---|
 | [`INVALID_VALUE`](errors.md#invalid_value) | A level is negative (`Migration levels must be non-negative.`), `from` is not below `to`, `to` is past the current level, or the range cuts through a merge or crosses a gap. | Name a range of whole records up to the current level. |
 | [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | A transaction or a migration is open (`Cannot merge migrations while a migration is in progress.`). | Run it on its own. |
-| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | The database is read-only. | Merge once the database is writable. |
+| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | The database is read-only or fenced. | Merge once the database is writable. |
 | [`ENGINE_DRAINING`](errors.md#engine_draining) | The database is draining. | Merge once the role changes. |
 | [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | The merged record would be larger than a document may be (`Merged migration history exceeds the configured <n>-byte document limit.`). | Merge a shorter range. |
 | [`DDL_CATALOG_STRING_INVALID`](errors.md#ddl_catalog_string_invalid) | A history record's `Statements` is NULL, empty, cut short or malformed. Nothing is merged. | It is an engine fault: keep the database for diagnosis, and never delete the record to get past it ([engine faults](errors.md#engine-faults)). |
@@ -307,7 +307,7 @@ The script starts with `BEGIN MIGRATION 0`, `CREATE COLLECTION [Shop].[Customers
 - It holds only schema statements. The `UPDATE` in the [multi-step migration](#multi-step-migration) is not in it, so a script rebuilds the schema of the range, not its data.
 - The script restores each migration's `BEGIN MIGRATION` and `COMMIT MIGRATION`, also across a merged record, which matters for two rewriting `ALTER`s that must commit apart. A migration that was empty stays an empty pair.
 - The range rules are `MERGE MIGRATION`'s, and the range is read in one go, so a script never mixes records from before and after a concurrent merge.
-- Run it outside a transaction or migration: inside one it fails with `INVALID_TRANSACTION_STATE` (`Cannot script migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. It is a read, so it runs on a read-only or draining database, while `MERGE MIGRATION` needs a writable one. A migration already open may continue on a draining database, and can still commit or abort.
+- Run it outside a transaction or migration: inside one it fails with `INVALID_TRANSACTION_STATE` (`Cannot script migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. It is a read, so it runs on a read-only, draining or fenced database, while `MERGE MIGRATION` needs a writable one. A migration already open may continue on a draining database, and can still commit or abort.
 
 ### Errors
 

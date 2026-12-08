@@ -99,7 +99,7 @@ Returns:
 
 - On a connection bound to a database, both statements read that database's names and need `Read` on it, as a query does.
 - On a server-level connection they name none of the server's own objects: they complete the grammar, functions, settings and the databases the caller may read, and any signed-in caller runs them.
-- Both run on a database whose role is `ReadOnly` or `Draining`, and on one quarantined by a lone [`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed) ([engine health](health.md#reads-after-a-failed-wal-flush)).
+- Both run on a database whose role is `ReadOnly`, `Draining` or `Fenced`, and on one quarantined by a lone [`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed) ([engine health](health.md#reads-after-a-failed-wal-flush)).
 - With audit set to record allowed decisions, each request is audited by its own text, `COMPLETE @text AT @position`, never by the text it reads ([LIST AUDIT](auth-admin.md#list-audit)).
 
 The server runs one statement at a time on a connection, so an editor asks on a connection of its own: there a request never waits behind a statement the editor's script runs, and never runs inside that script's transaction.

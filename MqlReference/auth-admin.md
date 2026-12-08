@@ -341,7 +341,7 @@ The statements on this page fail with these codes, all of class `User`:
 
 ### Details
 
-The statements that change users, roles or grants each commit on their own, and need the engine they run on to accept writes: the bound database's, or the server's own on a server-level connection. A database that its role made read-only refuses them with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and one that is draining with [`ENGINE_DRAINING`](errors.md#engine_draining), even inside an open transaction ([engine health](health.md)). The `LIST` statements change nothing and run in both.
+The statements that change users, roles or grants each commit on their own, and need the engine they run on to accept writes: the bound database's, or the server's own on a server-level connection. A database that its role made read-only or fenced refuses them with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and one that is draining with [`ENGINE_DRAINING`](errors.md#engine_draining), even inside an open transaction ([engine roles](health.md#read-only-draining-and-fenced-databases)). The `LIST` statements change nothing and run in every role.
 
 ## Common mistakes
 

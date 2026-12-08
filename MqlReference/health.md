@@ -188,7 +188,7 @@ A fault keeps the failure its detector met, with its type, message and stack tra
 
 The standalone server writes the failure on the log row of the fault ([server log](../configuration.md#standalone-server-log)).
 
-## Read-only and draining databases
+## Read-only, draining and fenced databases
 
 A plugin can set a database's role to take it out of service in steps, beside its health:
 
@@ -197,6 +197,9 @@ A plugin can set a database's role to take it out of service in steps, beside it
 | `Writable` | Every statement the caller may run. |
 | `ReadOnly` | Reads, and the end of work already begun: `COMMIT` and `ROLLBACK` run, so changes staged earlier can settle. A statement that writes fails with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), whose message names the role's reason. |
 | `Draining` | As `ReadOnly`, and a write inside a transaction or migration already open goes on. A new transaction or migration, and a write outside one, fails with [`ENGINE_DRAINING`](errors.md#engine_draining), which you retry once the role changes. |
+| `Fenced` | Reads, `ROLLBACK`, and the changes a plugin applies to the database. A statement that writes fails with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), inside a transaction or migration already open too, and so does schema a plugin replays into it as statements. |
+
+The plugin that sets a role can give its refusals a class and code of its own in place of `ENGINE_READ_ONLY` or `ENGINE_DRAINING`, such as a retryable one when the write can succeed against another database. The message keeps its form, `INSERT: Engine is fenced — <reason>`, and the plugin's documentation lists its codes.
 
 Reads run in every role, including `BACKUP` and `SCRIPT MIGRATION`. `EXPLAIN ANALYZE` counts as the statement it runs. Database management statements and the connection that creates its database follow the role of the server's own database, and every other statement that of the bound database. A quarantine can refuse a statement that the role runs.
 
@@ -231,7 +234,7 @@ It answers with the policy in force, such as `Admission updated: maxBytes=268435
 - A percentage may be a fraction, `0.70`, or a percent, `70`: a value above 1 is divided by 100. After the change the three must hold `warn < spill < reject`, each strictly between 0 and 1. `MaxBytes` is a positive whole number, and the three points must fall on different whole bytes of it.
 - On a server, every database shares one budget, so the statement changes it for all of them. The server keeps the policy in its own database and applies it again at its next start.
 - The engine checks the whole new policy and writes it down before it applies it, so a failed or cancelled statement leaves the policy as it was. Two statements that change different keys at once both take effect.
-- It runs outside a transaction or migration, since `ROLLBACK` could not undo it, and needs `ServerAdmin`. A `ReadOnly` database refuses it, and so does a `Draining` one.
+- It runs outside a transaction or migration, since `ROLLBACK` could not undo it, and needs `ServerAdmin`. A `ReadOnly` database refuses it, and so do a `Draining` and a `Fenced` one.
 - `EXPLAIN ANALYZE` shows the reservations a statement made and the policy in force in its `AdmissionDecisions` column, as `reserved=X/max=Y warn=W%/spill=S%/reject=R% crossings=Z`. `crossings` counts every crossing during the statement, including those of statements running beside it.
 
 ### Errors
