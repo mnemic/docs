@@ -13,7 +13,7 @@ Run one Mnemic server day to day: give it a volume of its own, create your appli
 | Settings | Your changes to the compose file go in `compose.override.yaml` beside it. | [Change the server's settings](#change-the-servers-settings) |
 | Applications | Each signs in as a user of its own, granted one role on its database. | [Create an application user](#create-an-application-user) |
 | Health | `/health/live`, `/health/ready`, `/metrics` and `/tls` on port `5151`, on loopback inside the container. | [Health and metrics](#health-and-metrics) |
-| Stopping | `SIGTERM` drains work and checkpoints within the 30-second grace the compose file gives. | [Start and stop](#start-and-stop) |
+| Stopping | `SIGTERM` withdraws readiness, lets plugins that prepare finish (up to `MNEMIC_STOP_PREPARATION_TIMEOUT`), ends sessions and checkpoints. The compose file's 30-second grace covers a server whose plugins do not prepare. | [Start and stop](#start-and-stop) |
 | Integrity | A scrub rechecks 512 cold pages a minute, and `VERIFY DATABASE` checks every page. | [Check integrity](#check-integrity) |
 | Backups | `BACKUP TO` and `BACKUP SERVER TO`, while the server serves. | [Backups](#backups) |
 
@@ -35,7 +35,17 @@ Stop it with `SIGTERM`, which `docker compose stop` sends:
 docker compose stop mnemic
 ```
 
-The server stops accepting connections, lets running work finish, writes a checkpoint, flushes its files and exits. The compose file gives it 30 seconds for that (`stop_grace_period`). Give an orchestrator at least as long. A kill or a crash loses no committed write, since the next start recovers from the WAL, but it is an incident to look into, not a way to stop the server.
+The server reports not ready and lets plugins that asked for it prepare for the stop while it still serves, for up to `MNEMIC_STOP_PREPARATION_TIMEOUT`, `10s` by default ([stopping](configuration.md#stopping)). It then ends running statements and sessions with [`SESSION_TERMINATED`](MqlReference/errors.md#session_terminated), stops accepting connections, writes a checkpoint, flushes its files and exits.
+
+Without plugins that prepare, the stop takes up to about 15 seconds plus the checkpoint. The 30 seconds the compose file gives it (`stop_grace_period`) cover that. With such plugins, give it at least `MNEMIC_STOP_PREPARATION_TIMEOUT` plus 15 seconds, plus the time the plugins take to stop, plus 10 seconds while the databases close. To start with, give it 60 seconds in `compose.override.yaml` ([change the server's settings](#change-the-servers-settings)):
+
+```yaml title="compose.override.yaml"
+services:
+  mnemic:
+    stop_grace_period: 60s
+```
+
+Give an orchestrator at least as long. A kill or a crash loses no committed write, since the next start recovers from the WAL, but it is an incident to look into, not a way to stop the server.
 
 Start it again. `docker compose up` also recreates the container when `compose.yaml` changed:
 
@@ -221,7 +231,7 @@ The diagnostics listener serves plain HTTP on port `5151`, or the port `MNEMIC_D
 | Endpoint | Answers |
 |---|---|
 | `/health/live` | HTTP `200` while the server process runs. |
-| `/health/ready` | HTTP `200` when the server accepts connections, its own database is not quarantined and no plugin health check that counts toward readiness is unhealthy, and HTTP `503` otherwise. A user database's quarantine affects that database alone: read it from that database's `[Mnemic].[Health]` ([health](MqlReference/health.md)). |
+| `/health/ready` | HTTP `200` when the server accepts connections, is not stopping, its own database is not quarantined and no plugin health check that counts toward readiness is unhealthy, and HTTP `503` otherwise. A user database's quarantine affects that database alone: read it from that database's `[Mnemic].[Health]` ([health](MqlReference/health.md)). |
 | `/health` | The server's health, as `{"status":"healthy","ready":true,"acceptsWrites":true,"checks":[…]}`: HTTP `200` while it is `healthy` or `degraded`, and HTTP `503` when it is `unhealthy`, which is exactly when it is not ready. Each check reads `{"name":"server","status":"healthy","contributesToReadiness":true,"reasons":[]}`, the server's own check first and then those its plugins registered; a check that has a say in where writes go also carries `acceptsWrites`. `reasons` holds codes such as `NOT_REPORTED`; the server's log holds the messages. |
 | `/health/{name}` | One check, as a check reads in `/health`: HTTP `200` while it is `healthy` or `degraded`, and HTTP `503` when it is `unhealthy`. `/health/server` is the server's own check. HTTP `404` for a name no check has. |
 | `/health/writable` | `{"acceptsWrites":true}` with HTTP `200` when the server is ready, its own database's role is writable and every check that has a say in where writes go says yes; `{"acceptsWrites":false}` with HTTP `503` otherwise. Route writes by it. |
@@ -234,7 +244,7 @@ The listener binds `127.0.0.1` inside the container unless `MNEMIC_DIAGNOSTICS_A
 
 ### Read the server's health
 
-The server's own check, `server`, is `unhealthy` while the server does not accept connections (`NOT_ACCEPTING`) or its own database is quarantined (`MASTER_QUARANTINED`), and `degraded` while its own database is degraded (`MASTER_DEGRADED`). A plugin can register more checks when the server starts. A check a plugin has not reported on yet is `unhealthy` with `NOT_REPORTED`, and one whose last report has lapsed is `unhealthy` with `REPORT_EXPIRED`. A check that does not count toward readiness (`"contributesToReadiness":false`) makes the server `degraded` at worst and never takes it out of readiness. When the server cannot read its own state, every health endpoint answers `503` with `SNAPSHOT_FAILED`.
+The server's own check, `server`, is `unhealthy` before the server accepts connections (`NOT_ACCEPTING`), from the moment it begins to stop (`STOPPING`), and while its own database is quarantined (`MASTER_QUARANTINED`). It is `degraded` while its own database is degraded (`MASTER_DEGRADED`). A plugin can register more checks when the server starts. A check a plugin has not reported on yet is `unhealthy` with `NOT_REPORTED`, and one whose last report has lapsed is `unhealthy` with `REPORT_EXPIRED`. A check that does not count toward readiness (`"contributesToReadiness":false`) makes the server `degraded` at worst and never takes it out of readiness. When the server cannot read its own state, every health endpoint answers `503` with `SNAPSHOT_FAILED`.
 
 The server writes a row to its log each time a check's status or codes change, with the check's name, the plugin that registered it, and each reason's message.
 
@@ -334,7 +344,7 @@ Every metric covers the whole server. A counter counts since the server started,
 
 | Metric | Alert when |
 |---|---|
-| `mnemic_server_ready` | It is `0`: the server takes no connections, or its own database is quarantined. |
+| `mnemic_server_ready` | It is `0`: the server is stopping, takes no connections, or its own database is quarantined. |
 | `mnemic_server_active_connections` and `mnemic_server_max_connections` | Connections near the limit `MNEMIC_MAX_CONNECTIONS` sets. |
 | `mnemic_health_transitions_total` | It rises: a database's health changed. Read `[Mnemic].[Health]` to see which. |
 | `mnemic_page_checksum_failures_total` and `mnemic_scrub_corruptions_found_total` | They rise above `0`: a page failed its checksum ([`VERIFY DATABASE` reports corruption](troubleshooting.md#verify-database-reports-corruption)). |

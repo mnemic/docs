@@ -169,6 +169,10 @@ Session environment (a duration is a whole number and ms, s, m, h or d, such as 
   MNEMIC_TRANSACTION_IDLE_TIMEOUT
                              Roll back a transaction idle this long (default: 5m)
 
+Stop environment:
+  MNEMIC_STOP_PREPARATION_TIMEOUT
+                             Longest wait for plugins preparing for a stop (default: 10s)
+
 Audit environment:
   MNEMIC_AUDIT_MODE=off|DenialsOnly|AllowsAndDenials
                              Authorization decisions kept (default: off)
@@ -336,6 +340,12 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 | `MNEMIC_IDLE_SESSION_TIMEOUT` | None | A duration after which the server closes a session that sent no statement and holds no transaction. Pings do not count as statements. |
 | `MNEMIC_TRANSACTION_IDLE_TIMEOUT` | `5m` | A duration after which the server rolls back a transaction that ran no statement. It is always on ([idle transactions](#idle-transactions)). |
 
+### Stopping
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `MNEMIC_STOP_PREPARATION_TIMEOUT` | `10s` | A [duration](#durations), at most `4294967294ms`: the longest the server waits, once a stop begins, for plugins that prepare for the stop before it stops accepting connections. A server whose plugins do not prepare does not wait. Give the server a stop grace that covers it ([start and stop](operations.md#start-and-stop)). |
+
 ### Audit
 
 | Variable | Default | What it sets |
@@ -437,7 +447,8 @@ MNEMIC_AUDIT_RETENTION=720h
 - The unit is required and lower case. A bare number such as `200` is refused, because it could mean seconds or milliseconds.
 - A sign, a fraction, a space and any other unit are refused, so write `1500ms` for `1.5s` and `36h` for a day and a half.
 - Zero is refused, so no duration turns a setting off.
-- `MNEMIC_STATEMENT_TIMEOUT` and `MNEMIC_WAL_ARCHIVE_INTERVAL` are at most `4294967294ms` (about 49.7 days), the longest timer the server sets.
+- `MNEMIC_STATEMENT_TIMEOUT`, `MNEMIC_WAL_ARCHIVE_INTERVAL` and `MNEMIC_STOP_PREPARATION_TIMEOUT` are at most `4294967294ms` (about 49.7 days), the longest timer the server sets.
+- `MNEMIC_STOP_PREPARATION_TIMEOUT` has no off state: a server whose plugins do not prepare for a stop does not wait.
 
 Two of the settings are off while their variable is unset, and two are always on:
 
