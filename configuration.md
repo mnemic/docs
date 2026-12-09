@@ -208,15 +208,16 @@ Logging environment:
                              0 logs to standard output only)
   MNEMIC_LOG_FILE_COUNT      Log files kept, the current one included (default: 8)
 
-Plugin environment (the directory, then each variable its plugins read):
+Plugin environment (the directory, the plugins it must have, then each variable its plugins read):
   MNEMIC_PLUGIN_DIR          Plugin directory (default: plugins beside the server)
+  MNEMIC_REQUIRED_PLUGINS    Plugin ids the server refuses to start without (comma-separated)
   MNEMIC_STUDIO              on or off: whether the server serves Studio (default: on)
   MNEMIC_STUDIO_URLS         Studio's listener URLs, separated by ; (default: port 5152)
   MNEMIC_VAMANA_PAGE_CACHE_BYTES
                              Vamana page cache of each database in bytes (default: 0, automatic)
 ```
 
-The help ends with the plugin folder's variable, `MNEMIC_PLUGIN_DIR`, and then the variables each plugin in that folder declares it reads, here those of the Studio and Vamana plugins the image ships. The [environment](#standalone-server-environment) tables below describe each one.
+The help ends with the plugin folder's variables, `MNEMIC_PLUGIN_DIR` and `MNEMIC_REQUIRED_PLUGINS`, and then the variables each plugin in that folder declares it reads, here those of the Studio and Vamana plugins the image ships. The [environment](#standalone-server-environment) tables below describe each one.
 
 | Argument | Default | Meaning |
 |---|---:|---|
@@ -329,6 +330,7 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 |---|---|---|
 | `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK` | `false` | `true` runs the server on a data directory whose file locks cannot be verified, and opens every database file in it without its lock ([data directory](operations.md#data-directory)). It logs a warning at every start. |
 | `MNEMIC_PLUGIN_DIR` | `plugins` beside the server binary, `/app/plugins` in the image | The folder the server loads its plugins from. |
+| `MNEMIC_REQUIRED_PLUGINS` | unset: no plugin is required | Plugin ids (UUIDs), separated by commas, that the plugin folder must provide. The server refuses to start, and `--capture-wal-tail` and `--restore-server` refuse to run, with exit code `2` when one of them is missing: no file in the folder holds it, its assembly does not load, or creating it fails. The refusal names each missing id and the folder, and lists what the server left out as it loaded the folder, by file and error type. A value that is not such a list fails startup with exit code `2` before the server uses the data directory. |
 | `MNEMIC_STUDIO` | `on` | `off` makes the Studio plugin serve no Studio, while the server keeps its other plugins. Any other value than `on` or `off` fails startup with exit code `2`. |
 | `MNEMIC_STUDIO_URLS` | `https://<listen address>:5152`, or `http://127.0.0.1:5152` beside `MNEMIC_TLS=off` | Studio's listener URLs, separated by `;`. A URL may serve plain HTTP only on loopback, and HTTPS only while the server has a certificate to present ([Studio](studio.md)). |
 | `MNEMIC_VAMANA_PAGE_CACHE_BYTES` | `0`, the plugin's default | A non-negative 64-bit byte count of decoded adjacency pages the Vamana vector-index plugin caches for each database ([vector-index cache](#vector-index-cache)). The plugin reads it when the server loads it, and another value fails startup with exit code `2`. |
@@ -413,7 +415,7 @@ The server sets nothing beyond these variables and its arguments. A plugin it lo
 - A plugin that reads the setting when it is loaded refuses it before any database opens.
 - A plugin that reads it as a database opens at the start, or as the plugin starts, refuses it later. The server then first stops what it started and closes its databases.
 
-`--capture-wal-tail` and `--restore-server` exit with `2` in the same way when a plugin refuses its setting as they open the master database.
+`--capture-wal-tail` and `--restore-server` exit with `2` in the same way when a plugin refuses its setting as they open the master database, and when the plugin folder does not provide a plugin `MNEMIC_REQUIRED_PLUGINS` names.
 
 Every database opens with the engine's defaults apart from what the variables set and the scrub cadence: the server scrubs cold pages every minute, at most 512 pages at a time. Its databases read at a snapshot ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), share one snapshot history budget ([memory](#memory)) and lock their files ([data directory](operations.md#data-directory)). A limit no variable sets, such as the in-memory query state, keeps its default ([limits and background work](#limits-and-background-work)).
 
