@@ -81,6 +81,7 @@ The server keeps everything it stores in its data directory, `/data` in the cont
 | `<database>.mnemic` | A database's file. |
 | `<database>.mnemic.wal` and `<database>.mnemic.wal.d` | The database's write-ahead log. |
 | `mnemic.lock` and `<database>.mnemic.lock` | The locks that keep a second server or a second open out. |
+| `required-plugins.json` | The plugins the data directory requires, once a plugin has recorded that it guards the directory's data ([plugins a data directory requires](#plugins-a-data-directory-requires)). |
 | `logs` | The [server log](configuration.md#standalone-server-log). |
 | `spill` | Temporary files of sorts, joins and index builds. |
 
@@ -127,6 +128,31 @@ docker compose exec mnemic mnemic-shell -c "DROP DATABASE [shop_old]"
 ```
 
 A database whose file was deleted by hand stays registered, and a connect to it fails with [`DATABASE_FILE_MISSING`](troubleshooting.md#a-connect-fails-with-database_file_missing) rather than create an empty database in its place.
+
+### Plugins a data directory requires
+
+A plugin that guards the data in a data directory can record that the directory requires it. The server keeps that record in `required-plugins.json`, which names each plugin by its id and the name it had when it was recorded. Only a plugin writes it, through the server, so a directory whose plugins record nothing holds no such file.
+
+The server, `--capture-wal-tail` and `--restore-server` read the record once they hold the data directory's lock and before they open any database. When it names a plugin the server has not loaded, they open no database and exit with code `2`. The line on standard error begins `Invalid server configuration: The data directory /data requires plugin`, names the plugin by its id and name, and says how to release it.
+
+When the server left a plugin of its folder out as it loaded it, the line goes on to list what it left out, by file and error type. Put the plugin back in the [plugin folder](configuration.md#data-directory-plugins-and-log), or fix what kept it from loading, and start the server again.
+
+A record that does not parse, such as one edited by hand, refuses the start the same way, and the line says the file `does not parse as a record of the plugins the directory requires`. Restore the file from a copy of the data directory. A record the server may not read, such as one owned by another user, refuses it too. The line then says the server `cannot read` the file and gives the file system's error. Let the server's user read the file, and start the server again.
+
+To retire a plugin the data directory does not need any more, or to open the directory without it on purpose, release the requirement while no server runs. The release takes the data directory's lock, so it is refused while a server runs on the directory:
+
+```sh no-run
+docker compose stop mnemic
+docker compose run --rm mnemic \
+  --release-required-plugin 0b7e1c52-94d3-4a6f-8e21-5c9d3f7a1b60
+```
+
+It prints a line that begins `The data directory /data no longer requires plugin`, and exits with code `0`. An id the directory does not require exits with code `2`, and the line names the plugins the directory does require. Releasing the last plugin deletes `required-plugins.json`.
+
+> [!WARNING]
+> Never delete `required-plugins.json` to make a server start, unless no plugin needs to guard the directory. A server that opens the directory without the plugin serves its data unguarded.
+
+The record belongs to the data directory, not to the server's identity. `BACKUP SERVER` does not carry it, so a server restored onto a new data volume requires no plugin until a plugin records it again.
 
 ## Create an application user
 

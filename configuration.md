@@ -130,6 +130,9 @@ Options:
   --dry-run                  With --capture-wal-tail: report the tail, publish nothing
   --restore-server <backup>  Stage a BACKUP SERVER backup as the server's identity while
                              no server runs, then exit; the next start restores it
+  --release-required-plugin <id>
+                             Release the data directory's requirement of the
+                             plugin with this id while no server runs, then exit
   -h, --help                 Show help and exit
   --version                  Show version and exit
 
@@ -232,6 +235,7 @@ The help ends with the plugin folder's variables, `MNEMIC_PLUGIN_DIR` and `MNEMI
 | `--capture-wal-tail <database>` | — | While no server runs on the data directory, publish the database's surviving WAL tail to its archive, then exit ([restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). |
 | `--dry-run` | — | With `--capture-wal-tail`, report the tail and publish nothing. |
 | `--restore-server <backup>` | — | While no server runs on the data directory, verify a `BACKUP SERVER` backup and stage it as the server's identity, then exit. The next start restores it, with audit on too ([roll back](upgrade.md#roll-back)). It exits `0` once the backup is staged, `2` for a setting it refuses or a data directory a server holds, and `3` when the backup does not verify. |
+| `--release-required-plugin <id>` | — | While no server runs on the data directory, remove its requirement of the plugin with this id ([plugins a data directory requires](operations.md#plugins-a-data-directory-requires)), then exit. It exits `0` once released, and `3` when the record cannot be written. It exits `2` for an id that is no plugin id or that the directory does not require, a record it cannot read or of a later format, a data directory a server holds, or another mode beside it. |
 | `-h`, `--help` | — | Print help and exit. |
 | `--version` | — | Print semantic version and exit. |
 
@@ -415,7 +419,7 @@ The server sets nothing beyond these variables and its arguments. A plugin it lo
 - A plugin that reads the setting when it is loaded refuses it before any database opens.
 - A plugin that reads it as a database opens at the start, or as the plugin starts, refuses it later. The server then first stops what it started and closes its databases.
 
-`--capture-wal-tail` and `--restore-server` exit with `2` in the same way when a plugin refuses its setting as they open the master database, and when the plugin folder does not provide a plugin `MNEMIC_REQUIRED_PLUGINS` names.
+`--capture-wal-tail` and `--restore-server` exit with `2` in the same way when a plugin refuses its setting as they open the master database, and when the plugin folder does not provide a plugin `MNEMIC_REQUIRED_PLUGINS` names. They also exit with `2`, as the server does, when the data directory requires a plugin the server has not loaded ([plugins a data directory requires](operations.md#plugins-a-data-directory-requires)).
 
 Every database opens with the engine's defaults apart from what the variables set and the scrub cadence: the server scrubs cold pages every minute, at most 512 pages at a time. Its databases read at a snapshot ([what a server transaction gets](MqlReference/transactions.md#what-a-server-transaction-gets)), share one snapshot history budget ([memory](#memory)) and lock their files ([data directory](operations.md#data-directory)). A limit no variable sets, such as the in-memory query state, keeps its default ([limits and background work](#limits-and-background-work)).
 
