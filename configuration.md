@@ -207,6 +207,7 @@ Data directory environment:
 
 Logging environment:
   LOG_LEVEL                  Lowest level logged (default: Information)
+  MNEMIC_LOG_FORMAT          Row format: text or json (default: text)
   MNEMIC_LOG_FILE_MAX_BYTES  Size a log file is rolled at (default: 16777216;
                              0 logs to standard output only)
   MNEMIC_LOG_FILE_COUNT      Log files kept, the current one included (default: 8)
@@ -339,6 +340,7 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 | `MNEMIC_STUDIO_URLS` | `https://<listen address>:5152`, or `http://127.0.0.1:5152` beside `MNEMIC_TLS=off` | Studio's listener URLs, separated by `;`. A URL may serve plain HTTP only on loopback, and HTTPS only while the server has a certificate to present ([Studio](studio.md)). |
 | `MNEMIC_VAMANA_PAGE_CACHE_BYTES` | `0`, the plugin's default | A non-negative 64-bit byte count of decoded adjacency pages the Vamana vector-index plugin caches for each database ([vector-index cache](#vector-index-cache)). The plugin reads it when the server loads it, and another value fails startup with exit code `2`. |
 | `LOG_LEVEL` | `Information` | Lowest level written to the [log](#standalone-server-log): `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical` or `None`. |
+| `MNEMIC_LOG_FORMAT` | `text` | `json` writes each log row as one JSON object on one line ([JSON rows](#json-rows)). Any value other than `text` or `json`, in any case, fails startup with exit code `2`. |
 | `MNEMIC_LOG_FILE_MAX_BYTES` | `16777216` (16 MiB) | Size in bytes a log file is rolled at. `0` keeps no log file. |
 | `MNEMIC_LOG_FILE_COUNT` | `8` | Log files kept, from `1` through `1024`, counting the current one. |
 
@@ -464,6 +466,38 @@ A failure that would otherwise show only when the server stops is logged when it
 After a connection's or a loop's row, and after a worker's row whose failure is process-terminal, a `warn` row says that the server is stopping on the failure. The server then stops as it does on request and exits with code `3`, so run it under a supervisor that restarts it, as the shipped compose file does with `restart: unless-stopped`.
 
 Logging never delays a statement. When rows are logged faster than they can be written, rows below `warn` are dropped first, and a `LOG_ROWS_DROPPED` row counts what was lost. A log file that becomes unwritable while the server runs is reported once as `LOG_FILE_UNWRITABLE` on standard output, which keeps every row, and `LOG_FILE_RESUMED` reports when the file takes rows again.
+
+### JSON rows
+
+`MNEMIC_LOG_FORMAT=json` writes each row as one JSON object on one line instead, to standard output and the log file alike, for a log collector that reads JSON lines. The row above becomes:
+
+```json
+{"time":"2026-01-15T10:38:56.629Z","level":"info","severity":9,"category":"Mnemic.Server.ClientConnection","code":"FK_VIOLATION","db":"shop","conn":"4f5af58d","user":"sa","message":"Request 8 answered with User error: ...","attr":{"RequestId":8,"Class":"User","Reason":"..."}}
+```
+
+| Field | Meaning |
+|---|---|
+| `time` | UTC, with milliseconds. |
+| `level` | The level as the text row writes it: `trce`, `dbug`, `info`, `warn`, `fail` or `crit`. |
+| `severity` | The level as an OpenTelemetry severity number: `1` for `trce`, `5` for `dbug`, `9` for `info`, `13` for `warn`, `17` for `fail` and `21` for `crit`. |
+| `category` | The full name of the component that wrote the row. |
+| `code` | The text row's `[CODE]`. |
+| `event` | The text row's `event=` number. |
+| `db`, `conn`, `user` | The text row's `db=`, `conn=` and `user=`. |
+| `message` | The message. |
+| `exception` | The exception, as the text row writes it: its type, message and stack frames, separated by ` \| `. |
+| `attr` | The values the message was written from, under the names its writer gave them, such as `RequestId` above. A `Database` or `Code` value that `db` or `code` already holds is not repeated. |
+| `attrOmitted` | How many values `attr` left out, to keep the row bounded or because a value has no name. |
+| `scope` | The named values of the scopes the row was written in, such as the values a plugin puts in scope around its work. Where scopes name the same value, the innermost one's is kept. |
+| `scopeOmitted` | How many values `scope` left out, to keep the row bounded or because a value has no name, counting a scope whose values could not be read as one. |
+
+The fields come in this order, and a row has a field only when it has a value for it. A row never spans lines: line breaks, other control characters and the Unicode line and paragraph separators are written as JSON escapes. A message, an exception and the session's fields are cut where the text row cuts them, a name in `attr` or `scope` at 128 characters and a value at 1,024, each with a count of what was left out. `attr` holds at most 32 values and 6,144 characters, and `scope` 16 values and 2,048 characters. A value that fails to render is written as `<unrenderable: Type>`, naming its .NET type. A value its writer gave no name, which a JSON member cannot carry, and a scope whose values cannot be read, such as a dictionary another thread changes, are left out and counted. In every case the rest of the row is kept.
+
+In `attr` and `scope`, a value of the .NET types `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `Int128`, `UInt128` and `decimal`, and a finite `float` or `double`, is a JSON number, and `true`, `false` and `null` are JSON's own. Any other value is a string, among them `NaN`, `Infinity` and a number of another type, such as a `BigInteger`. An integer beyond 2^53 is still a number, which a reader that holds every number as a double, such as one written in JavaScript, rounds.
+
+The names in `attr` and `scope` are not fields of the row: they are the names the row's writer gave its values, and a name is something to filter or alert on only where its writer documents it. The server documents none of its own, and a later version may rename one, as it may reword a message. A plugin may document the names of its rows' values, which makes them part of that plugin's contract.
+
+The log's own rows, such as `LOG_ROWS_DROPPED`, are JSON rows too, and so are the rows `--capture-wal-tail` and `--restore-server` write to standard error. A refusal at startup is one line of plain text on standard error in either format. Most refusals come before the log exists, an unknown `MNEMIC_LOG_FORMAT` among them. A plugin's refusal of its settings, and a storage or archive key the data directory does not fit, are refused once the log has opened, so where standard output and standard error are read together, as in a container's log, that one plain line may follow JSON rows.
 
 ## Standalone server runtime
 

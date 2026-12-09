@@ -349,6 +349,8 @@ Alert on every line of the [server log](configuration.md#standalone-server-log) 
 - A `fail` line that says `engine quarantined`, which names the code of the corruption that quarantined the database.
 - A `warn` line that begins `Periodic WAL archive publication failed`, when the archive cannot keep up.
 
+With `MNEMIC_LOG_FORMAT=json`, alert on rows whose `severity` is `13` or more ([JSON rows](configuration.md#json-rows)). Their `level` holds the same `warn`, `fail` and `crit`, and their `message` the text these lines carry, so the pages above work unchanged.
+
 ### Run the server on Kubernetes
 
 <a id="probe-readiness-in-kubernetes"></a>
