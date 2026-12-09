@@ -458,9 +458,9 @@ To fix it, provide a key of 32 random bytes. The server's key file holds each ke
 
 ### `ENGINE_READ_ONLY`
 
-Messages: `INSERT: Engine is read-only — <reason>`, `INSERT: Engine is fenced — <reason>`, `COMMIT: Engine is fenced — <reason>` and `Restoring a backup over this database: Engine is fenced — <reason>`
+Messages include `INSERT: Engine is read-only — <reason>`, `INSERT: Engine is fenced — <reason>`, `COMMIT: Engine is fenced — <reason>` and `Restoring a backup over this database: Engine is fenced — <reason>`. After a fenced rollback, a `COMMIT` answers `COMMIT refused — the transaction was rolled back when its engine was fenced — <reason>; nothing was committed.` and a `COMMIT MIGRATION` answers `COMMIT MIGRATION refused — the migration was rolled back when its engine was fenced — <reason>; nothing was committed.`
 
-The database's role is `ReadOnly` or `Fenced`, which a plugin set, and the statement writes. Reads and `ROLLBACK` still run, and under `ReadOnly` so does `COMMIT`, so changes staged earlier can settle. Under `Fenced`, a commit that would keep changes to your collections' rows or to the schema fails too, even when the changes were made before the role changed: that of a `COMMIT`, of a `COMMIT MIGRATION`, or of a write outside a transaction admitted just before the change. Nothing of the changes is kept, and the failure ends the transaction or migration. A commit already under way when the role changes is not refused. A `RESTORE DATABASE` of a fenced database that is open fails as well, before it stages anything. The message names the statement's kind, `COMMIT` for a refused commit, the role and its reason. A plugin can give a role's refusals a class and code of its own instead, with the same message.
+The database's role is `ReadOnly` or `Fenced`, which a plugin set, and the statement writes. Reads and `ROLLBACK` still run, and under `ReadOnly` so does `COMMIT`, so changes staged earlier can settle. Under `Fenced`, a commit that would keep changes to your collections' rows or to the schema fails too, even when the changes were made before the role changed: that of a `COMMIT`, of a `COMMIT MIGRATION`, or of a write outside a transaction admitted just before the change. Nothing of the changes is kept, and the failure ends the transaction or migration. A commit already under way when the role changes is not refused. A `RESTORE DATABASE` of a fenced database that is open fails as well, before it stages anything. The message names the statement's kind, `COMMIT` for a refused commit, the role and its reason. On a server, a transaction or migration that holds changes when its database becomes fenced is rolled back by the server, and its `COMMIT` or `COMMIT MIGRATION` then fails with the `… was rolled back when its engine was fenced` message: nothing of it was kept, and the session's other statements meanwhile failed with [`TX_ABORTED`](#tx_aborted) ([a transaction the session lost](connecting.md#a-transaction-the-session-lost)). A plugin can give a role's refusals a class and code of its own instead, with the same message.
 
 To fix it, send the write to a writable database, or wait for the role to change ([read-only, draining and fenced databases](health.md#read-only-draining-and-fenced-databases)). Not retryable against this database. SQLSTATE `25006`.
 
@@ -791,7 +791,7 @@ To fix it, change the trigger so that it writes other rows ([triggers](triggers.
 
 Messages include `Current transaction is aborted — commands ignored until ROLLBACK (or COMMIT, which rolls back). First failure: <message>` and, at a `COMMIT`, `COMMIT refused — the transaction was aborted by an earlier failed statement and has been rolled back. First failure: <message>`
 
-A statement other than `ROLLBACK` reaches an explicit transaction that is over. An earlier statement failed and made it abort-only, a request the server did not run aborted it, or the session lost it, because the server rolled back an idle transaction or the creator of a joined one ended it. Nothing of the transaction commits:
+A statement other than `ROLLBACK` reaches an explicit transaction that is over. An earlier statement failed and made it abort-only, a request the server did not run aborted it, or the session lost it, because the server rolled back an idle transaction or one its fenced database would refuse to commit, or the creator of a joined one ended it. Nothing of the transaction commits:
 
 ```sql
 -- fails with UNIQUE_VIOLATION
@@ -809,7 +809,7 @@ FROM [Shop].[Products] SELECT [Sku];
 ROLLBACK;
 ```
 
-To fix it, `ROLLBACK`. Whether running the transaction again can succeed is the first failure's class to say, and a lost transaction reports no failure, so that is the application's decision ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Not retryable. SQLSTATE `25P02`.
+To fix it, `ROLLBACK`. Whether running the transaction again can succeed is the first failure's class to say. A transaction rolled back because its database became fenced, and not already aborted by a failed statement, names the class and code its commit would have met, which its `COMMIT` fails with ([fenced databases](health.md#read-only-draining-and-fenced-databases)). Any other lost transaction reports no failure, so that is the application's decision ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Not retryable. SQLSTATE `25P02`.
 
 ### `TX_ALREADY_COMPLETED`
 
