@@ -299,7 +299,7 @@ Returns:
 - An upsert lists the `INSERT` triggers, and with `DO UPDATE` the `UPDATE` triggers too. An `INSERT` on a temporal collection lists both, since it fires the `UPDATE` triggers of a document that has versions. `CANCEL VERSION`, which fires no triggers, lists none.
 - `EXPLAIN ANALYZE` adds a `TriggerFire(<name> ON <collection>)` stage for each body it ran, with its time and the rows it produced.
 - The counter `mnemic.trigger.fired_count` counts each body run, including failed and cancelled runs, and the histogram `mnemic.trigger.body_us` holds each run's time in microseconds.
-- The standalone server's `/metrics` shows them as `mnemic_trigger_fired_count_total`, and `mnemic_trigger_body_us_count` with `mnemic_trigger_body_us_sum`, totalled over every trigger ([health and metrics](../operations.md#health-and-metrics)).
+- The standalone server's `/metrics` shows them as `mnemic_trigger_fired_count_total`, and the histogram `mnemic_trigger_body_us` with its `_bucket`, `_sum` and `_count` series, totalled over every trigger ([read a histogram](../operations.md#read-a-histogram)).
 
 ## Common mistakes
 

@@ -660,7 +660,7 @@ The rows a refresh, `ALTER` or rebuild replaces are deleted once the statements 
 | Instrument | On `/metrics` | What it measures |
 |---|---|---|
 | `mnemic.ivm.maintain_count` (counter) | `mnemic_ivm_maintain_count_total` | Each insert, update or delete of a view row. |
-| `mnemic.ivm.maintain_us` (histogram) | `mnemic_ivm_maintain_us_count`, `mnemic_ivm_maintain_us_sum` | Each such change's time, in microseconds. |
+| `mnemic.ivm.maintain_us` (histogram) | The histogram `mnemic_ivm_maintain_us`, with its `_bucket`, `_sum` and `_count` series ([read a histogram](../operations.md#read-a-histogram)) | Each such change's time, in microseconds. |
 | `mnemic.ivm.reconverge_count` (counter) | `mnemic_ivm_reconverge_count_total` | An insert that found its key in the view, or an update that did not. |
 
 `/metrics` totals each instrument over every view. The instruments count work that completed, even when its transaction later rolls back, and never change a statement's result.
