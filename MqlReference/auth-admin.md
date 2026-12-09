@@ -133,7 +133,7 @@ Returns:
 | `Username` | `STRING` | The user's name, in lower case. |
 | `IsEnabled` | `BOOL` | Whether the user may sign in. |
 | `CreatedAt` | `DATETIME` | When the user was created. |
-| `LastLoginAt` | `DATETIME` (nullable) | The user's last sign-in, recorded at most once a minute. A failed attempt never records one, so a probe cannot make a dormant account look active. |
+| `LastLoginAt` | `DATETIME` (nullable) | The user's last sign-in on this server, recorded at most once a minute. A failed attempt never records one, so a probe cannot make a dormant account look active. |
 
 ## CREATE ROLE
 
