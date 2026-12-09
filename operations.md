@@ -286,6 +286,41 @@ When a plugin exports a meter, the server writes a row to its log at the start w
    "health":"up"
    ```
 
+### Read a histogram
+
+A histogram a plugin exports, such as a request's duration, is published with one series for each bucket, so Prometheus can compute its quantiles. For a histogram `example.request.duration` in seconds, the endpoint publishes lines such as these:
+
+```text
+# TYPE example_request_duration_seconds histogram
+example_request_duration_seconds_bucket{le="0.001"} 0
+example_request_duration_seconds_bucket{le="0.0025"} 3
+...
+example_request_duration_seconds_bucket{le="+Inf"} 42
+example_request_duration_seconds_sum 0.913
+example_request_duration_seconds_count 42
+```
+
+Each `_bucket` series counts the measurements up to and including its `le` bound, so the counts grow from bound to bound. The `le="+Inf"` bucket counts every measurement and equals `_count`. A bucket line carries the labels the plugin declares, with `le` last.
+
+To alert on the 99th percentile over five minutes, query `histogram_quantile(0.99, sum by (le) (rate(example_request_duration_seconds_bucket[5m])))`.
+
+The plugin chooses a histogram's bounds as its bucket advice: 1 to 32 bounds, each a finite number, in ascending order. Without advice, the histogram's unit chooses them:
+
+| Unit | Bounds |
+|---|---|
+| `s` | 22 bounds: 1, 2.5 and 5 times each power of ten from `0.001` to `1000`, then `10000` |
+| `By` | 15 bounds from `64` to `17179869184` (16 GiB), each four times the one before |
+| Any other, or none | 15 bounds: `0`, `5`, `10`, `25`, `50`, `75`, `100`, `250`, `500`, `750`, `1000`, `2500`, `5000`, `7500` and `10000` |
+
+A metric a plugin exports in seconds or bytes names its unit. The endpoint adds `_seconds` to the name of an instrument in `s` and `_bytes` to one in `By`, unless the name ends so already. A counter's `_total` stays last, so a counter `example.sent` in `By` is published as `example_sent_bytes_total`. Every other unit leaves the name as it is.
+
+The rest of the rules:
+
+- A histogram publishes at most 2048 / (bounds + 3) label sets, rounded down, when that is fewer than the most series the plugin set: 58 with 32 bounds. Its further label sets add up in the `otel_metric_overflow="true"` series, which has buckets of its own.
+- Another exported instrument named as a histogram's `_bucket`, `_sum` or `_count` series collides with it, and the endpoint publishes neither. The server writes a `warn` line for each.
+- The server leaves out a histogram whose advice breaks the rule above, with one `warn` line: `Exported instrument '<name>' of meter '<meter>' is not published: its bucket advice must be 1 to 32 finite, ascending bounds`.
+- The server ignores a measurement that is not a finite number, with one `warn` line for each histogram: `Exported instrument '<name>' of meter '<meter>' recorded a non-finite value, which the endpoint ignores`.
+
 ### Metrics to alert on
 
 Every metric covers the whole server. A counter counts since the server started, so alert on its rate.
