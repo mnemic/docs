@@ -103,7 +103,7 @@ A connect fails with `INSUFFICIENT_PRIVILEGE` too when a user other than `sa` na
 
 ### Server exits with configuration code 2
 
-The server writes why it refuses its configuration to standard error, in a line that begins `Invalid server configuration:`, before any listener starts. `docker compose logs mnemic` shows it, and `docker run --rm ghcr.io/mnemic/mnemic:1 --help` lists every argument and variable. The common causes are:
+The server writes why it refuses its configuration to standard error, in a line that begins `Invalid server configuration:`, before any listener starts. `docker compose logs mnemic` shows it, and `docker run --rm ghcr.io/mnemic/mnemic:1 --help` lists every argument and variable. To see whether a setting is refused without starting the server, run the same command with `--check-config`, such as `docker compose run --rm mnemic --check-config`. It creates no directory and takes no lock, so it passes the causes below that only a start finds, such as a data directory another server holds ([check a configuration](configuration.md#check-a-configuration)). The common causes are:
 
 - a missing or empty root password, or both password sources set;
 - a secret file the server cannot read;

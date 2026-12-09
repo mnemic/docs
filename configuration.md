@@ -124,6 +124,8 @@ Options:
   --diagnostics-address <ip> Numeric diagnostics address (default: MNEMIC_DIAGNOSTICS_ADDRESS)
   --listen-address <ip>      Numeric listen address (default: 127.0.0.1)
   --check-ready              Probe /health/ready and exit 0 when ready, 1 otherwise
+  --check-config             Check the configuration and create every plugin, then exit:
+                             0 valid, 2 refused, 3 failed; opens no data, binds nothing
   --capture-wal-tail <database>
                              Publish the database's surviving WAL tail to its
                              archive while no server runs, then exit
@@ -233,6 +235,7 @@ The help ends with the plugin folder's variables, `MNEMIC_PLUGIN_DIR` and `MNEMI
 | `--diagnostics-address <ip>` | `127.0.0.1` | Numeric IPv4 or IPv6 diagnostics-listener address. It takes precedence over `MNEMIC_DIAGNOSTICS_ADDRESS`. |
 | `--listen-address <ip>` | `127.0.0.1` | Numeric IPv4 or IPv6 database-listener address. |
 | `--check-ready` | — | Probe `/health/ready` on the diagnostics address, through loopback for `0.0.0.0` and `::`. It exits `0` when ready and `1` otherwise. |
+| `--check-config` | — | Check the configuration without starting: resolve every argument and variable and create every plugin as a start does, then exit ([check a configuration](#check-a-configuration)). It opens no database, creates no directory and binds no port. |
 | `--capture-wal-tail <database>` | — | While no server runs on the data directory, publish the database's surviving WAL tail to its archive, then exit ([restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). |
 | `--dry-run` | — | With `--capture-wal-tail`, report the tail and publish nothing. |
 | `--restore-server <backup>` | — | While no server runs on the data directory, verify a `BACKUP SERVER` backup and stage it as the server's identity, then exit. The next start restores it, with audit on too ([roll back](upgrade.md#roll-back)). It exits `0` once the backup is staged, `2` for a setting it refuses or a data directory a server holds, and `3` when the backup does not verify. |
@@ -244,7 +247,42 @@ Duplicate, positional, malformed, and unknown host arguments fail with exit code
 
 The server process exits with `0` when it stopped on request, and with `2` when it refused its arguments or configuration, including a setting a loaded plugin refuses. It exits with `3` when it ended on a failure, at startup or while it ran or stopped. That failure is the last row of its [log](#standalone-server-log), at `crit`. Any other status is the runtime's or the operating system's, such as `137` for a process that was killed.
 
-`--check-ready` exits with `0` for a ready server and with `1` otherwise. `--capture-wal-tail` exits with `0` once it reported or published the tail, and with `3` when the capture fails. It exits with `2` for a configuration it refuses, such as no `MNEMIC_WAL_ARCHIVE_URI`, a plugin setting the plugin refuses or a data directory a server holds.
+`--check-ready` exits with `0` for a ready server and with `1` otherwise. `--check-config` exits with `0` for a configuration it accepts, with `2` and the start's own refusal for an argument or a setting it refuses, and with `3` where a start would end on a failure as it creates its plugins. It passes what only a start finds, such as a data directory a server holds ([check a configuration](#check-a-configuration)). `--capture-wal-tail` exits with `0` once it reported or published the tail, and with `3` when the capture fails. It exits with `2` for a configuration it refuses, such as no `MNEMIC_WAL_ARCHIVE_URI`, a plugin setting the plugin refuses or a data directory a server holds.
+
+### Check a configuration
+
+`--check-config` checks a configuration without starting the server. It reads the arguments and the environment as a start reads them, in the same order and with the same refusals. Then it creates every plugin in the plugin folder, as a start creates them, and exits. Run it after you change a setting and before you start the server with it, in the folder of the compose file from [installation](installation.md#run-the-server):
+
+```sh
+docker compose run --rm mnemic --check-config
+```
+
+A configuration it accepts prints one line on standard output, naming each plugin it created with its version, such as the line below. A line break, a tab or another control character in a plugin's name or a file's name is written as an escape, such as `\n`, as in a log row, so the result is always one line.
+
+```text
+The configuration is valid; plugins created: Mnemic Studio 1.0.0, Managed Vamana vector index 1.0.0
+```
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Every setting is valid, and every plugin the folder offers was created. The line also names each file or plugin type the server leaves out, after `; left out:`, the file by its name, with the type of its failure, such as `Broken.dll (System.BadImageFormatException)`. A start leaves it out too and runs without it, so a line that names one needs your attention. |
+| `2` | An argument or a setting is refused, a plugin refuses a setting it reads, or the plugin folder does not provide a plugin `MNEMIC_REQUIRED_PLUGINS` names. Standard error ends with the refusal a start prints. For an argument the server cannot parse, such as `--port abc` or `--check-config` beside another mode, that is a line that names the argument, then `Run the server with --help for its options.` For any other refusal, it is one line that begins `Invalid server configuration:`. |
+| `3` | A start would end on a failure as it creates its plugins, such as for a plugin built for a later server or two plugins with one Id. An error row carries the failure, at every `LOG_LEVEL` but `None`, and the last line on standard error is `Configuration check failed:` with the failure's type. |
+
+The rows the check logs, such as each plugin it loads, go to standard error at `LOG_LEVEL`, in `MNEMIC_LOG_FORMAT`, before its last line. The error row of exit code `3` is written at every level but `None`, `Critical` included, as a start writes its last row, since the last line names the failure only by its type. The last line is plain text in either format.
+
+The check reads the files its settings name, as a start does: the root-password file, the TLS certificate and its password file with `MNEMIC_TLS=file`, the client CA file, the archive and storage key files, and the audit anchor's key file with audit on. It writes only probes, files it deletes as it closes them: one in the WAL archive's directory when `MNEMIC_WAL_ARCHIVE_URI` is set, and one beside the audit anchor when audit is on and the anchor does not exist yet. When the anchor exists, the check opens it for reading and writing, and closes it again.
+
+It does not create the data directory or read anything in it, take the data directory's lock, open or roll the log file, create the spill directory, bind the database or diagnostics port, open a database or start a plugin. So it passes what only a start finds:
+
+- a storage or archive key that does not fit the data directory ([key settings the data directory refuses](#key-settings-the-data-directory-refuses));
+- a data, log or spill directory the server cannot create or write;
+- the data directory's lock, which only a start takes: a data directory another server holds ([the data directory is in use](troubleshooting.md#the-data-directory-is-in-use)), one whose lock file another program keeps open ([another program keeps a lock file open](troubleshooting.md#another-program-keeps-a-lock-file-open)), and one on a file system whose file locks cannot be verified, unless `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK=true` ([the data directory's file locks cannot be verified](troubleshooting.md#the-data-directorys-file-locks-cannot-be-verified));
+- a port another process holds;
+- a plugin the data directory requires that the server has not loaded, or a record of those plugins the server cannot read ([plugins a data directory requires](operations.md#plugins-a-data-directory-requires));
+- a setting a plugin refuses as a database opens or as the plugin starts, such as Studio's web host and its listener URLs.
+
+Since it takes no lock, the check runs beside a server on the same data directory. On Windows with audit on, a running server keeps its audit anchor open for writing, so a check beside it exits with `2`.
 
 ### The spill directory
 
@@ -335,7 +373,7 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 |---|---|---|
 | `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK` | `false` | `true` runs the server on a data directory whose file locks cannot be verified, and opens every database file in it without its lock ([data directory](operations.md#data-directory)). It logs a warning at every start. |
 | `MNEMIC_PLUGIN_DIR` | `plugins` beside the server binary, `/app/plugins` in the image | The folder the server loads its plugins from. |
-| `MNEMIC_REQUIRED_PLUGINS` | unset: no plugin is required | Plugin ids (UUIDs), separated by commas, that the plugin folder must provide. The server refuses to start, and `--capture-wal-tail` and `--restore-server` refuse to run, with exit code `2` when one of them is missing: no file in the folder holds it, its assembly does not load, or creating it fails. The refusal names each missing id and the folder, and lists what the server left out as it loaded the folder, by file and error type. A value that is not such a list fails startup with exit code `2` before the server uses the data directory. |
+| `MNEMIC_REQUIRED_PLUGINS` | unset: no plugin is required | Plugin ids (UUIDs), separated by commas, that the plugin folder must provide. The server refuses to start, `--capture-wal-tail` and `--restore-server` refuse to run, and `--check-config` refuses the configuration, with exit code `2` when one of them is missing: no file in the folder holds it, its assembly does not load, or creating it fails. The refusal names each missing id and the folder, and lists what the server left out as it loaded the folder, by file and error type. A value that is not such a list fails startup with exit code `2` before the server uses the data directory. |
 | `MNEMIC_STUDIO` | `on` | `off` makes the Studio plugin serve no Studio, while the server keeps its other plugins. Any other value than `on` or `off` fails startup with exit code `2`. |
 | `MNEMIC_STUDIO_URLS` | `https://<listen address>:5152`, or `http://127.0.0.1:5152` beside `MNEMIC_TLS=off` | Studio's listener URLs, separated by `;`. A URL may serve plain HTTP only on loopback, and HTTPS only while the server has a certificate to present ([Studio](studio.md)). |
 | `MNEMIC_VAMANA_PAGE_CACHE_BYTES` | `0`, the plugin's default | A non-negative 64-bit byte count of decoded adjacency pages the Vamana vector-index plugin caches for each database ([vector-index cache](#vector-index-cache)). The plugin reads it when the server loads it, and another value fails startup with exit code `2`. |

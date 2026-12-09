@@ -133,7 +133,7 @@ A database whose file was deleted by hand stays registered, and a connect to it 
 
 A plugin that guards the data in a data directory can record that the directory requires it. The server keeps that record in `required-plugins.json`, which names each plugin by its id and the name it had when it was recorded. Only a plugin writes it, through the server, so a directory whose plugins record nothing holds no such file.
 
-The server, `--capture-wal-tail` and `--restore-server` read the record once they hold the data directory's lock and before they open any database. When it names a plugin the server has not loaded, they open no database and exit with code `2`. The line on standard error begins `Invalid server configuration: The data directory /data requires plugin`, names the plugin by its id and name, and says how to release it.
+The server, `--capture-wal-tail` and `--restore-server` read the record once they hold the data directory's lock and before they open any database. When it names a plugin the server has not loaded, they open no database and exit with code `2`. The line on standard error begins `Invalid server configuration: The data directory /data requires plugin`, names the plugin by its id and name, and says how to release it. `--check-config` reads nothing in the data directory, so it does not check the record ([check a configuration](configuration.md#check-a-configuration)).
 
 When the server left a plugin of its folder out as it loaded it, the line goes on to list what it left out, by file and error type. Put the plugin back in the [plugin folder](configuration.md#data-directory-plugins-and-log), or fix what kept it from loading, and start the server again.
 
