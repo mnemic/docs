@@ -243,7 +243,7 @@ It answers `Backup verified (<n> pages, <n> bytes) and staged for restore of dat
 
 ### Errors
 
-A name the catalog does not hold fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). An identity backup fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything is staged, here and in a database's own `RESTORE … VERIFY`. A database that is open and fenced refuses the restore with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), or the code its role's plugin gives, before anything is staged ([engine roles](health.md#read-only-draining-and-fenced-databases)). Every other refusal is as for `RESTORE … VERIFY`.
+A name the catalog does not hold fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). An identity backup fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything is staged, here and in a database's own `RESTORE … VERIFY`. A database that is open, and that a server plugin takes part in each commit of, refuses the restore under every role with [`STRUCTURAL_CHANGE_REQUIRES_STATEMENT`](errors.md#structural_change_requires_statement), since it would replace the database underneath that plugin. One that is open and fenced, with no such plugin, refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), or the code its role's plugin gives, also when it becomes fenced while the backup is checked. Either way nothing is staged ([engine roles](health.md#read-only-draining-and-fenced-databases)). Every other refusal is as for `RESTORE … VERIFY`.
 
 ## ALTER SERVER ROTATE CERTIFICATE
 
