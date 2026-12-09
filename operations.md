@@ -357,7 +357,7 @@ Every metric covers the whole server. A counter counts since the server started,
 
 Alert on every line of the [server log](configuration.md#standalone-server-log) at `warn` and above. Page someone on these:
 
-- A `crit` line. The server writes one when a database is quarantined and refuses statements, and as its last line when it ends on a failure and exits with code `3` ([server exits with failure code 3](troubleshooting.md#server-exits-with-failure-code-3)). With audit on, it also writes one when a restore of its identity rolls the audit trail back ([restore a server whose volumes are lost](backup-restore.md#restore-a-server-whose-volumes-are-lost)), and when a start with `MNEMIC_AUDIT_ANCHOR_REPROVISION` makes a new audit anchor ([audit](security.md#audit)).
+- A `crit` line. The server writes one when a database is quarantined and refuses statements, and as its last line when it ends on a failure and exits with code `3` ([server exits with failure code 3](troubleshooting.md#server-exits-with-failure-code-3)). With audit on, it also writes one when a restore of its identity rolls the audit trail back ([restore a server whose volumes are lost](backup-restore.md#restore-a-server-whose-volumes-are-lost)), and when a start with `MNEMIC_AUDIT_ANCHOR_REPROVISION` makes a new audit anchor ([audit](security.md#audit)). The first start after a server plugin installed a snapshot of another server's master database writes one too, when it records that the install emptied this server's trail.
 - A `fail` line that says `engine quarantined`, which names the code of the corruption that quarantined the database.
 - A `warn` line that begins `Periodic WAL archive publication failed`, when the archive cannot keep up.
 

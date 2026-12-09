@@ -504,7 +504,13 @@ A row never spans lines: line breaks and other control characters are written as
 
 The level says whose failure a row reports. An error a client is answered with, such as a constraint violation or a syntax error, is one `info` row under its code without a stack, and the engine's own row for it is `dbug`. `warn` and above mean the server needs attention: `fail` is a failure of the server or an engine with its stack. `crit` means an engine entered quarantine or the server process ended on a failure. Alert on `warn` and above, on a `[CODE]`, or on an `event=` number a plugin documents.
 
-With audit on, `crit` also means the audit trail lost its proof of what came before. A restore of the server's identity rolled the trail back ([restore a server whose volumes are lost](backup-restore.md#restore-a-server-whose-volumes-are-lost)), or a start with `MNEMIC_AUDIT_ANCHOR_REPROVISION` made a new anchor ([audit](security.md#audit)). Nothing else is logged at `crit`: a plugin's failure, and a row of the web server the Studio plugin runs, is logged at `fail` at most.
+With audit on, `crit` also means the audit trail lost its proof of what came before, for one of these reasons ([audit](security.md#audit)):
+
+- A restore of the server's identity rolled the trail back ([restore a server whose volumes are lost](backup-restore.md#restore-a-server-whose-volumes-are-lost)).
+- A start with `MNEMIC_AUDIT_ANCHOR_REPROVISION` made a new anchor.
+- A server plugin installed a snapshot of another server's master database, which empties this server's trail.
+
+Nothing else is logged at `crit`: a plugin's failure, and a row of the web server the Studio plugin runs, is logged at `fail` at most.
 
 A failure that would otherwise show only when the server stops is logged when it happens, and the server stops on one it cannot serve past:
 
