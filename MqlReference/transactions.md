@@ -100,7 +100,7 @@ ROLLBACK;
 | [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable) | A `SERIALIZABLE` transaction's `COMMIT` found a collection it read changed ([SERIALIZABLE](#serializable)). | Run the whole transaction again. |
 | [`SNAPSHOT_TOO_OLD`](errors.md#snapshot_too_old) | The transaction held its snapshot while later commits needed its history ([the history budget](#the-history-budget)). | `ROLLBACK`, then run the whole transaction again, shorter. |
 | [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) | A migration changed a collection's schema after `BEGIN`, and the transaction read the collection. | `ROLLBACK`, then run the whole transaction again. |
-| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | A plugin set the database's role to `Fenced` while the transaction was open, a plugin takes part in each commit of the database, and the `COMMIT` would keep changes (`COMMIT: Engine is fenced — <reason>`). Nothing of the transaction is kept and it ends, so a `ROLLBACK` after it fails with `INVALID_TRANSACTION_STATE`. | Run the whole transaction again against a writable database. |
+| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | A plugin set the database's role to `Fenced` while the transaction was open, and the `COMMIT` would keep changes (`COMMIT: Engine is fenced — <reason>`). Nothing of the transaction is kept and it ends, so a `ROLLBACK` after it fails with `INVALID_TRANSACTION_STATE`. | Run the whole transaction again against a writable database. |
 
 ### Details
 

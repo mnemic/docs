@@ -243,7 +243,7 @@ It answers `Backup verified (<n> pages, <n> bytes) and staged for restore of dat
 
 ### Errors
 
-A name the catalog does not hold fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). An identity backup fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything is staged, here and in a database's own `RESTORE … VERIFY`. Every other refusal is as for `RESTORE … VERIFY`.
+A name the catalog does not hold fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). An identity backup fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything is staged, here and in a database's own `RESTORE … VERIFY`. A database that is open and fenced refuses the restore with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), or the code its role's plugin gives, before anything is staged ([engine roles](health.md#read-only-draining-and-fenced-databases)). Every other refusal is as for `RESTORE … VERIFY`.
 
 ## ALTER SERVER ROTATE CERTIFICATE
 
