@@ -240,6 +240,8 @@ The server writes a row to its log each time a check's status or codes change, w
 
 When a plugin exports a meter, the server writes a row to its log at the start with the meter's name, the labels it publishes and the most series one of its instruments publishes. Past that bound, a counter's further label sets add up in one series labelled `otel_metric_overflow="true"`.
 
+A series a plugin exports stays on the endpoint with its last value while the server runs, even after the plugin stops measuring it. A plugin can ask the server to forget instead, for a meter, the series it no longer reports among the values the server reads from it at each scrape, such as one for each remote endpoint or certificate the plugin follows; the meter's row at the start then ends with `forgetting the label sets its observable instruments stop reporting`. Such a series leaves the endpoint at the next scrape, so Prometheus marks it stale and an alert on it resolves, and it no longer counts toward the bound. When one of a meter's readings starts failing, the server writes a warning row with the meter's name. Until none of that meter's readings fails, the series a failing reading does not report keep their last values and the server forgets none of the meter's series, while it forgets those of other meters as before. Past the bound, the `otel_metric_overflow="true"` series of such a counter adds up only the label sets the plugin reports now, so it can go down, which `rate()` reads as a counter reset.
+
 ### Scrape the metrics with Prometheus
 
 1. Let the listener take connections from the compose network, and add a Prometheus service beside the server, in `compose.override.yaml` ([change the server's settings](#change-the-servers-settings)):
@@ -304,7 +306,7 @@ Each `_bucket` series counts the measurements up to and including its `le` bound
 
 To alert on the 99th percentile over five minutes, query `histogram_quantile(0.99, sum by (le) (rate(example_request_duration_seconds_bucket[5m])))`. For the server's own TLS handshakes, `histogram_quantile(0.99, rate(mnemic_tls_handshake_us_bucket[5m]))` gives the 99th percentile in microseconds.
 
-The plugin chooses a histogram's bounds as its bucket advice: 1 to 32 bounds, each a finite number, in ascending order. Without advice, the histogram's unit chooses them:
+The plugin chooses a histogram's bounds as its bucket advice: 1 to 32 bounds, each a finite number, in ascending order. Without advice, or with advice that lists no bounds, the histogram's unit chooses them:
 
 | Unit | Bounds |
 |---|---|
@@ -323,7 +325,7 @@ The rest of the rules:
 - A histogram publishes at most 2048 / (bounds + 3) label sets, rounded down, when that is fewer than the most series the plugin set: 58 with 32 bounds. Its further label sets add up in the `otel_metric_overflow="true"` series, which has buckets of its own.
 - Another exported instrument named as a histogram's `_bucket`, `_sum` or `_count` series collides with it, and the endpoint publishes neither. The server writes a `warn` line for each.
 - An exported instrument named as one of the server's own series, such as a server histogram's `_bucket`, `_sum` or `_count`, is left out, with one `warn` line. The server's series stays.
-- The server leaves out a histogram whose advice breaks the rule above, with one `warn` line: `Exported instrument '<name>' of meter '<meter>' is not published: its bucket advice must be 1 to 32 finite, ascending bounds`.
+- The server leaves out a histogram whose advice lists bounds that break the rule above, with one `warn` line: `Exported instrument '<name>' of meter '<meter>' is not published: its bucket advice must be 1 to 32 finite, ascending bounds`.
 - The server ignores a measurement that is not a finite number, with one `warn` line for each histogram: `Exported instrument '<name>' of meter '<meter>' recorded a non-finite value, which the endpoint ignores`.
 
 ### Metrics to alert on
