@@ -51,7 +51,7 @@ These steps upgrade a server started from the compose file in [installation](ins
 
    `--wait` returns once the new server is ready.
 
-5. Check it worked. Read the version the server runs, which names the release you upgraded to, such as `mnemic-server 1.0.1`:
+5. Check it worked. Read the version the server runs. It names the release you upgraded to, such as `mnemic-server 1.0.1`, followed by `+<commit>` when the release's image names the commit it was built from:
 
    ```sh
    docker compose exec mnemic dotnet Mnemic.Server.dll --version
@@ -129,7 +129,7 @@ To go back to the release you upgraded from, start that release on a new data vo
 
    The restored catalog lists every database the backup held, each without its file until its restore.
 
-5. Check it worked. The server runs the earlier release, such as `mnemic-server 1.0.0`:
+5. Check it worked. The server runs the earlier release. Its version names that release, such as `mnemic-server 1.0.0`, followed by `+<commit>` when the release's image names the commit it was built from:
 
    ```sh
    docker compose exec mnemic dotnet Mnemic.Server.dll --version
