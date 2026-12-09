@@ -203,6 +203,8 @@ The plugin that sets a role can give its refusals a class and code of its own in
 
 Reads run in every role, including `BACKUP` and `SCRIPT MIGRATION`. `EXPLAIN ANALYZE` counts as the statement it runs. Database management statements and the connection that creates its database follow the role of the server's own database, and every other statement that of the bound database. A quarantine can refuse a statement that the role runs.
 
+Work the database does on its own pauses with its role. An [expiry index](indexes.md#expiry-indexes) removes rows only while the database is `Writable`, so in other roles its rows stay until the role changes back. While the database is `Fenced`, temporal boundaries wait too: no referential action or view maintenance runs at a version's start or end, and no [subscription](subscriptions.md) is sent `VersionActivated` or `VersionExpired`. Only a boundary already under way when the role becomes `Fenced` can still reach its subscriptions. Any change it would make waits as well. Once the role changes, every boundary that fell due meanwhile runs at once. In the other roles boundaries run when they are due.
+
 ## ALTER ENGINE SET ADMISSION
 
 <a id="tuning-admission-watermarks--alter-engine-set-admission"></a>
