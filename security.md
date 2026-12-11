@@ -22,6 +22,8 @@ Mnemic is a single-node database for trusted deployments. The server provides ma
 
 The `sa` bootstrap password has no compiled default. The standalone host requires exactly one of `MNEMIC_ROOT_PASSWORD` or `MNEMIC_ROOT_PASSWORD_FILE`. Prefer a mounted secret file ([secrets in files](#secrets-in-files)), restrict its permissions, rotate credentials through MQL, and avoid credentials in command histories, process arguments, or URLs.
 
+The server remembers the configured root password it last applied. A password set with `ALTER USER [sa] WITH PASSWORD` survives restarts while the configured password stays the same. Changing the configured password and restarting resets `sa` to it, the way back in when the rotated password is lost ([ALTER USER](MqlReference/auth-admin.md#alter-user)).
+
 Authentication is always enabled. The server limits failed sign-ins per source address and per source address and user name, and bounds the password hashing it runs at once across the process. Only a failed verification counts against a limit, so correct credentials are never refused for how many arrive at once ([users and grants](MqlReference/auth-admin.md#roles-and-per-database-authorization)). Authentication records must use the exact current v1 shape. A successful login may raise an outdated password work factor, which is security maintenance inside that shape, not a change of format.
 
 ## Secrets in files

@@ -51,6 +51,8 @@ These steps upgrade a server started from the compose file in [installation](ins
 
    `--wait` returns once the new server is ready.
 
+   On its first start, the new server moves what earlier releases kept in the user records to where it keeps it now: each user's last sign-in, and what `sa`'s record held about the configured root password. It finishes before it is ready, and the start fails if it cannot, so the server never serves half-moved records. A password you gave `sa` with `ALTER USER [sa] WITH PASSWORD` stays in place.
+
 5. Check it worked. Read the version the server runs. It names the release you upgraded to, such as `mnemic-server 1.0.1`, followed by `+<commit>` when the release's image names the commit it was built from:
 
    ```sh
