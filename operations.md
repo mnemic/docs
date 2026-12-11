@@ -224,6 +224,8 @@ Give each application a user of its own on its database, never `sa`. Grant the u
 
 `LIST GRANTS ON DATABASE [shop]` lists everyone with access to the database. `ALTER USER [shop_app] WITH PASSWORD '…'` changes a password, and `ALTER USER [shop_app] DISABLE` stops new sign-ins ([users and roles](MqlReference/auth-admin.md)). A statement a user's role does not allow fails with [`INSUFFICIENT_PRIVILEGE`](troubleshooting.md#a-statement-fails-with-insufficient_privilege).
 
+A password stored at a lower work factor than the server's current one is raised to it at the user's next sign-in, but only while the server's own database takes writes. A server whose own database does not take writes raises none, and logs as it starts how many users hold a password below the current work factor, so you can have them change it once the database takes writes again.
+
 ## Health and metrics
 
 The diagnostics listener serves plain HTTP on port `5151`, or the port `MNEMIC_DIAGNOSTICS_PORT` names:
