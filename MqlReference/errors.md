@@ -1073,9 +1073,9 @@ To fix it, run the transaction again once the database is open. Retryable. No SQ
 
 Message: `Database 'shop' is being dropped. Retry once the drop has completed.`
 
-A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a database whose drop is still closing it and deleting its files ([DROP DATABASE](databases.md#drop-database)). The same code answers for a database whose create the server cannot settle until it starts again, because whether its registration was saved is unknown (`Database 'shop' was being created, and the server cannot tell whether its registration committed. …`), and for a name whose earlier create or drop left files the server could not delete yet.
+A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a database whose drop is still closing it and deleting its files ([DROP DATABASE](databases.md#drop-database)). The same code answers for a database whose create the server cannot settle until it starts again or reopens its own database, because whether its registration was saved is unknown (`Database 'shop' was being created, and the server cannot tell whether its registration committed. …`). It also answers for a name whose earlier create or drop left files the server could not delete yet.
 
-To fix it, run it again once the drop finishes, or once the server has restarted for a create it could not settle. The name is free then, or the database is there, and a second `DROP` of a dropped name fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
+To fix it, run it again once the drop finishes, or once the server has restarted, or reopened its own database, for a create it could not settle. The name is free then, or the database is there, and a second `DROP` of a dropped name fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
 
 ### `DEADLOCK`
 

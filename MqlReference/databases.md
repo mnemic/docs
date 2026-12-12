@@ -54,7 +54,7 @@ CREATE DATABASE [shop];
 | [`INVALID_VALUE`](errors.md#invalid_value) | The name holds a path separator, `..`, `:`, a NUL or control character, or one of `< > * ? " \|`, or ends with a dot or a space: `Invalid database name: 'a/b'. Names must not contain path separators.` | Choose a name that is a portable file name. |
 | [`RESERVED_NAME`](errors.md#reserved_name) | The name is `_master`, which holds the server's own catalog, or a Windows device name such as `CON`, `NUL` or `COM1`, alone or before an extension (`CON.db`). | Choose another name. |
 | [`SYNTAX_ERROR`](errors.md#syntax_error) | The brackets hold nothing or only white space: `CREATE DATABASE []`. | Write a name. |
-| [`DATABASE_DROP_IN_PROGRESS`](errors.md#database_drop_in_progress) | A drop of the same name has not finished: `Database 'reports' is being dropped. Retry once the drop has completed.` Also a create of the name the server cannot settle until it starts again. The class is `Transient`. | Retry once the drop has finished, or after the server restarted. |
+| [`DATABASE_DROP_IN_PROGRESS`](errors.md#database_drop_in_progress) | A drop of the same name has not finished: `Database 'reports' is being dropped. Retry once the drop has completed.` Also a create of the name the server cannot settle until it starts again or reopens its own database. The class is `Transient`. | Retry once the drop has finished, or after the server restarted or reopened its own database. |
 | [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller is not `sa`. | Run it as `sa`. |
 
 A server plugin that keeps state for each database records it in the same step as the create, and may refuse the create, as one that enforces a quota of databases does. When a plugin refuses or fails there, the create fails with that plugin's error, with its class and code, and creates nothing, a connection that would have created its database included.
@@ -98,7 +98,7 @@ A server plugin that keeps state for the database retires it in the same step as
 
 - A successful drop deletes the database file, its WAL file, WAL control and checkpoint files and WAL segment directory, a restore staged for it, a pending [orphan-page reclamation](maintenance.md#reclaim-orphan-pages), and the lock file `<file>.lock` that a killed server process left.
 - A WAL segment directory that is a symbolic link loses the link, and the directory it points to stays.
-- When a file cannot be deleted, the drop leaves a durable record of its intent, and the server refuses the name until a restart finishes deleting the files.
+- When a file cannot be deleted, the drop leaves a durable record of its intent, and the server refuses the name until a restart, or a reopen of its own database, finishes deleting the files.
 
 ## REOPEN DATABASE
 
