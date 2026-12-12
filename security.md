@@ -26,6 +26,8 @@ The server remembers the configured root password it last applied. A password se
 
 Authentication is always enabled. The server limits failed sign-ins per source address and per source address and user name, and bounds the password hashing it runs at once across the process. Only a failed verification counts against a limit, so correct credentials are never refused for how many arrive at once ([users and grants](MqlReference/auth-admin.md#roles-and-per-database-authorization)). Authentication records must use the exact current v1 shape. A successful login may raise an outdated password work factor, which is security maintenance inside that shape, not a change of format.
 
+A change of users, roles or grants whose outcome only a restart's recovery can tell fails closed: until the server restarts, it refuses every sign-in and every statement of a session but `sa`'s with [`AUTHORIZATION_STATE_UNKNOWN`](MqlReference/errors.md#authorization_state_unknown).
+
 ## Secrets in files
 
 Give the server each secret in a file, such as a mounted Docker or Kubernetes secret, so no password shows in its environment, in `docker inspect` or in a compose file. The how-tos on this page give the server `sa`'s password this way. Write it into `mnemic-root-password.txt`, readable by the container's user, UID `1654`, unless the folder holds one already:

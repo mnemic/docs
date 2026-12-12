@@ -131,6 +131,14 @@ A request arrived on a connection that has not signed in. A client signs in when
 
 To fix it, sign in before the first statement. Not retryable. SQLSTATE class `28`.
 
+### `AUTH_PORTABLE_STATE_INVALID`
+
+Message, for example: `The authorization state the change leaves is invalid: Role 'auditors' holds the reserved identity of the built-in role 'Owner'.`
+
+A server plugin applied or installed a change of the server's users, roles, grants or custom-role permissions on the master database, and the change would leave them invalid: a check the server's start runs fails, the root user is missing or its record does not match its password, or the change alters or removes a built-in role. A change for another database, which holds none of them, is refused with this code too. The server refused the change, and nothing of it was applied ([roles and permissions](auth-admin.md#roles-and-permissions)).
+
+To fix it, correct the users, roles and grants the change carries, then apply it again. Not retryable unchanged. No SQLSTATE analogue.
+
 ### `BACKUP_DIRECTORY_NOT_FOUND`
 
 Message: `The backup directory '/backups/missing' does not exist. A backup never creates its directory: create it, mount its volume, or name a directory that exists.`
@@ -1028,6 +1036,14 @@ Message: `Operation refused: its authorization audit record could not be persist
 The server could not record a statement's authorization in its audit trail, and its audit policy refuses work it cannot record ([audit](../security.md#audit)).
 
 To fix it, restore the audit trail's storage, then run the statement again. Retryable. No SQLSTATE analogue.
+
+### `AUTHORIZATION_STATE_UNKNOWN`
+
+Message: `Statement refused: the outcome of a change to the authorization state is not known until the master database reopens, which a restart of the server does.`, or for a sign-in `Authentication is unavailable: …`.
+
+A change of the server's users, roles or grants failed, and whether it committed is known only once the server's own database reopens and its recovery runs, as after the write fault [`WAL_FLUSH_FAILED`](#wal_flush_failed). Until then the server refuses every sign-in and every statement of a session but `sa`'s, since it cannot tell what each session may do. Sessions of `sa` keep working ([troubleshooting](../troubleshooting.md#sign-ins-and-statements-fail-with-authorization_state_unknown)).
+
+To fix it, restart the server once the fault beneath is corrected, then sign in and run the statement again. Retryable. No SQLSTATE analogue.
 
 ### `CASCADE_PLAN_STALE`
 
