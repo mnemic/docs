@@ -40,6 +40,8 @@ Every client speaks protocol version `1`, the version Mnemic 1.x speaks ([client
 
 The .NET packages carry the version of the Mnemic release they come with. Every other package is released on its own, with a version of its own. Its major is the major of the Mnemic release whose protocol it speaks, 1 for Mnemic 1. Its minor and patch are its own, a feature raising the minor and a fix the patch, so its API does not break within a Mnemic major. The packages beside a client, such as its OpenTelemetry module or its code generator, are versioned by the same rule.
 
+The .NET client's interfaces, such as `IMnemicClient` and `IMnemicTransaction`, are Mnemic's to implement, and a minor release may add members to them. A decorator or a test double of one in your application implements a new member when you build it against a later package.
+
 ## One version for each format and protocol
 
 Each format and protocol Mnemic owns carries a version of its own. Mnemic 1.0 reads and writes version `1` of each:
