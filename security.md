@@ -394,7 +394,7 @@ Turn on audit to keep a tamper-evident trail of authorization decisions, which t
 
 ## Data at rest
 
-Storage encryption keeps a copy of the data volume unreadable without its key. The server encrypts and authenticates the master database and every user database with AES-GCM, including their pages, WAL, plugin snapshots and temporary spill. It refuses a page or a WAL record that was altered, moved or replaced.
+Storage encryption keeps a copy of the data volume unreadable without its key. The server encrypts and authenticates the master database and every user database with AES-GCM, including their pages, WAL, plugin snapshots and temporary spill. It refuses a page or a WAL record that was altered, moved or replaced. A server plugin that keeps files of its own can protect them under the same key.
 
 A data directory is encrypted from its first start or never: a database is encrypted only when it is created, and a plaintext database is not converted in place. A server given `MNEMIC_STORAGE_KEY_FILE` on a data volume whose databases are not encrypted exits with code `2` and [`ENCRYPTION_DOWNGRADE`](MqlReference/errors.md#encryption_downgrade). [Encrypt the databases and seal the backups](installation.md#encrypt-the-databases-and-seal-the-backups) turns it on with a new installation. These steps turn it on for a server whose databases you can lose, beside the root password's file from [secrets in files](#secrets-in-files):
 
@@ -519,7 +519,7 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
    Every database opened under the new key
    ```
 
-   The old line may then leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken.
+   The old line may then leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken. A server plugin that protects files of its own under the old key may need the line longer, and its own documentation says when the line can go.
 
 A start whose key file lists none of the keys the master database was encrypted under exits with code `2`. It prints `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE lists no key the databases of the data directory '/data' were encrypted under (ENCRYPTION_KEY_MISSING): they need the key '<key id>'. Keep every key a database still needs in the file, the current one first.`
 

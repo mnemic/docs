@@ -464,6 +464,14 @@ A storage key is not exactly 32 bytes, the size AES-256 takes. The database stay
 
 To fix it, provide a key of 32 random bytes. The server's key file holds each key as the base64 of 32 bytes ([key files](../configuration.md#key-files)). Not retryable. SQLSTATE `22023`.
 
+### `ENCRYPTION_KEY_ZERO`
+
+Message: `The key provider answered the encryption key '<id>' with 32 zero bytes, which protect nothing, as a key provider answers once it was disposed. No file of a server plugin is sealed, opened or checked under it.`
+
+A server plugin sealed, opened or checked a file of its own under a storage key whose 32 bytes are all zero. Anyone can derive the same keys from such a key, so the server protects no plugin file with it. A key provider answers so once it was disposed and wiped its keys, such as when a program that hosts the server disposes the server's engine settings before the server stops. The server's databases are not affected.
+
+To fix it, keep the key provider until the server has stopped. If the key file holds a key of zero bytes, put a new key of 32 random bytes first and keep the old one below it ([rotate the storage key](../security.md#rotate-the-storage-key)). Not retryable. SQLSTATE `22023`.
+
 ### `ENGINE_READ_ONLY`
 
 Messages include `INSERT: Engine is read-only — <reason>`, `INSERT: Engine is fenced — <reason>`, `COMMIT: Engine is fenced — <reason>` and `Restoring a backup over this database: Engine is fenced — <reason>`. After a fenced rollback, a `COMMIT` answers `COMMIT refused — the transaction was rolled back when its engine was fenced — <reason>; nothing was committed.` and a `COMMIT MIGRATION` answers `COMMIT MIGRATION refused — the migration was rolled back when its engine was fenced — <reason>; nothing was committed.`
