@@ -52,7 +52,7 @@ These steps upgrade a server started from the compose file in [installation](ins
 
    `--wait` returns once the new server is ready.
 
-   On its first start, the new server moves what earlier releases kept in the user records to where it keeps it now: each user's last sign-in, and what `sa`'s record held about the configured root password. It finishes before it is ready, and the start fails if it cannot, so the server never serves half-moved records. A password you gave `sa` with `ALTER USER [sa] WITH PASSWORD` stays in place.
+   On its first start, the new server moves what earlier releases kept in the user records to where it keeps it now: each user's last sign-in, and what `sa`'s record held about the configured root password. It finishes before it is ready, and the start fails if it cannot, so the server never serves half-moved records. A password you gave `sa` with `ALTER USER [sa] WITH PASSWORD` stays in place. While the [write format ceiling is held](#keep-going-back-possible) at level `1`, the server leaves the user records as 1.0 reads them, and moves them once the ceiling rises.
 
 5. Check it worked. Read the version the server runs. It names the release you upgraded to, such as `mnemic-server 1.0.1`, followed by `+<commit>` when the release's image names the commit it was built from:
 
@@ -122,6 +122,8 @@ A later release may write formats an earlier one cannot read, but never above th
    From then on, going back means [rolling back](#roll-back) to the backups.
 
 While the ceiling is held, what needs a higher level is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised), such as a plugin that takes part in a database's commits. A server plugin that needs a higher level for its own state may raise the ceiling past your hold, which then holds the raised level. The server logs that raise as `WRITE_FORMAT_CEILING_RAISED`, naming the plugin. From then on, going back means [rolling back](#roll-back) to the backups. [`[Mnemic].[FormatLevel]`](MqlReference/system-collections.md#mnemicformatlevel) shows the ceiling and what holds it.
+
+After going back, the earlier release shows the last sign-ins it recorded itself, so its [`LIST USERS`](MqlReference/auth-admin.md#list-users) leaves out the sign-ins on the later release.
 
 ## Roll back
 
