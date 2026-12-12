@@ -210,6 +210,9 @@ Statistics environment:
 Data directory environment:
   MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK=true
                              Run where the data directory's lock cannot be proved
+  MNEMIC_INITIAL_FORMAT_LEVEL
+                             Format level a new data directory is held at
+                             (default: this build's newest, not held)
 
 Logging environment:
   LOG_LEVEL                  Lowest level logged (default: Information)
@@ -288,6 +291,7 @@ It does not create the data directory or read anything in it, take the data dire
 - the data directory's lock, which only a start takes: a data directory another server holds ([the data directory is in use](troubleshooting.md#the-data-directory-is-in-use)), one whose lock file another program keeps open ([another program keeps a lock file open](troubleshooting.md#another-program-keeps-a-lock-file-open)), and one on a file system whose file locks cannot be verified, unless `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK=true` ([the data directory's file locks cannot be verified](troubleshooting.md#the-data-directorys-file-locks-cannot-be-verified));
 - a port another process holds;
 - a plugin the data directory requires that the server has not loaded, or a record of those plugins the server cannot read ([plugins a data directory requires](operations.md#plugins-a-data-directory-requires));
+- a [write format ceiling](operations.md#the-write-format-ceiling) that cannot settle: a record of it this build does not write or cannot read, a plugin's hold outside the levels the build writes, or `MNEMIC_INITIAL_FORMAT_LEVEL` outside them for a directory without a record;
 - a setting a plugin refuses as a database opens or as the plugin starts, such as Studio's web host and its listener URLs.
 
 Since it takes no lock, the check runs beside a server on the same data directory. On Windows with audit on, a running server keeps its audit anchor open for writing, so a check beside it exits with `2`.
@@ -386,6 +390,7 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 | Variable | Default | What it sets |
 |---|---|---|
 | `MNEMIC_UNSAFE_ALLOW_UNVERIFIED_DATA_LOCK` | `false` | `true` runs the server on a data directory whose file locks cannot be verified, and opens every database file in it without its lock ([data directory](operations.md#data-directory)). It logs a warning at every start. |
+| `MNEMIC_INITIAL_FORMAT_LEVEL` | unset: a new data directory starts at the build's newest format level, held by nothing | The format level a data directory's [write format ceiling](operations.md#the-write-format-ceiling) is held at when the directory records no ceiling yet. A level the build does not write refuses that start with exit code `2` and [`FORMAT_LEVEL_OUT_OF_RANGE`](MqlReference/errors.md#format_level_out_of_range). A directory that records its ceiling keeps it, and a start whose variable names another level than the recorded one logs that it ignores the variable. A value that is not a positive 32-bit integer fails startup with exit code `2` before the server uses the data directory. |
 | `MNEMIC_PLUGIN_DIR` | `plugins` beside the server binary, `/app/plugins` in the image | The folder the server loads its plugins from. |
 | `MNEMIC_REQUIRED_PLUGINS` | unset: no plugin is required | Plugin ids (UUIDs), separated by commas, that the plugin folder must provide. The server refuses to start, `--capture-wal-tail` and `--restore-server` refuse to run, and `--check-config` refuses the configuration, with exit code `2` when one of them is missing: no file in the folder holds it, its assembly does not load, or creating it fails. The refusal names each missing id and the folder, and lists what the server left out as it loaded the folder, by file and error type. A value that is not such a list fails startup with exit code `2` before the server uses the data directory. |
 | `MNEMIC_STUDIO` | `on` | `off` makes the Studio plugin serve no Studio, while the server keeps its other plugins. Any other value than `on` or `off` fails startup with exit code `2`. |

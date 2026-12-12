@@ -521,6 +521,27 @@ DELETE FROM [Shop].[Customers] WHERE [Id] = 3;
 
 To fix it, insert the referenced document first, or remove the documents that reference it first ([references](ddl.md#references)). Not retryable. SQLSTATE `23503`.
 
+### `FORMAT_LEVEL_OUT_OF_RANGE`
+
+Message, for example: `The write format ceiling is at level 2 and never drops, so it cannot be held at level 1. Hold it at level 2 or above.`
+
+A refused start writes, for example, `Invalid server configuration: MNEMIC_INITIAL_FORMAT_LEVEL is 3, a level this build does not write: it writes levels 1 to 2. Set a level from 1 to 2, or unset it.`
+
+A hold on the [write format ceiling](../operations.md#the-write-format-ceiling) names a level the ceiling cannot take: below the ceiling, which never drops, or outside the levels the build writes.
+
+- A plugin's hold while the server runs is refused and changes nothing.
+- At a start, three things refuse the start before any database opens, with exit code `2`: `MNEMIC_INITIAL_FORMAT_LEVEL` outside those levels for a data directory without a record, a loaded plugin's hold outside them, and a plugin that fails as the server asks for its hold. The message names the variable or the plugin.
+
+To fix it, hold the ceiling at a level the message offers, set `MNEMIC_INITIAL_FORMAT_LEVEL` to one, or fix or remove the plugin the message names. Not retryable. SQLSTATE `22023`.
+
+### `FORMAT_LEVEL_UNSUPPORTED`
+
+Message, for example: `Invalid server configuration: The data directory /data records its write format ceiling at level 3, which a later release wrote: this build writes levels 1 to 2. Run a later release on it, or restore a backup this release reads.`
+
+The data directory records a [write format ceiling](../operations.md#the-write-format-ceiling) this build does not write: above its newest level, below its oldest writable level, or in a record of a later version. The server, `--capture-wal-tail` and `--restore-server` refuse to start before they open any database, with exit code `2`. For a level below the oldest writable one, the message names a release that writes it.
+
+To fix it, run the release the message names on the data directory, or restore a backup this release reads. Not retryable. SQLSTATE `0A000`.
+
 ### `GROUPING_ERROR`
 
 Message, for example: `SELECT field 'Quantity' is neither a GROUP BY key nor an aggregate output.`
@@ -1528,6 +1549,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="enum_page_corrupt"></a>`ENUM_PAGE_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="fk_cascade_primary_key_missing"></a>`FK_CASCADE_PRIMARY_KEY_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="fk_cascade_temporal_metadata_missing"></a>`FK_CASCADE_TEMPORAL_METADATA_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="format_level_record_damaged"></a>`FORMAT_LEVEL_RECORD_DAMAGED` | StructuralCorruption | The data directory's record of its write format ceiling is damaged, so the server refuses to start rather than raise the ceiling past a hold. Restore the server's data directory from a backup. | [Write format ceiling](../operations.md#the-write-format-ceiling) |
 | <a id="fsm_deferred_free_not_stamped"></a>`FSM_DEFERRED_FREE_NOT_STAMPED` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="fsm_page_corrupt"></a>`FSM_PAGE_CORRUPT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="fsm_page_not_free"></a>`FSM_PAGE_NOT_FREE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |

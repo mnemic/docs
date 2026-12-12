@@ -92,6 +92,7 @@ The server keeps everything it stores in its data directory, `/data` in the cont
 | `<database>.mnemic.wal` and `<database>.mnemic.wal.d` | The database's write-ahead log. |
 | `mnemic.lock` and `<database>.mnemic.lock` | The locks that keep a second server or a second open out. |
 | `required-plugins.json` | The plugins the data directory requires, once a plugin has recorded that it guards the directory's data ([plugins a data directory requires](#plugins-a-data-directory-requires)). |
+| `format-ceiling` | The data directory's [write format ceiling](#the-write-format-ceiling), and whether the operator holds it. |
 | `logs` | The [server log](configuration.md#standalone-server-log). |
 | `spill` | Temporary files of sorts, joins and index builds. |
 
@@ -163,6 +164,21 @@ It prints a line that begins `The data directory /data no longer requires plugin
 > Never delete `required-plugins.json` to make a server start, unless no plugin needs to guard the directory. A server that opens the directory without the plugin serves its data unguarded.
 
 The record belongs to the data directory, not to the server's identity. `BACKUP SERVER` does not carry it, so a server restored onto a new data volume requires no plugin until a plugin records it again.
+
+### The write format ceiling
+
+Each release reads and writes a range of format levels, and a release that adds a format a former release cannot read opens a new level. The data directory records in `format-ceiling` its write format ceiling, the highest level its server may write, and whether the operator holds it there.
+
+The server, `--capture-wal-tail` and `--restore-server` settle the ceiling at every start, once they hold the data directory's lock and before they open any database:
+
+- A data directory without a record starts at `MNEMIC_INITIAL_FORMAT_LEVEL`, held there by the operator, or at the build's newest level, held by nothing ([configuration](configuration.md#data-directory-plugins-and-log)).
+- A ceiling held by nothing rises to the build's newest level.
+- A ceiling the operator holds stays at its level across restarts and later releases.
+- A plugin the server loaded can hold the ceiling at a level as the server starts, and while it runs. A start without the plugin does not count its hold.
+
+The ceiling never drops: of several holds the lowest wins, and none lowers a recorded level. The start writes the record before it opens a database, and logs `WRITE_FORMAT_CEILING_SETTLED` with the level and what holds it.
+
+A record at a level this build does not write refuses the start with exit code `2` and [`FORMAT_LEVEL_UNSUPPORTED`](MqlReference/errors.md#format_level_unsupported). The line names the level, the levels the build writes, and a release that writes the level. A damaged record refuses it with exit code `3` and [`FORMAT_LEVEL_RECORD_DAMAGED`](MqlReference/errors.md#format_level_record_damaged): restore the data directory from a backup. Never edit or delete `format-ceiling`.
 
 ## Create an application user
 
