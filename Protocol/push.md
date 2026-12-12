@@ -130,7 +130,7 @@ The body after the identifier is laid out as an Error's body after its session-s
 
 ## SessionTerminated
 
-A SessionTerminated frame (`0x75`) is the last frame of a connection whose session the server ended: its database was dropped or closed, the server is stopping, or its client left more notifications unread than the server holds ([unread pushes](#unread-pushes)). What the server does around it, and what a client must do when it reads it, is in [session termination](connection.md#session-termination).
+A SessionTerminated frame (`0x75`) is the last frame of a connection whose session the server ended: its database was dropped or closed, the server is stopping, a server plugin reopened the server's own database, or its client left more notifications unread than the server holds ([unread pushes](#unread-pushes)). What the server does around it, and what a client must do when it reads it, is in [session termination](connection.md#session-termination).
 
 | Bytes | Field | Meaning |
 |---|---|---|

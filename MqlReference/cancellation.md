@@ -260,12 +260,13 @@ An idle connection is not watched this way: the server reads it, and the read en
 | `DROP DATABASE` of its database | `Statement cancelled: database dropped.` |
 | A close of its database, such as `REOPEN DATABASE` runs | `Statement cancelled: database closed.` |
 | The server ended a session whose client left more notifications unread than it keeps ([unread pushes](../Protocol/push.md#unread-pushes)) | `Statement cancelled: the client left its pushes unread.` |
+| A server plugin reopened the server's own database, which ends every session that sent a connect before it ([ended sessions](databases.md#ended-sessions)) | `Statement cancelled: the server's own database reopened.` |
 | Its caller cancelled it | `Statement cancelled.` |
 
 - When the server stops, it cancels every running statement before it waits for connections to finish, so a long query does not hold the stop open, as PostgreSQL's fast shutdown ends the running query.
 - A drop or close of a database cancels the running statement of each session it ends before it closes the database, so it does not wait for that statement. The session then ends with [`SESSION_TERMINATED`](errors.md#session_terminated) ([ended sessions](databases.md#ended-sessions)).
 - A statement that was cancelled already when another cause came keeps the first cause.
-- The engine counts each cancelled statement on its meter as `mnemic.statement.cancellations`, tagged with its `reason`: `timeout`, `connection_lost`, `user_cancel`, `server_shutdown`, `database_dropped`, `database_closed`, `pushes_unread` or `none`. A climbing `timeout` count can point at runaway work or a deadline set too short, `connection_lost` at unstable clients or networks, and `user_cancel` at operators stepping in.
+- The engine counts each cancelled statement on its meter as `mnemic.statement.cancellations`, tagged with its `reason`: `timeout`, `connection_lost`, `user_cancel`, `server_shutdown`, `database_dropped`, `database_closed`, `pushes_unread`, `master_database_reopened` or `none`. A climbing `timeout` count can point at runaway work or a deadline set too short, `connection_lost` at unstable clients or networks, and `user_cancel` at operators stepping in.
 
 ## What a cancelled statement returns
 

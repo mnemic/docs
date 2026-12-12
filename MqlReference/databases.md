@@ -211,13 +211,14 @@ Returns:
 
 ## Ended sessions
 
-When a database is dropped or closed, or the server shuts down, the server ends every session bound to the database. A statement such a session is running is cancelled with [`CANCELLED`](errors.md#cancelled), and requests it has queued never run. The server then sends its final notice and closes the connection, and every request of that session the client has not seen complete, and every later one, fails with [`SESSION_TERMINATED`](errors.md#session_terminated):
+When a database is dropped or closed, the server ends every session bound to the database. When the server shuts down, it ends every session, and when a server plugin reopens the server's own database, every session that sent a connect before the reopen began. A connection that sent none, or whose connect the reopen refused, stays open. A statement such a session is running is cancelled with [`CANCELLED`](errors.md#cancelled), and requests it has queued never run. The server then sends its final notice and closes the connection, and every request of that session the client has not seen complete, and every later one, fails with [`SESSION_TERMINATED`](errors.md#session_terminated):
 
 | Cause | The running statement's message | The session's message |
 |---|---|---|
 | `DROP DATABASE` | `Statement cancelled: database dropped.` | `The session was terminated: database 'shop' was dropped.` |
 | `REOPEN DATABASE`, or another close of the database | `Statement cancelled: database closed.` | `The session was terminated: database 'shop' was closed.` |
 | The server shuts down | `Statement cancelled: server shutting down.` | `The session was terminated: the server is shutting down.` |
+| A server plugin reopens the server's own database, which holds the users, to clear a fault | `Statement cancelled: the server's own database reopened.` | `The session was terminated: the server's own database was reopened.` |
 
 - An ended session never continues against a database created later under the same name. Open a new connection, which binds whatever database then holds the name.
 - A pooled client never hands out an ended connection again ([the client conventions](../Clients/conventions.md#connection-pools)).

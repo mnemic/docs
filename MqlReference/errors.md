@@ -1121,7 +1121,7 @@ To fix it, run it again, and keep transactions and migrations short ([limits and
 
 Message: `The server's own database is reopening. Retry.`
 
-A server plugin was reopening the server's own database in process, which it may do only while the server accepts no connections, to clear a fault that only a reopen clears. Meanwhile an operation arrived that reads or changes the server's list of databases or the server's own database, such as a server plugin creating, dropping or listing databases or reading one of its collections in the server's own database. Nothing was done.
+A server plugin was reopening the server's own database in process to clear a fault that only a reopen clears. Meanwhile a connect arrived, or an operation that reads or changes the server's list of databases or the server's own database, such as a server plugin creating, dropping or listing databases or reading one of its collections in the server's own database. Nothing was done, and a refused connect leaves its connection open, unless its session sent a connect before the reopen began, which the reopen ends.
 
 To fix it, run it again once the reopen completes. Retryable. No SQLSTATE analogue.
 
@@ -1289,7 +1289,7 @@ A `Cancellation` error means the statement stopped before it finished, because y
 
 Messages include `Statement cancelled: timeout exceeded after 30s (elapsed 30.04s).`, `Statement cancelled by user 'sa'.` and `Statement cancelled: client connection lost.`
 
-The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, or a drop or close of its database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)).
+The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, a drop or close of its database, or a reopen of the server's own database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)).
 
 To fix it, run the statement again if you still want it, with a longer timeout if it ran out. Not retryable by class. SQLSTATE `57014`.
 
@@ -1315,7 +1315,7 @@ To fix it, find the cause in the message and the server's log, then open the dat
 
 Message, for example: `The session was terminated: database 'shop' was dropped.`
 
-The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, or the client left more notifications unread than the server keeps. Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
+The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, a server plugin reopened the server's own database, or the client left more notifications unread than the server keeps. Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
 
 To fix it, open a new connection. Not retryable on this session. SQLSTATE `57P01`.
 
@@ -1590,7 +1590,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="lock_write_release_state_invalid"></a>`LOCK_WRITE_RELEASE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="logical_write_csn_missing"></a>`LOGICAL_WRITE_CSN_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="log_row_unrenderable"></a>`LOG_ROW_UNRENDERABLE` | ContractViolation | A log row of the standalone server could not be written, so the server logged this row in its place. The work that logged goes on. Report it. | [Server log](../configuration.md#standalone-server-log) |
-| <a id="master_database_reopen_failed"></a>`MASTER_DATABASE_REOPEN_FAILED` | Internal | A server plugin's reopen of the server's own database failed after the old instance closed, and the server stops, as a start that cannot open that database stops. Until it has stopped, a start of the server and an operation on its list of databases fail with this code. Read the log row's failure, and start the server again. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="master_database_reopen_failed"></a>`MASTER_DATABASE_REOPEN_FAILED` | Internal | A server plugin's reopen of the server's own database failed once it began, before or after the old instance closed, and the server stops, as a start that cannot open that database stops. An old instance that had not begun closing stays open until the server has stopped. Until it has stopped, a connect and an operation on its list of databases fail with this code, and a start of the server with what stopped the server. Read the log row's failure, and start the server again. A setting a plugin refused as the reopen opened the database stops the server as a refused setting stops a start, with [code 2](../troubleshooting.md#server-exits-with-configuration-code-2): fix it first. | [Server log](../configuration.md#standalone-server-log) |
 | <a id="matview_refresh_mode_invalid"></a>`MATVIEW_REFRESH_MODE_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="migration_active_count_exhausted"></a>`MIGRATION_ACTIVE_COUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="migration_active_count_unbalanced"></a>`MIGRATION_ACTIVE_COUNT_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |

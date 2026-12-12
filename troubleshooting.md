@@ -111,7 +111,7 @@ A change of the users, roles or grants failed in a way only the recovery of the 
 
 ### Server exits with configuration code 2
 
-The server writes why it refuses its configuration to standard error, in a line that begins `Invalid server configuration:`, before any listener starts. `docker compose logs mnemic` shows it, and `docker run --rm ghcr.io/mnemic/mnemic:1 --help` lists every argument and variable. To see whether a setting is refused without starting the server, run the same command with `--check-config`, such as `docker compose run --rm mnemic --check-config`. It creates no directory and takes no lock, so it passes the causes below that only a start finds, such as a data directory another server holds ([check a configuration](configuration.md#check-a-configuration)). The common causes are:
+The server writes why it refuses its configuration to standard error, in a line that begins `Invalid server configuration:`, before any listener starts, unless a plugin refused its setting as a server plugin reopened the server's own database (the last cause below). `docker compose logs mnemic` shows it, and `docker run --rm ghcr.io/mnemic/mnemic:1 --help` lists every argument and variable. To see whether a setting is refused without starting the server, run the same command with `--check-config`, such as `docker compose run --rm mnemic --check-config`. It creates no directory and takes no lock, so it passes the causes below that only a start finds, such as a data directory another server holds ([check a configuration](configuration.md#check-a-configuration)). The common causes are:
 
 - a missing or empty root password, or both password sources set;
 - a secret file the server cannot read;
@@ -124,7 +124,8 @@ The server writes why it refuses its configuration to standard error, in a line 
 - a data directory whose lock file another program keeps open, on Windows ([another program keeps a lock file open](#another-program-keeps-a-lock-file-open));
 - a data directory whose file locks cannot be verified ([the data directory's file locks cannot be verified](#the-data-directorys-file-locks-cannot-be-verified));
 - a storage key that does not fit the data directory ([the server exits with `ENCRYPTION_DOWNGRADE`, `ENCRYPTION_KEY_REQUIRED` or `ENCRYPTION_KEY_MISSING`](#the-server-exits-with-encryption_downgrade-encryption_key_required-or-encryption_key_missing));
-- an archive key that does not fit the WAL archive ([the server exits with `WAL_ARCHIVE_PROTECTION_UNSUPPORTED` or `WAL_ARCHIVE_KEY_MISSING`](#the-server-exits-with-wal_archive_protection_unsupported-or-wal_archive_key_missing)).
+- an archive key that does not fit the WAL archive ([the server exits with `WAL_ARCHIVE_PROTECTION_UNSUPPORTED` or `WAL_ARCHIVE_KEY_MISSING`](#the-server-exits-with-wal_archive_protection_unsupported-or-wal_archive_key_missing));
+- a setting a plugin refused as a server plugin reopened the server's own database, after which the server stopped in order. A `fail` line under `MASTER_DATABASE_REOPEN_FAILED` in the [server log](configuration.md#standalone-server-log) carries the refusal, and the line on standard error says what to fix. `--check-config` opens no database, so it does not find a setting a plugin reads only as a database opens.
 
 ### The data directory is in use
 
@@ -187,7 +188,7 @@ With audit on, a server whose data volume is new, beside the deployment's audit 
 
 The server ended on a failure at its start, while it ran or while it stopped. The failure is the last line of the [server log](configuration.md#standalone-server-log), at `crit`, with its stack.
 
-- Where the server stopped itself on the failure of a connection, of one of its loops or of a background worker, a `fail` line under `CONNECTION_TERMINAL_FAILURE`, `SERVER_LOOP_STOPPED` or `BACKGROUND_WORKER_STOPPED` shows where and when it happened. A `warn` line after it says that the server stops on it.
+- Where the server stopped itself on the failure of a connection, of one of its loops or of a background worker, a `fail` line under `CONNECTION_TERMINAL_FAILURE`, `SERVER_LOOP_STOPPED` or `BACKGROUND_WORKER_STOPPED` shows where and when it happened. Where it stopped itself on the failure of a server plugin's reopen of the server's own database, the `fail` line is under `MASTER_DATABASE_REOPEN_FAILED`. A `warn` line after it says that the server stops on it.
 - A server that keeps exiting this way on memory exhaustion needs more memory or less concurrent work, not only a restart.
 - Any other exit code is the runtime's or the operating system's, such as `137` for a container killed at its memory limit.
 

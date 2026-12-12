@@ -100,6 +100,8 @@ A refused `Connect` is answered with an Error frame whose session state is that 
 | [`User / AUTHENTICATION_FAILED`](../MqlReference/errors.md#authentication_failed) | The credentials are refused, for whatever reason ([authentication](#authentication)). |
 | [`User / INSUFFICIENT_PRIVILEGE`](../MqlReference/errors.md#insufficient_privilege) | The database does not exist and the user is not the server administrator, the only user whose `Connect` creates a database ([the session's database](../MqlReference/connecting.md#the-sessions-database)). |
 | [`Transient / DATABASE_DROP_IN_PROGRESS`](../MqlReference/errors.md#database_drop_in_progress) | A drop of the named database has not finished removing its files. Retry. |
+| [`Transient / MASTER_DATABASE_REOPENING`](../MqlReference/errors.md#master_database_reopening) | A server plugin is reopening the server's own database, which holds its users. Checked before the credentials. Retry on the same connection, which stays open unless the reopen ends its session ([session termination](#session-termination)). |
+| [`Internal / MASTER_DATABASE_REOPEN_FAILED`](../MqlReference/errors.md#master_database_reopen_failed) | Such a reopen failed, and the server is stopping. Connect again once it has started again. |
 | `StructuralCorruption` with the detector's code | The database's files cannot be opened, for example [`PAGE_CHECKSUM`](../MqlReference/errors.md#page_checksum), or [`DATABASE_FILE_MISSING`](../MqlReference/errors.md#database_file_missing) for a database the server registers whose data file is missing. Every later `Connect` reports the same until the files are repaired or the database is dropped. |
 | The refusals of `CREATE DATABASE` | The server administrator names a database that cannot be created ([database management](../MqlReference/databases.md)). |
 | [`Cancellation / SESSION_TERMINATED`](../MqlReference/errors.md#session_terminated) | The server is ending the connection's session ([session termination](#session-termination)). |
@@ -192,14 +194,14 @@ Apart from these limits, the server rolls back a waiting transaction or migratio
 
 ## Session termination
 
-The server ends a session when the database it is bound to is dropped, closed (as `REOPEN DATABASE` closes it) or shut down, when the server itself stops gracefully, which ends every connection's session, server-level and unauthenticated ones included ([database management](../MqlReference/databases.md)), and when the session's client leaves more notifications unread than the server holds for a connection ([unread pushes](push.md#unread-pushes)). It then:
+The server ends a session when the database it is bound to is dropped, closed (as `REOPEN DATABASE` closes it) or shut down, when the server itself stops gracefully, which ends every connection's session, server-level and unauthenticated ones included ([database management](../MqlReference/databases.md)), and when the session's client leaves more notifications unread than the server holds for a connection ([unread pushes](push.md#unread-pushes)). When a server plugin reopens the server's own database, the server also ends every session that sent a Connect before the reopen began, including server-level ones. It then:
 
 1. cancels the request running on the session, which is answered first, with its outcome when it completed and with an error otherwise;
 2. runs none of the session's queued requests and answers none of them, and reads no further frame;
 3. writes one [SessionTerminated](push.md#sessionterminated) frame, classed [`Cancellation / SESSION_TERMINATED`](../MqlReference/errors.md#session_terminated), as its last frame;
 4. [closes](#closing) the connection.
 
-A session whose running request does not settle within 5 seconds, because the client stopped reading and the server cannot flush, has its connection closed without the notice, and the running request's outcome is then unknown. A request the server refuses while it is ending the session is answered with [`Cancellation / SESSION_TERMINATED`](../MqlReference/errors.md#session_terminated).
+A session whose running request does not settle within 5 seconds, because the client stopped reading and the server cannot flush, has its connection closed without the notice, and the running request's outcome is then unknown. When the server stops or reopens its own database, so does a session whose notice it cannot write within 5 seconds. A request the server refuses while it is ending the session is answered with [`Cancellation / SESSION_TERMINATED`](../MqlReference/errors.md#session_terminated).
 
 Every request the notice fails is therefore one the session never started, since the one it was running is answered first: nothing of it took effect, and a `COMMIT` the notice fails committed nothing, so a client may run its transaction again on a new connection ([retrying transactions](../Clients/conventions.md#retrying-transactions)).
 
