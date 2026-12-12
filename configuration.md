@@ -251,6 +251,8 @@ Duplicate, positional, malformed, and unknown host arguments fail with exit code
 
 The server process exits with `0` when it stopped on request, and with `2` when it refused its arguments or configuration, including a setting a loaded plugin refuses, also while the server runs. It exits with `3` when it ended on a failure, at startup or while it ran or stopped, including a failure a plugin asked the server to stop on. That failure is the last row of its [log](#standalone-server-log), at `crit`. Any other status is the runtime's or the operating system's, such as `137` for a process that was killed.
 
+A plugin whose failure would keep the server from stopping in order, such as a disk that stopped answering, can ask it to end at once instead. The server then also exits with `3`, without waiting for its connections, its plugins or its databases to close. Its next start recovers each database from its WAL and reclaims what it left in its [spill directory](#the-spill-directory), as after a crash.
+
 `--check-ready` exits with `0` for a ready server and with `1` otherwise. `--check-config` exits with `0` for a configuration it accepts, with `2` and the start's own refusal for an argument or a setting it refuses, and with `3` where a start would end on a failure as it creates its plugins. It passes what only a start finds, such as a data directory a server holds ([check a configuration](#check-a-configuration)). `--capture-wal-tail` exits with `0` once it reported or published the tail, and with `3` when the capture fails. It exits with `2` for a configuration it refuses, such as no `MNEMIC_WAL_ARCHIVE_URI`, a plugin setting the plugin refuses or a data directory a server holds.
 
 ### Check a configuration
@@ -290,7 +292,7 @@ Since it takes no lock, the check runs beside a server on the same data director
 
 ### The spill directory
 
-At start the server creates a missing data directory with the process's default permissions, and then the spill directory, owner-only on Linux and macOS. It keeps its temporary files in one leased directory inside the spill directory. A graceful shutdown deletes that directory, and the next start reclaims it after a crash or kill.
+At start the server creates a missing data directory with the process's default permissions, and then the spill directory, owner-only on Linux and macOS. It keeps its temporary files in one leased directory inside the spill directory. A graceful shutdown deletes that directory, and the next start reclaims it after a crash, a kill or a plugin's request to end at once.
 
 The default keeps spill on the data volume, because a container's `/tmp` is typically a small tmpfs: the shipped compose file mounts 64 MiB there, which a large `CREATE INDEX` or a spilling sort or join exceeds. Spill is encrypted under a key that never leaves the process, but it takes data-volume space while a statement runs.
 
@@ -469,7 +471,7 @@ The server sets nothing beyond these variables and its arguments. A plugin it lo
 
 - A plugin that reads the setting when it is loaded refuses it before any database opens.
 - A plugin that reads it as a database opens at the start, or as the plugin starts, refuses it later. The server then first stops what it started and closes its databases.
-- A plugin that reads it again while the server runs, such as from a file it watches, asks the server to stop. The server writes one `fail` row under `PLUGIN_STOP_REQUESTED`, stops as it does on request and exits with code `2`, with the plugin's message after `Invalid server configuration:`.
+- A plugin that reads it again while the server runs, such as from a file it watches, asks the server to stop. The server writes one `fail` row under `PLUGIN_STOP_REQUESTED` and a `warn` row that it is stopping on the failure. It stops in order without waiting for plugins to [prepare for the stop](#stopping), and exits with code `2`, with the plugin's message after `Invalid server configuration:`.
 
 `--capture-wal-tail` and `--restore-server` exit with `2` in the same way when a plugin refuses its setting as they open the master database, and when the plugin folder does not provide a plugin `MNEMIC_REQUIRED_PLUGINS` names. They also exit with `2`, as the server does, when the data directory requires a plugin the server has not loaded ([plugins a data directory requires](operations.md#plugins-a-data-directory-requires)).
 
@@ -520,8 +522,11 @@ A failure that would otherwise show only when the server stops is logged when it
 - A background maintenance worker of a database that ends on a failure writes one `fail` row under `BACKGROUND_WORKER_STOPPED` that names the worker. The database's [health](MqlReference/health.md) becomes `Degraded` under the same code, and the worker does not run again until the database reopens. A worker's ordinary failure leaves the server running with that database `Degraded`.
 - A server plugin's reopen of the server's own database that fails writes one `fail` row under [`MASTER_DATABASE_REOPEN_FAILED`](MqlReference/errors.md#master_database_reopen_failed) with the failure, which says whether the database's old instance had begun closing.
 - A plugin that cannot serve past a failure of its own asks the server to stop, and the server writes one `fail` row under `PLUGIN_STOP_REQUESTED` that names the plugin and what to fix, with the failure's cause. A plugin that refuses its configuration while the server runs asks the same way, and the server then exits with code `2` instead ([what the server leaves at its defaults](#what-the-server-leaves-at-its-defaults)). A request made once the server is already stopping, such as on `SIGTERM`, is logged the same way and does not change how the server exits.
+- When a plugin asks the server to end at once, on a failure that would keep it from stopping in order, the server writes `(Failure, Immediate)` in its `PLUGIN_STOP_REQUESTED` row. A `crit` row `The server ended at once on a failure` follows, and the server waits at most 2 seconds for its log. It then exits with code `3` without stopping in order, even while a stop is already under way.
 
-A failure reported while the server starts fails the start, and the server stops what it had started, a listener included. After a connection's or a loop's row, after a worker's row whose failure is process-terminal, after a failed reopen's row, and after a plugin's request on a failure, a `warn` row says that the server is stopping on the failure. The server then stops as it does on request and exits with code `3`, or `2` when a plugin refused its setting as the reopen opened the server's own database again, so run it under a supervisor that restarts it, as the shipped compose file does with `restart: unless-stopped`.
+A failure reported while the server starts fails the start, and the server stops what it had started, including a listener.
+
+After a connection's or a loop's row, after a worker's row whose failure is process-terminal, and after a failed reopen's row, a `warn` row says that the server is stopping on the failure. The same `warn` row follows a plugin's request to stop, for its configuration or on a failure. The server then stops in order without waiting for plugins to [prepare for the stop](#stopping). It exits with code `3`, or `2` for a plugin's configuration, whether the plugin asked to stop for it or refused a setting as the reopen opened the server's own database again. Run the server under a supervisor that restarts it, as the shipped compose file does with `restart: unless-stopped`.
 
 Logging never delays a statement. When rows are logged faster than they can be written, rows below `warn` are dropped first, and a `LOG_ROWS_DROPPED` row counts what was lost. A log file that becomes unwritable while the server runs is reported once as `LOG_FILE_UNWRITABLE` on standard output, which keeps every row, and `LOG_FILE_RESUMED` reports when the file takes rows again.
 
