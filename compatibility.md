@@ -20,7 +20,7 @@ An upgrade within 1.x keeps your data and your clients working. Every 1.x releas
 
 What an answer reports about the engine rather than your data, such as a plan, a measurement or an identifier the server generated, keeps its columns and not its values. An error's message is for people and may be reworded. A fix may refuse what a defect accepted, or correct what a defect answered, and the release notes of the release that makes it name it.
 
-Going back to an earlier 1.x release is supported only by restoring the backup taken before the upgrade, because a later release may write data an earlier one refuses to read ([roll back](upgrade.md#roll-back)). A new major may change any of this, and its release notes give the upgrade path.
+Going back to an earlier 1.x release is supported by restoring the backup taken before the upgrade, because a later release may write data an earlier one refuses to read ([roll back](upgrade.md#roll-back)). While the data directory's write format ceiling is held at a level the earlier release writes, starting that release goes back too ([format levels](#format-levels)). A new major may change any of this, and its release notes give the upgrade path.
 
 Plugins are outside the promise. The plugin API keeps a version of its own, and a server refuses a plugin written against another ([clients, servers and plugins](#clients-servers-and-plugins)).
 
@@ -57,9 +57,21 @@ A 1.x release that changes a format writes it under a new version of that format
 
 The database file and the WAL also have a version `2`, which records the commit origin position a plugin that takes part in a database's commits needs. Only such a database is written in it, from the open where that plugin first registers, or from the first change a plugin offers it from another database, even one the database then refuses and applies nothing of: its file header becomes version `2`, in both of its copies, and so do the WAL segments it writes from then on, including the copies of them that its backups and its WAL archive hold. The backup and WAL archive formats themselves stay at version `1`. Every other database stays at version `1`, byte for byte. A database at version `2` stays there, also when it is opened without the plugin.
 
-1.0.0 and 1.0.1 read only version `1`. They refuse a database whose header is version `2`, before they write anything, with `HEADER_FORMAT_VERSION`: `Cannot open database: format version 2 is unsupported; exact version 1 is required. Recreate the database.` To go back to one of them, restore a backup taken before the plugin first registered, or, for a plugin that only applies changes from another database, before it first offered the database one ([roll back](upgrade.md#roll-back)).
+1.0.0 and 1.0.1 read only version `1`. They refuse a database whose header is version `2`, before they write anything, with `HEADER_FORMAT_VERSION`: `Cannot open database: format version 2 is unsupported; exact version 1 is required. Recreate the database.` To go back to one of them, restore a backup taken before the plugin first registered, or, for a plugin that only applies changes from another database, before it first offered the database one ([roll back](upgrade.md#roll-back)). While the write format ceiling is held at level `1`, neither the registration nor the change is accepted, and the database stays at version `1` ([format levels](#format-levels)).
 
 A file, a record or a message of a version no 1.x release wrote is refused rather than interpreted, and so is one whose version is missing or malformed. Mnemic never guesses at bytes another layout wrote, since reading them as its own could produce a database that looks right and is not.
+
+## Format levels
+
+A format level names the formats a release may write. Level `1` holds every format 1.0 writes, version `1` of each. Level `2` adds version `2` of the database file and the WAL, the portable state cut a plugin writes, and two records: the plugins a data directory requires, and the mark of a staged snapshot as another host's. A release reads every level of its major up to its newest, and writes no level above its data directory's write format ceiling ([the write format ceiling](operations.md#the-write-format-ceiling)).
+
+While the ceiling is held at level `1`, the server writes only what 1.0 reads: every database, backup, WAL and WAL archive keeps version `1`, and every statement 1.0 accepted keeps its answer. What would write level `2` is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised) before anything is written:
+
+- opening a database whose file is version `2`;
+- restoring a backup or a plugin's snapshot of one, or a point-in-time restore or rehearsal whose replay would make one, refused before the restore is staged, which removes the copy it read;
+- what a plugin does that needs level `2`: taking part in a database's commits, applying a change from another database, writing or installing a portable state cut, installing another host's snapshot, and recording that the data directory requires the plugin.
+
+Releasing a requirement the data directory records is always accepted. A plugin that needs level `2` works once the ceiling is raised to it.
 
 ## Clients, servers and plugins
 

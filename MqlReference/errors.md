@@ -521,6 +521,20 @@ DELETE FROM [Shop].[Customers] WHERE [Id] = 3;
 
 To fix it, insert the referenced document first, or remove the documents that reference it first ([references](ddl.md#references)). Not retryable. SQLSTATE `23503`.
 
+### `FORMAT_LEVEL_NOT_RAISED`
+
+Message, for example: `Registering a commit participant needs format level 2, above the write format ceiling at level 1, which the operator holds. Raise the ceiling to level 2 first.`
+
+What was asked would write a format of a level above the [write format ceiling](../operations.md#the-write-format-ceiling), which a release the ceiling is held for cannot read ([format levels](../compatibility.md#format-levels)). Nothing was written.
+
+- Opening a database whose file is above the ceiling is refused before the open changes it. The message names the file.
+- Restoring a backup or a plugin's snapshot whose database is above the ceiling is refused once its copy is read, before the restore is staged. So is a point-in-time restore or rehearsal whose replay would raise it there, once the replay reaches it. The copy is removed. Installing a snapshot from another host is refused before anything is copied.
+- What a plugin does that needs a higher level is refused before it writes: registering a commit participant, which fails the database's open unless the plugin opens it without one, applying a change from another database at an origin position, writing or installing a portable state cut, and recording that the data directory requires the plugin.
+
+The message names what needed the level, the level, the ceiling and what holds it: the operator, the plugins that claim a hold, or an embedded engine's options.
+
+To fix it, raise the ceiling to the level the message names once no earlier release needs to read the data directory, or do without what needed it. Not retryable until the ceiling is raised. SQLSTATE `55000`.
+
 ### `FORMAT_LEVEL_OUT_OF_RANGE`
 
 Message, for example: `The write format ceiling is at level 2 and never drops, so it cannot be held at level 1. Hold it at level 2 or above.`

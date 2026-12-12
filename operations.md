@@ -178,6 +178,8 @@ The server, `--capture-wal-tail` and `--restore-server` settle the ceiling at ev
 
 The ceiling never drops: of several holds the lowest wins, and none lowers a recorded level. The start writes the record before it opens a database, and logs `WRITE_FORMAT_CEILING_SETTLED` with the level and what holds it.
 
+Nothing above the ceiling is written. A database above it is refused at open, and a restore of one once its copy is read, before the restore is staged. The copy is removed. What a plugin would write above it is refused too. Each refusal is [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised), which names the level, the ceiling and what holds it ([format levels](compatibility.md#format-levels)).
+
 A record at a level this build does not write refuses the start with exit code `2` and [`FORMAT_LEVEL_UNSUPPORTED`](MqlReference/errors.md#format_level_unsupported). The line names the level, the levels the build writes, and a release that writes the level. A damaged record refuses it with exit code `3` and [`FORMAT_LEVEL_RECORD_DAMAGED`](MqlReference/errors.md#format_level_record_damaged): restore the data directory from a backup. Never edit or delete `format-ceiling`.
 
 ## Create an application user
