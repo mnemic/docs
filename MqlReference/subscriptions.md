@@ -2,7 +2,7 @@
 
 Have the server tell you when the documents you watch change, with `SUBSCRIBE`, and stop it with `UNSUBSCRIBE`.
 
-A notification is a signal, not a log. It names the document that changed, how it changed and when, but not the document's contents, so read the document when you need them. The server delivers notifications while the connection lasts: after a lost connection, subscribe again on a new one and read again what you may have missed. The examples run in order on the [sample database](sample-database.md).
+A notification is a signal, not a log. It names the document that changed, how it changed and when, but not the document's contents, so read the document when you need them. A notification arrives only once its change is readable, so a read you start when it arrives sees the change, or a later one. The server delivers notifications while the connection lasts: after a lost connection, subscribe again on a new one and read again what you may have missed. The examples run in order on the [sample database](sample-database.md).
 
 Each client's way to subscribe and read notifications: [.NET](../Clients/DotNet/subscriptions.md), [TypeScript](../Clients/TypeScript/subscriptions.md), [Python](../Clients/Python/subscriptions.md), [Go](../Clients/Go/subscriptions.md), [Java](../Clients/Java/subscriptions.md), [Rust](../Clients/Rust/subscriptions.md), [PHP](../Clients/PHP/subscriptions.md).
 
