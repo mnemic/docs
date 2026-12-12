@@ -2,7 +2,7 @@
 
 Run several statements as one with `BEGIN TRANSACTION` and `COMMIT`, so their writes take effect together or not at all.
 
-A transaction reads one snapshot of the database, taken at `BEGIN`, and commits its writes together at `COMMIT`. A statement outside a transaction runs as a transaction of its own. The examples run in order on the [sample database](sample-database.md).
+A transaction reads one snapshot of the database, taken at `BEGIN`, and commits its writes together at `COMMIT`. Once `COMMIT` answers success, every transaction that starts afterwards, in any session, reads those writes. A statement outside a transaction runs as a transaction of its own. The examples run in order on the [sample database](sample-database.md).
 
 Each client's way to run a transaction, and to run it again after a conflict: [.NET](../Clients/DotNet/transactions.md), [TypeScript](../Clients/TypeScript/transactions.md), [Python](../Clients/Python/transactions.md), [Go](../Clients/Go/transactions.md), [Java](../Clients/Java/transactions.md), [Rust](../Clients/Rust/transactions.md), [PHP](../Clients/PHP/transactions.md).
 
@@ -119,6 +119,7 @@ Every transaction on a server reads at `SNAPSHOT` by default: one snapshot of th
 |---|---|---|
 | A read in the transaction | Sees the database as it stood at `BEGIN`, plus the transaction's own writes. A second read of a row returns what the first returned. | The same. |
 | A statement outside a transaction | Reads one snapshot of its own across every collection it reads, so it never sees half of a commit that spans two collections. | Not applicable: such a statement always runs at `SNAPSHOT`. |
+| A transaction or statement that starts after a `COMMIT`, or a write outside a transaction, answered success | Reads that commit, in the same session and in every other session on the server. A commit answers only once it is readable, so it can wait a moment for another session's commit that started before it. | The same, so its `COMMIT` never fails for a commit that answered before its `BEGIN`. |
 | An `UPDATE`, `REPLACE`, `DELETE` or `ON CONFLICT DO UPDATE` of a row that another transaction changed or removed and committed after `BEGIN` | Fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) before it writes anything, in a standard and a temporal collection. | The same. |
 | A write to a data page that another open transaction has written | Fails with `TX_CONFLICT_FWW` at once, even for another row on that page. | The same. |
 | Two transactions that each read the same rows and write different ones | Both commit, which can break a rule that spans the rows (write skew). Foreign-key and `CREATEDBY` references are the exception: a reference and a concurrent removal of its target never both commit ([concurrent removal](ddl.md#pitfall-a-reference-and-a-concurrent-removal-cannot-both-commit)). | The second `COMMIT` fails with [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable). |
