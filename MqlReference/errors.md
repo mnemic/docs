@@ -1117,6 +1117,14 @@ An operation waited for a lock longer than its bound, 30 seconds by default, suc
 
 To fix it, run it again, and keep transactions and migrations short ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `55P03`.
 
+### `MASTER_DATABASE_REOPENING`
+
+Message: `The server's own database is reopening. Retry.`
+
+A server plugin was reopening the server's own database in process, which it may do only while the server accepts no connections, to clear a fault that only a reopen clears. Meanwhile an operation arrived that reads or changes the server's list of databases or the server's own database, such as a server plugin creating, dropping or listing databases or reading one of its collections in the server's own database. Nothing was done.
+
+To fix it, run it again once the reopen completes. Retryable. No SQLSTATE analogue.
+
 ### `MIGRATION_CONFLICT`
 
 Message, for example: `Collection '<collection>' is being created by a concurrent migration; this migration conflicts on that name and must be retried.`
@@ -1582,6 +1590,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="lock_write_release_state_invalid"></a>`LOCK_WRITE_RELEASE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="logical_write_csn_missing"></a>`LOGICAL_WRITE_CSN_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="log_row_unrenderable"></a>`LOG_ROW_UNRENDERABLE` | ContractViolation | A log row of the standalone server could not be written, so the server logged this row in its place. The work that logged goes on. Report it. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="master_database_reopen_failed"></a>`MASTER_DATABASE_REOPEN_FAILED` | Internal | A server plugin's reopen of the server's own database failed after the old instance closed, and the server stops, as a start that cannot open that database stops. Until it has stopped, a start of the server and an operation on its list of databases fail with this code. Read the log row's failure, and start the server again. | [Server log](../configuration.md#standalone-server-log) |
 | <a id="matview_refresh_mode_invalid"></a>`MATVIEW_REFRESH_MODE_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="migration_active_count_exhausted"></a>`MIGRATION_ACTIVE_COUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="migration_active_count_unbalanced"></a>`MIGRATION_ACTIVE_COUNT_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
