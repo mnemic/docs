@@ -63,7 +63,7 @@ A file, a record or a message of a version no 1.x release wrote is refused rathe
 
 A client and a server both speak protocol version `1`. Every field and operation of the protocol is mandatory, and a connection does not negotiate versions or capabilities: a server answers a client of another protocol version with [`PROTOCOL_VERSION_UNSUPPORTED`](MqlReference/errors.md#protocol_version_unsupported) ([protocol version](Protocol/connection.md#protocol-version)).
 
-A plugin declares API version `1` and implements the whole plugin interface. The server loads no plugin written against another version.
+A plugin declares API version `1` and implements the whole plugin interface. The server loads no plugin written against another version. A plugin also needs a server of the release it was built for or a later one. A server refuses a plugin built for a later release before it opens any database, and names the plugin's file, the assembly and both versions. It refuses a plugin of either kind with exit code `2`, the configuration status ([check a configuration](configuration.md#check-a-configuration)).
 
 ## Studio
 
