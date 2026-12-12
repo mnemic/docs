@@ -529,6 +529,7 @@ What was asked would write a format of a level above the [write format ceiling](
 
 - Opening a database whose file is above the ceiling is refused before the open changes it. The message names the file.
 - Restoring a backup or a plugin's snapshot whose database is above the ceiling is refused once its copy is read, before the restore is staged. So is a point-in-time restore or rehearsal whose replay would raise it there, once the replay reaches it. The copy is removed. Installing a snapshot from another host is refused before anything is copied.
+- Restoring the server identity from a backup taken at a level above the ceiling, whose user records are in that level's form, is refused before the restore is staged.
 - What a plugin does that needs a higher level is refused before it writes: registering a commit participant, which fails the database's open unless the plugin opens it without one, applying a change from another database at an origin position, writing or installing a portable state cut, and recording that the data directory requires the plugin.
 
 The message names what needed the level, the level, the ceiling and what holds it: the operator, the plugins that claim a hold, or an embedded engine's options.

@@ -121,7 +121,7 @@ A later release may write formats an earlier one cannot read, but never above th
 
    From then on, going back means [rolling back](#roll-back) to the backups.
 
-While the ceiling is held, what needs a higher level is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised), such as a plugin that takes part in a database's commits. A server plugin that needs a higher level for its own state may raise the ceiling past your hold, which then holds the raised level. The server logs that raise as `WRITE_FORMAT_CEILING_RAISED`, naming the plugin. From then on, going back means [rolling back](#roll-back) to the backups. [`[Mnemic].[FormatLevel]`](MqlReference/system-collections.md#mnemicformatlevel) shows the ceiling and what holds it.
+While the ceiling is held, what needs a higher level is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised), such as a plugin that takes part in a database's commits. So is restoring the server identity from a backup that a server took at a higher level. A server plugin that needs a higher level for its own state may raise the ceiling past your hold, which then holds the raised level. The server logs that raise as `WRITE_FORMAT_CEILING_RAISED`, naming the plugin. From then on, going back means [rolling back](#roll-back) to the backups. [`[Mnemic].[FormatLevel]`](MqlReference/system-collections.md#mnemicformatlevel) shows the ceiling and what holds it.
 
 After going back, the earlier release shows the last sign-ins it recorded itself, so its [`LIST USERS`](MqlReference/auth-admin.md#list-users) leaves out the sign-ins on the later release.
 

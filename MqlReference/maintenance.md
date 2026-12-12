@@ -211,6 +211,7 @@ It checks the backup as [`RESTORE … VERIFY`](#restore--verify) checks a databa
 - The restored catalog lists every database the backup held, each without its file until [`RESTORE DATABASE`](#restore-database--verify) restores it. [Restore a server whose volumes are lost](../backup-restore.md#restore-a-server-whose-volumes-are-lost) runs the whole procedure.
 - A sealed backup opens under the archive key that sealed it, the current one or a previous one the key file lists.
 - A backup taken while the operator held the [write format ceiling](#write-format-ceiling) holds the server's ceiling once the restore is staged, at the level it is at, since the ceiling never drops. A ceiling above the backup's level is logged as a warning that names `MNEMIC_INITIAL_FORMAT_LEVEL`, with which a new data directory starts at the backup's level ([the write format ceiling](../operations.md#the-write-format-ceiling)).
+- While the ceiling is held at level `1`, a backup taken at level `2` is refused before anything is staged. Its user records are in a form 1.0 reads wrongly: 1.0 would reset `sa` to the configured root password.
 - With audit on, the restored audit trail ends at the backup's head, behind the one the anchor holds. The start records the restore in the anchor, naming the backup by its path and its manifest's SHA-256, and the trail goes on from that head ([audit](../security.md#audit)). A server that stops after it promoted the restore and before that record writes the record at its next start.
 
 ### Errors
@@ -220,6 +221,7 @@ It checks the backup as [`RESTORE … VERIFY`](#restore--verify) checks a databa
 | [`INVALID_VALUE`](errors.md#invalid_value) | The backup is no identity backup, such as a database's. Nothing is staged. |
 | [`BACKUP_INVALID`](errors.md#backup_invalid) | The backup does not verify, or its identity mark is not the one this release writes. |
 | [`BACKUP_NOT_FOUND`](errors.md#backup_not_found), [`WAL_ARCHIVE_KEY_MISSING`](errors.md#wal_archive_key_missing), [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](errors.md#wal_archive_protection_unsupported) | As for `RESTORE … VERIFY`. |
+| [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) | The backup's user records are in a form above the server's write format ceiling. Nothing is staged. |
 
 ## RESTORE DATABASE … VERIFY
 
