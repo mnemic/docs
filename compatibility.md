@@ -20,7 +20,7 @@ An upgrade within 1.x keeps your data and your clients working. Every 1.x releas
 
 What an answer reports about the engine rather than your data, such as a plan, a measurement or an identifier the server generated, keeps its columns and not its values. An error's message is for people and may be reworded. A fix may refuse what a defect accepted, or correct what a defect answered, and the release notes of the release that makes it name it.
 
-Going back to an earlier 1.x release is supported by restoring the backup taken before the upgrade, because a later release may write data an earlier one refuses to read ([roll back](upgrade.md#roll-back)). While the data directory's write format ceiling is held at a level the earlier release writes, starting that release goes back too ([format levels](#format-levels)). A new major may change any of this, and its release notes give the upgrade path.
+Going back to an earlier 1.x release is supported by restoring the backup taken before the upgrade, because a later release may write data an earlier one refuses to read ([roll back](upgrade.md#roll-back)). While the data directory's write format ceiling is held at a level the earlier release writes, starting that release goes back too ([keep going back possible](upgrade.md#keep-going-back-possible)). A new major may change any of this, and its release notes give the upgrade path.
 
 Plugins are outside the promise. The plugin API keeps a version of its own, and a server refuses a plugin written against another ([clients, servers and plugins](#clients-servers-and-plugins)).
 

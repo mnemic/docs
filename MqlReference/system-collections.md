@@ -44,6 +44,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[CreatedBy]`](#mnemiccreatedby) | The attribution policy. |
 | [`[Mnemic].[Capabilities]`](#mnemiccapabilities) | The database's effective settings. |
 | [`[Mnemic].[Version]`](#mnemicversion) | The server's release and the database's format. |
+| [`[Mnemic].[FormatLevel]`](#mnemicformatlevel) | The write format ceiling, the format levels the release reads and writes, and the database's level. |
 | [`[Mnemic].[Keywords]`](#mnemickeywords), [`[Mnemic].[Functions]`](#mnemicfunctions) | The words MQL reads as keywords, and the functions the server looks up by name. |
 | [`[Mnemic].[ErrorCatalog]`](#mnemicerrorcatalog) | Every error code. |
 | [`[Mnemic].[ActiveQueries]`](#mnemicactivequeries), [`[Mnemic].[Sessions]`](#mnemicsessions), [`[Mnemic].[Transactions]`](#mnemictransactions) | The statements running, the connections open, and the transactions open. |
@@ -398,6 +399,25 @@ One row: the release and the database's format, as PostgreSQL's `version()` retu
 | `PageSize` | `INT32` | The page size in bytes. |
 | `Runtime`, `Os`, `ProcessArchitecture` | `STRING` | What the server runs on. |
 | `AppliedCommitSequenceNumber` | `INT64` | The last commit applied to the database's pages. |
+
+### `[Mnemic].[FormatLevel]`
+
+One row: the [write format ceiling](../operations.md#the-write-format-ceiling), the highest format level the server writes, what holds it, the levels the release reads and writes, and the level the database's file needs ([format levels](../compatibility.md#format-levels)).
+
+```sql
+FROM [Mnemic].[FormatLevel] SELECT [Ceiling], [HeldByOperator], [NewestLevel], [DatabaseLevel];
+```
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Ceiling` | `INT32` | The highest level the server writes. |
+| `Held` | `BOOL` | `TRUE` while the operator or a loaded plugin holds the ceiling, which then stays where it is at a start. |
+| `HeldByOperator` | `BOOL` | `TRUE` while the operator holds it, with [`ALTER SERVER HOLD FORMAT LEVEL`](maintenance.md#alter-server-hold-format-level) or `MNEMIC_INITIAL_FORMAT_LEVEL`. |
+| `HeldBy` | `STRING` (nullable) | The names of the loaded plugins that hold it, separated by `, `, or `NULL` for none. |
+| `OldestReadableLevel`, `OldestWritableLevel`, `NewestLevel` | `INT32` | The levels the release reads, from `OldestReadableLevel` to `NewestLevel`, and writes, from `OldestWritableLevel` to `NewestLevel`. |
+| `DatabaseLevel` | `INT32` | The level the database's file needs: `1`, or `2` once its file is version `2`. |
+
+An engine a .NET application opens without a server shows the ceiling its options set, with `Held` `FALSE`.
 
 ### `[Mnemic].[Keywords]`
 

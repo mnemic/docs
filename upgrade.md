@@ -7,6 +7,7 @@ Move a server to a new Mnemic release, and back to the release before, keeping i
 - Within 1.x, a later server opens the data directory, the backups and the WAL archive an earlier one wrote, and serves the clients of every earlier release ([compatibility within 1.x](compatibility.md#compatibility-within-1x)).
 - Upgrade the server first, then the clients.
 - Back up the server identity and every database before each upgrade. Going back to the earlier release means restoring those backups ([roll back](#roll-back)).
+- With the write format ceiling held before the upgrade, going back means starting the earlier release on the same data directory, losing no write ([keep going back possible](#keep-going-back-possible)). That lasts until you release the hold, or a server plugin raises the ceiling past it.
 - The server keeps its certificate, so its fingerprint stays and clients connect as before.
 
 ## Upgrade the server
@@ -75,9 +76,56 @@ These steps upgrade a server started from the compose file in [installation](ins
 
 The server keeps its certificate across the upgrade, so its fingerprint stays and clients trusted by it connect as before ([certificate fingerprints](security.md#certificate-fingerprints)).
 
+## Keep going back possible
+
+A later release may write formats an earlier one cannot read, but never above the data directory's [write format ceiling](operations.md#the-write-format-ceiling). While the operator holds the ceiling at a level the earlier release writes, that release still starts on the same data directory, with every write made since the upgrade ([format levels](compatibility.md#format-levels)).
+
+1. Before the upgrade, hold the ceiling where it is. On a release that has the statement, run:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell \
+     -c "ALTER SERVER HOLD FORMAT LEVEL"
+   ```
+
+   A 1.0 release has no such statement and records no ceiling. Instead, set `MNEMIC_INITIAL_FORMAT_LEVEL` for the new release's first start in `compose.override.yaml` ([change the server's settings](operations.md#change-the-servers-settings)):
+
+   ```yaml title="compose.override.yaml"
+   services:
+     mnemic:
+       environment:
+         - MNEMIC_INITIAL_FORMAT_LEVEL=1
+   ```
+
+   That start records the ceiling at level `1`, the level 1.0 writes, held by the operator ([configuration](configuration.md#data-directory-plugins-and-log)). The setting counts only while the data directory has no record, so you can remove it after that start.
+
+2. Upgrade as in [upgrade the server](#upgrade-the-server), including its backups.
+
+3. To go back, name the earlier release in `compose.override.yaml`, as step 1 of [roll back](#roll-back) does but without a new volume, and start it on the same data directory. Docker Compose stops the upgraded server before it starts the earlier one:
+
+   ```yaml title="compose.override.yaml"
+   services:
+     mnemic:
+       image: ghcr.io/mnemic/mnemic:1.0.1
+   ```
+
+   ```sh
+   docker compose up --wait
+   ```
+
+4. Once you are sure you will not go back, release the hold, so the server writes the newest formats again:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell \
+     -c "ALTER SERVER RELEASE FORMAT LEVEL"
+   ```
+
+   From then on, going back means [rolling back](#roll-back) to the backups.
+
+While the ceiling is held, what needs a higher level is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised), such as a plugin that takes part in a database's commits. A server plugin that needs a higher level for its own state may raise the ceiling past your hold, which then holds the raised level. The server logs that raise as `WRITE_FORMAT_CEILING_RAISED`, naming the plugin. From then on, going back means [rolling back](#roll-back) to the backups. [`[Mnemic].[FormatLevel]`](MqlReference/system-collections.md#mnemicformatlevel) shows the ceiling and what holds it.
+
 ## Roll back
 
-To go back to the release you upgraded from, start that release on a new data volume and restore the backups you took before the upgrade. The upgraded volume stays as it is, because a later release may write data an earlier one cannot read.
+To go back to the release you upgraded from, start that release on a new data volume and restore the backups you took before the upgrade. The upgraded volume stays as it is, because a later release may write data an earlier one cannot read. While the write format ceiling is held at a level the earlier release writes, start that release on the same data volume instead ([keep going back possible](#keep-going-back-possible)).
 
 > [!WARNING]
 > A rollback restores the state of the backups: every write made since the upgrade is lost. Keep the upgraded data volume until you are sure you need none of it.
@@ -87,7 +135,7 @@ To go back to the release you upgraded from, start that release on a new data vo
    ```yaml title="compose.override.yaml"
    services:
      mnemic:
-       image: ghcr.io/mnemic/mnemic:1.0.0
+       image: ghcr.io/mnemic/mnemic:1.0.1
        volumes:
          - mnemic-data-rollback:/data
 
@@ -131,7 +179,7 @@ To go back to the release you upgraded from, start that release on a new data vo
 
    The restored catalog lists every database the backup held, each without its file until its restore.
 
-5. Check it worked. The server runs the earlier release. Its version names that release, such as `mnemic-server 1.0.0`, followed by `+<commit>` when the release's image names the commit it was built from:
+5. Check it worked. The server runs the earlier release. Its version names that release, such as `mnemic-server 1.0.1`, followed by `+<commit>` when the release's image names the commit it was built from:
 
    ```sh
    docker compose exec mnemic dotnet Mnemic.Server.dll --version

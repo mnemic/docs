@@ -533,7 +533,7 @@ What was asked would write a format of a level above the [write format ceiling](
 
 The message names what needed the level, the level, the ceiling and what holds it: the operator, the plugins that claim a hold, or an embedded engine's options.
 
-To fix it, raise the ceiling to the level the message names once no earlier release needs to read the data directory, or do without what needed it. Not retryable until the ceiling is raised. SQLSTATE `55000`.
+To fix it, raise the ceiling to the level the message names once no earlier release needs to read the data directory, with [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level) or [`ALTER SERVER RELEASE FORMAT LEVEL`](maintenance.md#alter-server-release-format-level), or do without what needed it. Not retryable until the ceiling is raised. SQLSTATE `55000`.
 
 ### `FORMAT_LEVEL_OUT_OF_RANGE`
 
@@ -543,7 +543,7 @@ A refused start writes, for example, `Invalid server configuration: MNEMIC_INITI
 
 A hold on the [write format ceiling](../operations.md#the-write-format-ceiling) names a level the ceiling cannot take: below the ceiling, which never drops, or outside the levels the build writes.
 
-- A plugin's hold while the server runs is refused and changes nothing.
+- [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level), and a plugin's hold while the server runs, are refused and change nothing.
 - At a start, three things refuse the start before any database opens, with exit code `2`: `MNEMIC_INITIAL_FORMAT_LEVEL` outside those levels for a data directory without a record, a loaded plugin's hold outside them, and a plugin that fails as the server asks for its hold. The message names the variable or the plugin.
 
 To fix it, hold the ceiling at a level the message offers, set `MNEMIC_INITIAL_FORMAT_LEVEL` to one, or fix or remove the plugin the message names. Not retryable. SQLSTATE `22023`.
@@ -719,6 +719,7 @@ The statement is valid, and what it targets is not in the state it requires:
 - Archive work runs on a database opened without a WAL archive: `ARCHIVE WAL`, `CREATE RESTORE POINT`, `BACKUP … REQUIRE PITR`, a point-in-time `RESTORE`, or a retention plan.
 - A point-in-time restore names a backup whose `IsPointInTimeRecoveryCapable` was `FALSE`, one below the floor an applied retention plan set, or a target the archive does not cover. `APPLY WAL ARCHIVE RETENTION` names a plan with blockers ([point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
 - A server plugin replays a captured row onto a temporal version whose window differs from the one it was captured from, or whose preceding version starts at another instant. Nothing of the row is written.
+- [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level) names a level above the write format ceiling while a loaded plugin holds it. The message names the plugin, and nothing changes.
 
 ```sql
 -- fails with OBJECT_NOT_IN_PREREQUISITE_STATE

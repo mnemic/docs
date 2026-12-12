@@ -59,7 +59,7 @@ A connection names its database in its URL, `tcps://app:<password>@localhost:515
 
 A URL whose database is empty, such as `tcps://sa:<password>@localhost:5150/`, opens a session bound to no database, to work on the server itself:
 
-- **Server-level statements run.** `LIST DATABASE`, `LIST PLUGINS`, `CREATE DATABASE`, `DROP DATABASE` and `REOPEN DATABASE` act on the server, and so do the [server identity](maintenance.md#server-identity) statements (`BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`) and the [user and role statements](auth-admin.md), which run on the master database.
+- **Server-level statements run.** `LIST DATABASE`, `LIST PLUGINS`, `CREATE DATABASE`, `DROP DATABASE` and `REOPEN DATABASE` act on the server, and so do the [server identity](maintenance.md#server-identity) statements (`BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`), the [write format ceiling](maintenance.md#write-format-ceiling) statements and the [user and role statements](auth-admin.md), which run on the master database.
 - **A statement that needs a database is refused** with [`NO_DATABASE_SELECTED`](errors.md#no_database_selected), `No database is selected`, including every query, write and schema statement. Connect again with a database name to run them.
 - **The master database's health is readable and resumable** for `sa`: `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME '<domain>'` run on the master database ([health](health.md#a-fault-belongs-to-the-engine-that-owns-it)). A database's own faults are read and resumed on a connection bound to it.
 

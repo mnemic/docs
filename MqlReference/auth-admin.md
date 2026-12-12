@@ -41,7 +41,7 @@ The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with
 | `UserAdmin` | Every statement on this page, including `LIST AUDIT`. |
 | `SoftVetoBypass` | A statement that a plugin objects to only with an advisory objection, which would otherwise fail with [`PLUGIN_VETO`](errors.md#plugin_veto). A plugin's normal and critical objections apply to every user. |
 
-`ServerAdmin` is no permission a role can hold: only `sa` holds it, and no grant gives it. It is needed by the statements that act on the server, or that replace or remove a database's recovery history: `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE` and `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, the `ALTER ENGINE` statements, and the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`.
+`ServerAdmin` is no permission a role can hold: only `sa` holds it, and no grant gives it. It is needed by the statements that act on the server, or that replace or remove a database's recovery history: `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE` and `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, the `ALTER ENGINE` statements, and the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`. The [write format ceiling](maintenance.md#write-format-ceiling) statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` need it too.
 
 ### Rules
 

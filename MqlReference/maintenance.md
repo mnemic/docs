@@ -2,7 +2,7 @@
 
 Back up and restore a database or the server's identity, check a database's pages, and give back the space deleted rows leave.
 
-These statements act on the database the connection is bound to, except the [server identity](#server-identity) statements, which act on the server. [Back up and restore](../backup-restore.md) walks an operator through backups and restores on the container image, and [point-in-time recovery](../wal-archiving-pitr.md) through the WAL archive.
+These statements act on the database the connection is bound to, except the [server identity](#server-identity) and [write format ceiling](#write-format-ceiling) statements, which act on the server. [Back up and restore](../backup-restore.md) walks an operator through backups and restores on the container image, and [point-in-time recovery](../wal-archiving-pitr.md) through the WAL archive.
 
 ```sql
 BACKUP TO '/backups/shop.mnemic';
@@ -15,14 +15,14 @@ Each statement needs the permission this table names:
 | Statements | Permission |
 |---|---|
 | `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `SET CREATEDBY` | `Ddl`, which `[Admin]` and `[Owner]` hold |
-| `RESTORE`, `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, `REOPEN DATABASE`, which promotes a restore, and the server identity statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE` | `ServerAdmin`, which only `sa` holds |
+| `RESTORE`, `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, `REOPEN DATABASE`, which promotes a restore, the server identity statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, and the write format ceiling statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` | `ServerAdmin`, which only `sa` holds |
 | `SET` and `SHOW` | `Read` |
 
 The permissions are on [users and roles](auth-admin.md#roles-and-per-database-authorization).
 
 The statements that act on the bound database run outside a transaction or a migration, except `SET` and `SHOW`, which also run inside one, and `SET CREATEDBY`, which runs only inside a migration. Inside one the others fail with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state), such as `Cannot backup while a transaction is active. COMMIT or ROLLBACK first.`
 
-The [server identity](#server-identity) statements and `REOPEN DATABASE` act on the server, apart from the session's transaction or migration. An open one neither refuses them nor holds their effect, so a `ROLLBACK` undoes nothing they did.
+The [server identity](#server-identity) and [write format ceiling](#write-format-ceiling) statements and `REOPEN DATABASE` act on the server, apart from the session's transaction or migration. An open one neither refuses them nor holds their effect, so a `ROLLBACK` undoes nothing they did.
 
 ## BACKUP
 
@@ -192,6 +192,7 @@ It takes one committed state of the server's own database with its manifest, as 
 - A server with an archive key seals it under that key, so the file reveals neither. A server without one writes it unsealed and logs a warning for each `BACKUP SERVER`, which begins `BACKUP SERVER wrote /backups/server.mnemic unsealed` and names `MNEMIC_ARCHIVE_KEY_FILE`.
 - The identity backup holds the catalog's entries, not the databases, so back up each database with `BACKUP` too ([back up the server identity](../backup-restore.md#back-up-the-server-identity)).
 - Its manifest marks it as an identity backup, so only `RESTORE SERVER` restores it.
+- It carries the [write format ceiling](#write-format-ceiling) and whether the operator holds it.
 - It fails as `BACKUP` does for its destination: with [`BACKUP_DIRECTORY_NOT_FOUND`](errors.md#backup_directory_not_found) for a directory that does not exist, with [`BACKUP_DIRECTORY_UNWRITABLE`](errors.md#backup_directory_unwritable), class `User`, for one the server's user cannot write, and with [`INVALID_VALUE`](errors.md#invalid_value). It writes nothing then.
 
 ## RESTORE SERVER … VERIFY
@@ -209,6 +210,7 @@ It checks the backup as [`RESTORE … VERIFY`](#restore--verify) checks a databa
 - At the restart, the backed-up users, roles, grants, TLS key and database catalog replace the current ones, and the server presents the backed-up fingerprint again. `sa` signs in with the password the server starts with, `MNEMIC_ROOT_PASSWORD` or `MNEMIC_ROOT_PASSWORD_FILE`.
 - The restored catalog lists every database the backup held, each without its file until [`RESTORE DATABASE`](#restore-database--verify) restores it. [Restore a server whose volumes are lost](../backup-restore.md#restore-a-server-whose-volumes-are-lost) runs the whole procedure.
 - A sealed backup opens under the archive key that sealed it, the current one or a previous one the key file lists.
+- A backup taken while the operator held the [write format ceiling](#write-format-ceiling) holds the server's ceiling once the restore is staged, at the level it is at, since the ceiling never drops. A ceiling above the backup's level is logged as a warning that names `MNEMIC_INITIAL_FORMAT_LEVEL`, with which a new data directory starts at the backup's level ([the write format ceiling](../operations.md#the-write-format-ceiling)).
 - With audit on, the restored audit trail ends at the backup's head, behind the one the anchor holds. The start records the restore in the anchor, naming the backup by its path and its manifest's SHA-256, and the trail goes on from that head ([audit](../security.md#audit)). A server that stops after it promoted the restore and before that record writes the record at its next start.
 
 ### Errors
@@ -271,6 +273,55 @@ Its message is `Cannot rotate certificate: TLS is not enabled on this server.`
 
 - The fingerprint names the key, so every client that trusts the server by its fingerprint needs the new one. The server's automatic renewal keeps the key and so the fingerprint ([certificate fingerprints](../security.md#certificate-fingerprints)).
 - A server that presents the operator's certificate, with `MNEMIC_TLS=file`, refuses the statement with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) as well. Its message says how to replace that certificate: replace the file `MNEMIC_TLS_CERT_FILE` names and restart the server.
+
+## Write format ceiling
+
+The [write format ceiling](../operations.md#the-write-format-ceiling) is the highest [format level](../compatibility.md#format-levels) the server writes. While the operator holds it at a level an earlier release writes, that release can still start on the data directory ([keep going back possible](../upgrade.md#keep-going-back-possible)). Two statements hold and release it. Each runs on any connection, a server-level one or one bound to a database, and needs `ServerAdmin`, which only `sa` holds.
+
+```
+ALTER SERVER HOLD FORMAT LEVEL [AT <level>]
+ALTER SERVER RELEASE FORMAT LEVEL
+```
+
+Each returns one row, the ceiling as the statement leaves it, with the columns of [`[Mnemic].[FormatLevel]`](system-collections.md#mnemicformatlevel) except `DatabaseLevel`.
+
+## ALTER SERVER HOLD FORMAT LEVEL
+
+`ALTER SERVER HOLD FORMAT LEVEL` holds the ceiling where it is, so a later release started on the data directory keeps it there.
+
+```sql
+ALTER SERVER HOLD FORMAT LEVEL;
+```
+
+`AT <level>` raises the ceiling to that level first, and holds it there.
+
+### Rules
+
+- The data directory records the hold before the statement returns. It lasts across restarts and later releases until `ALTER SERVER RELEASE FORMAT LEVEL`.
+- The ceiling never drops. A level below it, or one the release does not write, fails with [`FORMAT_LEVEL_OUT_OF_RANGE`](errors.md#format_level_out_of_range) and changes nothing.
+- While a loaded plugin holds the ceiling, `AT` a level above it fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state), since the raise would break the plugin's hold. The message names the plugin. A hold at the ceiling's own level is accepted.
+- A hold the ceiling already has changes nothing.
+- A loaded plugin that needs a higher level may raise the ceiling past the hold, which then holds the raised level. The server logs the raise as `WRITE_FORMAT_CEILING_RAISED`, naming the plugin.
+
+```sql
+-- fails with FORMAT_LEVEL_OUT_OF_RANGE
+ALTER SERVER HOLD FORMAT LEVEL AT 0;
+```
+
+## ALTER SERVER RELEASE FORMAT LEVEL
+
+`ALTER SERVER RELEASE FORMAT LEVEL` ends the operator's hold. Unless a loaded plugin holds the ceiling, the ceiling rises to the release's newest level at once, and to each later release's newest level as it starts.
+
+```sql
+ALTER SERVER RELEASE FORMAT LEVEL;
+```
+
+### Rules
+
+- The data directory records the release before the statement returns.
+- Once the ceiling is above the levels an earlier release writes, that release cannot start on the data directory. Going back to it means restoring the backups taken before the upgrade ([roll back](../upgrade.md#roll-back)).
+- A plugin's hold keeps the ceiling where it is, and `HeldBy` names the plugin.
+- A ceiling the operator does not hold is left as it is.
 
 ## VERIFY DATABASE
 
