@@ -73,7 +73,8 @@ What a transaction can end with, in the exceptions the client throws:
 | A write collided with another transaction's. | `MqlException` of class `Conflict`, such as [`TX_CONFLICT_FWW`](../../MqlReference/errors.md#tx_conflict_fww). | Run the whole transaction again, reading what it decides on again. |
 | The server could not run it now. | `MqlException` of class `Transient` or `ResourcePressure`. | Run the whole transaction again. |
 | A statement was refused. | `MqlException` of another class, and [`TX_ABORTED`](../../MqlReference/errors.md#tx_aborted) for every later statement. | Fix the statement: running it again fails again. |
-| The connection ended before the answer to `COMMIT`. | `IOException`. | Read the data again: the transaction may have committed. |
+| The connection ended before the answer to `COMMIT`. | `IOException`, or `TransactionOutcomeUnknownException` with [`ReportUnknownCommitOutcomes`](#unknown-commit-outcomes). | Read the data again: the transaction may have committed. |
+| The server could not tell whether `COMMIT` committed. | `TransactionOutcomeUnknownException`, an `MqlException` of the class and code answered, such as `Cancellation` and [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown). | Find out whether the transaction its `TransactionId` names committed before you run it again ([unknown commit outcomes](#unknown-commit-outcomes)). |
 | Your cancellation token stopped it before `COMMIT` succeeded. | `OperationCanceledException`. | Nothing: nothing committed. A token cancelled after `COMMIT` succeeded changes nothing, and the call returns ([cancellation](cancellation.md#transactions-and-batches)). |
 | The `ROLLBACK` after a failure failed too. | `TransactionCleanupException`, which answers as the first failure. | Decide by its `Class` and `Code`, as for that failure. |
 
@@ -145,7 +146,8 @@ The first failure decides what happens next:
 | Of class `Transient`, `Conflict` or `ResourcePressure`, from `BEGIN TRANSACTION`, a statement or `COMMIT` | Rolls back, waits a short random time and runs the function again, up to `MaxAttempts`, 5 by default. Then it throws the last failure. |
 | Of any other class, or your function's own exception | Rolls back and throws it. |
 | The connection ended before `COMMIT` was written, or the server's termination notice failed a request | Runs the function again on a new connection, since a session that ends rolls its transaction back. |
-| A `COMMIT` written and never answered | Throws: the outcome is unknown, since it may have committed. |
+| A `COMMIT` written and never answered | Throws: the outcome is unknown, since it may have committed. It throws the connection's failure, or `TransactionOutcomeUnknownException` with [`ReportUnknownCommitOutcomes`](#unknown-commit-outcomes). |
+| A `COMMIT` answered with an unknown outcome | Throws `TransactionOutcomeUnknownException` and never runs again, whatever its class. |
 | A statement failed with `ROLLBACK_CLEANUP_FAILED`, an [engine fault](../../MqlReference/errors.md#engine-faults) | Throws, since the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |
 | Your cancellation token stopped it | Throws `OperationCanceledException` and never runs again. |
 
@@ -167,6 +169,16 @@ A `TransactionCleanupException` is an `AggregateException`. Its first inner exce
 After the connection closed, a database opened with `OpenRemoteAsync` opens a new session from its pool for its next call. The database and what it handed out go on working, unless the closed session held state a `ROLLBACK` leaves: settings changed with `SET`, a subscription, or a transaction it joined. Then every later call throws `SessionClosedException`, whose `LostState` names what the session held, and you open the database again. A session a server plugin ended, which fails with `SESSION_ENDED` ([what to retry](errors.md#what-to-retry)), is replaced the same way.
 
 `database.Client` is the closed session's client until a call opens the new session. So raw work fetches its client from `GetClientAsync` each time.
+
+## Unknown commit outcomes
+
+`TransactionOutcomeUnknownException` says that a commit may have committed: running the work again may apply it twice. It is an `MqlException` with the class and code the server answered, so a `catch (MqlException e) when (e.Code == "COMMIT_OUTCOME_UNKNOWN")` still catches it. Its `TransactionId` names the transaction: the one `BeginTransactionAsync`, `RunTransactionAsync` or a batch began, or the one an autocommit write committed in. The client throws it for every error the server, or an embedded engine, marked as unknown, and for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown). A call you cancelled whose answer says so throws it too, not `OperationCanceledException`. `RunTransactionAsync` never runs the function again after it, and `TransactionOptions.IsRetryable` says it is not retryable.
+
+A `COMMIT` written whose answer never came, as when the connection ended, throws `IOException` as it did in the 1.0 releases. Open the database with `options.ReportUnknownCommitOutcomes = true` in the options of `OpenRemoteAsync` or `Open`, and it throws `TransactionOutcomeUnknownException` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `InnerException` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with `MALFORMED_REQUEST`, so set it only against a server of a later release.
+
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another call on the same session is still waiting for its answer, since that call could begin or end a transaction before the statement runs. So an autocommit write whose connection ended is reported by the transaction it named, and one sent beside another call by the connection's failure. A read whose connection ended is reported so as well, since the client does not tell reads from writes. No commit carries its id.
+
+On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
 ## Options
 
@@ -292,6 +304,7 @@ Statement 1 failed with UNIQUE_VIOLATION, after 1 that succeeded, so nothing com
 
 - The first statement that fails stops the batch with `MqlBatchException`. Its `StatementIndex` is the failed statement's position, `CompletedResults` the answers before it, and `InnerException` the failure.
 - The statements written after it are cancelled, those still unwritten are never sent, and the transaction rolls back, so nothing of the batch commits, also when the failure was a read.
+- A `COMMIT` whose outcome is unknown throws `TransactionOutcomeUnknownException` naming the batch's transaction, not `MqlBatchException`, since the batch may have committed ([unknown commit outcomes](#unknown-commit-outcomes)).
 - A `ROLLBACK` that fails closes the connection, as a transaction function's does. The client throws a `TransactionCleanupException` whose first inner exception is the `MqlBatchException` and which answers as the batch's failure.
 - An empty batch sends nothing and returns no answers.
 - A batch runs on the database's session, so it cannot run while a transaction is open on it. It is one operation in the client's [telemetry](telemetry.md#spans).

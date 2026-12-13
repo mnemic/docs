@@ -57,7 +57,7 @@ A cancel can reach the server after a statement ran to completion. The server th
 - A query's rows stop with the cancellation, and the rows read before it are not a result.
 - `QueryAsync`, `QueryBinaryAsync` and `QueryPageAsync` read a statement's rows with no token of their own. So a caller who cancels after a write returned still receives its `RETURNING` rows whole.
 
-Until its answer ends, a cancelled statement's rows are held, since they may still be the statement's outcome, up to 1 MiB of rows received and still unread. A cancelled statement whose answer does not arrive within 5 seconds, or whose rows pass that bound, closes the connection, since nothing then tells what the statement did. The call throws `IOException`, a write's outcome is unknown, and the pool never hands that connection out again.
+Until its answer ends, a cancelled statement's rows are held, since they may still be the statement's outcome, up to 1 MiB of rows received and still unread. A cancelled statement whose answer does not arrive within 5 seconds, or whose rows pass that bound, closes the connection, since nothing then tells what the statement did. The call throws `IOException`, a write's outcome is unknown, and the pool never hands that connection out again. A cancelled write whose answer says its commit's outcome is unknown throws that answer, as a `TransactionOutcomeUnknownException` when the client knows the transaction, not `OperationCanceledException` ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)).
 
 ## A task nobody awaits
 

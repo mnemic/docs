@@ -99,7 +99,7 @@ A client that offers a function running a transaction, and running it again when
 - on an error of a retryable class only, `Transient`, `Conflict` and `ResourcePressure` ([classes](../MqlReference/errors.md#classified-error-surface));
 - on a new connection, on the end of its connection before its `COMMIT` was written, including a [SessionTerminated](../Protocol/push.md#sessionterminated) or [SessionEnded](../Protocol/push.md#sessionended) notice that failed a statement or the `COMMIT`.
 
-A session that ends rolls its transaction back, and the notice fails only requests the session never started, so nothing of it committed ([session termination](../Protocol/connection.md#session-termination)). It never retries on any other class, and never retries a transaction whose `COMMIT` has an unknown outcome, because the connection ended after the `COMMIT` was written and before its answer arrived: that `COMMIT` may have committed. An answer to `COMMIT` that is a success always means the transaction committed, and every `COMMIT` that commits nothing is an error ([pipelining and transactions](../Protocol/requests.md#pipelining-and-transactions)).
+A session that ends rolls its transaction back, and the notice fails only requests the session never started, so nothing of it committed ([session termination](../Protocol/connection.md#session-termination)). It never retries on any other class, and never retries a transaction whose `COMMIT` has an unknown outcome, because the connection ended after the `COMMIT` was written and before its answer arrived, or because the answer says so, whatever its class ([unknown commit outcomes](#unknown-commit-outcomes)): that `COMMIT` may have committed. An answer to `COMMIT` that is a success always means the transaction committed, and every `COMMIT` that commits nothing is an error ([pipelining and transactions](../Protocol/requests.md#pipelining-and-transactions)).
 
 One failure decides whether an attempt runs again, and where. It is the first failure of a statement the client sent inside the function. That is an error the server answered, a statement's even when the function caught it, since a statement that fails makes the transaction abort-only. Or it is the connection ending under the statement, before its answer or while its rows arrive, including a SessionTerminated or SessionEnded notice that failed it, since the session's end rolled the transaction back. Without one, the failure that ended the attempt decides: its `BEGIN TRANSACTION`'s, the function's own or its `COMMIT`'s.
 
@@ -118,6 +118,28 @@ A client ends a failed attempt with `ROLLBACK` only while the session holds its 
 The client closes the connection, whose end rolls the transaction back, and reports the attempt's failure with the rollback's attached, the two together in its language's way: grouped or joined with the attempt's first, the rollback's suppressed in the attempt's, or one error that holds both and names the attempt's first. [`ROLLBACK_CLEANUP_FAILED`](../MqlReference/errors.md#rollback_cleanup_failed), from that `ROLLBACK` or from any statement of the attempt, always stops it: the database refuses ordinary statements until it is reopened ([health](../MqlReference/health.md)).
 
 The error a client returns when a written `ROLLBACK` fails after an attempt's failure answers, as the attempt's failure would, with that failure's class, code and whether it is retryable, and the rollback's failure stays reachable from it. Each language may use its own idiom, such as an exception group, a cause chain or a suppressed exception, as long as asking the returned error for its class and code gives the attempt's. The same holds for a transaction the application runs by hand. A client may write the `ROLLBACK` after a failure it holds, at a commit that finds one of the transaction's statements failed or at the end of a block that receives the failure which ended it. When that `ROLLBACK` fails, the client closes the connection and returns the failure the same way.
+
+## Unknown commit outcomes
+
+A commit's outcome is unknown when the client cannot tell whether it committed: running its work again may apply it twice, and dropping it may lose it. A client reports such a failure as an error of its own kind, which names the transaction that may have committed and is still the error it was answered with, with the same class and code, so code that decides by the code goes on deciding so. A client reports these always:
+
+- an Error the server marked with the transaction it left in doubt, which a request asks for with `ExecuteMql` flag `0x08` ([flags](../Protocol/requests.md#flags)), a statement's, an autocommit write's or a `COMMIT`'s;
+- a `COMMIT` of a transaction it began answered with [`COMMIT_OUTCOME_UNKNOWN`](../MqlReference/errors.md#commit_outcome_unknown), named by the transaction its `BEGIN TRANSACTION` returned.
+
+It reports these only when the application asks for them, since a client of the 1.0 releases reports the connection's failure there, and a caller catching that failure would stop catching it:
+
+- a `COMMIT` written whose answer never came, named by the transaction its `BEGIN TRANSACTION` returned;
+- an autocommit statement written whose answer never came, named by the transaction its request named.
+
+The class and code of those two are `Cancellation` and `COMMIT_OUTCOME_UNKNOWN`, the server's for a commit it cannot know, and the connection's failure is kept as their cause. A client that reports them sets flag `0x08` on every request, including a batch's. It names a fresh transaction (flag `0x10`, [named transactions](../Protocol/requests.md#named-transactions)) for every statement it sends while the session holds no transaction, joined transaction or migration, as the answer it read last reports it, and no other request of the client is still unanswered. An unanswered request, such as a `BEGIN TRANSACTION` or a `COMMIT`, can change what the session holds before the statement runs, and a named statement the session runs inside a transaction is refused and ends it. It names none for the `BEGIN TRANSACTION` it sends itself, which commits nothing, so a connection that ends under it is still one to run the transaction again for on a new connection. A client never reads a statement's text to decide, so a read sent on its own is named too, and reported unknown when its connection ended before its answer. No commit carries that id.
+
+A server of the 1.0 releases refuses either flag with `MALFORMED_REQUEST`, so a client sets them only when the application asks.
+
+A cancelled request whose answer says its commit's outcome is unknown is reported as unknown, never as the cancellation the caller asked for, which says that nothing took effect. A transaction function never runs its work again after an unknown outcome, whatever the answered class, and a client's test of whether a failure is retryable says no.
+
+On a server without a commit participant, the transaction id in an unknown outcome is for correlation and logs: no row carries it, and the server keeps no record of the ids ([a commit whose outcome is unknown](../MqlReference/transactions.md#a-commit-whose-outcome-is-unknown)). To learn whether the write took effect, check your data by an idempotency key of your own.
+
+In .NET, the error is `TransactionOutcomeUnknownException` and the application asks with `DatabaseOptions.ReportUnknownCommitOutcomes` ([.NET transactions](DotNet/transactions.md#unknown-commit-outcomes)).
 
 ## Statements from templates
 
@@ -155,6 +177,8 @@ No page calls a user name or a password blank: a URL refuses only an empty user 
 ## Batches
 
 A client that runs a list of statements as one batch, in one transaction ([pipelining and transactions](../Protocol/requests.md#pipelining-and-transactions)), returns an empty list for an empty batch and sends nothing for it, not even its `BEGIN TRANSACTION`. Its telemetry still reports the batch, as one of size 0 ([telemetry](#telemetry)). A pool leases no connection for an empty batch, so it returns the empty list, a success, also when the application closed it or no connection would come within its wait. A lease the application gave back refuses an empty batch, as it refuses every statement ([telemetry](#telemetry)).
+
+A batch's error says that nothing of it committed, so a batch whose `COMMIT` has an outcome the client cannot know reports that outcome as a transaction's `COMMIT` does, named by the transaction the batch's `BEGIN TRANSACTION` returned ([unknown commit outcomes](#unknown-commit-outcomes)), and never as the batch's error or as a cancellation.
 
 ## Cancellation
 
