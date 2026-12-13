@@ -98,7 +98,7 @@ Returns:
 ## Permissions and connections
 
 - On a connection bound to a database, both statements read that database's names and need `Read` on it, as a query does.
-- On a server-level connection they name none of the server's own objects: they complete the grammar, functions, settings and the databases the caller may read, and any signed-in caller runs them.
+- On a server-level connection they name none of the server's own objects: they complete the grammar, functions, settings and the databases [`LIST DATABASE`](databases.md#list-database) names to the caller, and any signed-in caller runs them.
 - Both run on a database whose role is `ReadOnly`, `Draining` or `Fenced`, and on one quarantined by a lone [`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed) ([engine health](health.md#reads-after-a-failed-wal-flush)).
 - With audit set to record allowed decisions, each request is audited by its own text, `COMPLETE @text AT @position`, never by the text it reads ([LIST AUDIT](auth-admin.md#list-audit)).
 

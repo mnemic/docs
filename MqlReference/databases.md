@@ -156,7 +156,7 @@ When the open fails, the database stays closed and the statement reports the ope
 
 ## LIST DATABASE
 
-`LIST DATABASE` lists the databases the caller may read.
+`LIST DATABASE` lists the databases the caller may read, and every database to a holder of `ServerMonitor`.
 
 ```sql
 LIST DATABASE;
@@ -171,7 +171,7 @@ Returns:
 
 ### Rules
 
-- It returns one row for each database on which the caller holds `Read`. A server-wide `Reader` and `sa` see every database, and a user whose grants name databases sees those.
+- It returns one row for each database on which the caller holds `Read`. A server-wide `Reader` and `sa` see every database, and a user whose grants name databases sees those. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) sees every database too, so it connects to one to watch the server's sessions and activity there.
 - A server-level connection is the place to list the databases before choosing one ([server-level connections](connecting.md#server-level-connections)).
 
 ## LIST PLUGINS

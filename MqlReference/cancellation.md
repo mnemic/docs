@@ -199,7 +199,7 @@ Returns:
 ### Rules
 
 - A read of the list sees its own statement, as PostgreSQL's `pg_stat_activity` does.
-- It needs `Read` on a connection bound to a database. On a [server-level connection](connecting.md#server-level-connections), bound to no database, it lists the same statements of the whole server and needs no permission, so every signed-in user lists their own statements there.
+- It needs `Read` or [`ServerMonitor`](auth-admin.md#roles-and-permissions) on a connection bound to a database. On a [server-level connection](connecting.md#server-level-connections), bound to no database, it lists the same statements of the whole server and needs no permission, so every signed-in user lists their own statements there.
 - A user without `UserAdmin` sees only the statements of their own user name, and a statement no user name is recorded for is hidden from them. `UserAdmin` and `sa` see every statement, and on a server-level connection only `UserAdmin` granted without `ON DATABASE` does. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) sees every statement too, but `Mql` shows another user's, or one no user name is recorded for, by its kind alone, the words that begin it, such as `FROM` or `INSERT`, and is empty when the server holds only its text.
 - A statement that another runs inside it, such as a trigger's body or the upkeep of a materialized view, is part of it: the list shows only the statement that set it off.
 

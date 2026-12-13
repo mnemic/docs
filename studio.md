@@ -263,6 +263,8 @@ A role that carries a server permission lets a user watch or run the whole serve
 3. On the **Users** tab, select the user, such as `app`, and choose **Grant Role…** under **Roles**. Pick `Monitoring` and choose **Grant**. A role that carries a server permission is granted on every database only, so **On one database** is off.
 4. Check it worked. On the **Roles** tab, the role's row has a check under **Server monitor**. On the **Users** tab, the user's row shows `Monitoring` under **Roles**.
 
+A user who holds `Monitoring` and no grant on a database sees every connection on the **Sessions** tab ([see who is connected](#see-who-is-connected-and-what-the-audit-holds)) and reads no database's data.
+
 The same in MQL is `CREATE ROLE [Monitoring] WITH (SERVER_MONITOR: TRUE)` and `GRANT [Monitoring] TO [app]`. **Edit…** on the **Roles** tab changes which server permissions a role carries. Studio shows no server permission for a server of a release without them.
 
 Signed in as another user, Studio turns off what only `sa` may do, and the drawer or the dialog says why. The **Server** checks are off. So are **Edit…**, **Delete** and **Grant** for a role that carries a server permission. For a user who holds one, **Password…**, **Enable** or **Disable**, **Delete** and the role's **×** are off too.

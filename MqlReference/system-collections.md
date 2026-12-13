@@ -56,6 +56,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 ### Rules
 
 - Every system collection is read-only. A write to one fails with [`RESERVED_NAMESPACE`](errors.md#reserved_namespace), and so does a schema change in the `[Mnemic]` namespace.
+- A read of a system collection needs `Read` on the database. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) reads `[Mnemic].[Sessions]`, `[Mnemic].[ActiveQueries]`, `[Mnemic].[Transactions]`, `[Mnemic].[Locks]`, `[Mnemic].[LockTimeoutsBySite]`, `[Mnemic].[MigrationDrains]`, `[Mnemic].[Version]` and `[Mnemic].[Capabilities]` on any database without it, in a query that reads nothing else, calls no function, and has no join, derived source, `WITH`, set operation, `AS OF` or `IN BETWEEN`.
 - Names compare without regard to case, as every collection name does, so `[mnemic].[health]` reads `[Mnemic].[Health]`.
 - A virtual collection is the state of one moment and keeps no history: `AS OF`, `IN BETWEEN` and `LAST PER` on one fail with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type).
 - A virtual collection joined to another relation holds the same rows, under the same rules of who sees what, as when it is the `FROM` source. It is read once per statement, so it takes part in every kind of join, `APPLY` and correlated subquery. `EXPLAIN` shows it as a `System input:`.
