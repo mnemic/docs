@@ -56,7 +56,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 ### Rules
 
 - Every system collection is read-only. A write to one fails with [`RESERVED_NAMESPACE`](errors.md#reserved_namespace), and so does a schema change in the `[Mnemic]` namespace.
-- A read of a system collection needs `Read` on the database. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) reads `[Mnemic].[Sessions]`, `[Mnemic].[ActiveQueries]`, `[Mnemic].[Transactions]`, `[Mnemic].[Locks]`, `[Mnemic].[LockTimeoutsBySite]`, `[Mnemic].[MigrationDrains]`, `[Mnemic].[Version]` and `[Mnemic].[Capabilities]` on any database without it, in a query that reads nothing else, calls no function, and has no join, derived source, `WITH`, set operation, `AS OF` or `IN BETWEEN`.
+- A read of a system collection needs `Read` on the database. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) reads `[Mnemic].[Sessions]`, `[Mnemic].[ActiveQueries]`, `[Mnemic].[Transactions]`, `[Mnemic].[Locks]`, `[Mnemic].[LockTimeoutsBySite]`, `[Mnemic].[MigrationDrains]`, `[Mnemic].[Health]`, `[Mnemic].[Version]` and `[Mnemic].[Capabilities]` on any database without it, in a query that reads nothing else, calls no function, and has no join, derived source, `WITH`, set operation, `AS OF` or `IN BETWEEN`.
 - Names compare without regard to case, as every collection name does, so `[mnemic].[health]` reads `[Mnemic].[Health]`.
 - A virtual collection is the state of one moment and keeps no history: `AS OF`, `IN BETWEEN` and `LAST PER` on one fail with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type).
 - A virtual collection joined to another relation holds the same rows, under the same rules of who sees what, as when it is the `FROM` source. It is read once per statement, so it takes part in every kind of join, `APPLY` and correlated subquery. `EXPLAIN` shows it as a `System input:`.
@@ -488,7 +488,7 @@ A user without `UserAdmin` sees only the sessions of their own user name, and a 
 
 ### `[Mnemic].[Transactions]`
 
-One row for each transaction a session opened with `BEGIN TRANSACTION`, and each open migration. Only `UserAdmin` sees rows.
+One row for each transaction a session opened with `BEGIN TRANSACTION`, and each open migration. Only `UserAdmin` and a holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) see rows, and no column holds a key, a value or a statement's text.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -502,7 +502,7 @@ A statement outside a transaction is not listed, except while it runs one of its
 
 ### `[Mnemic].[Locks]`
 
-One row for each lock a transaction holds or waits for, among those the deadlock detector tracks, as PostgreSQL's `pg_locks` has for its locks. Only `UserAdmin` sees rows, and the view is empty while deadlock detection is off.
+One row for each lock a transaction holds or waits for, among those the deadlock detector tracks, as PostgreSQL's `pg_locks` has for its locks. Only `UserAdmin` and a holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) see rows, and the view is empty while deadlock detection is off.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -512,6 +512,8 @@ One row for each lock a transaction holds or waits for, among those the deadlock
 | `Cost` | `INT64` | A waiter's cost when the detector picks a victim, and `0` for a lock held. |
 
 The tracked resources are a collection a commit publishes (`commitflush:<collection>`, and `commitflush:<collection>:apply:<transaction>` for a commit that applies after another), a unique key another transaction is deleting or moving (`indexowner:<transaction>`), and a data page another transaction writes (`pageowner:<transaction>`). So the view is empty while no write runs.
+
+Each resource names a kind, a collection's number and a transaction's id, never a key or a value. A holder of `ServerMonitor` without `UserAdmin` reads each resource of these forms whole, and any other resource by its kind alone, such as `commitflush`.
 
 ### `[Mnemic].[LockTimeoutsBySite]`
 

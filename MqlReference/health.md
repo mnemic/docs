@@ -17,7 +17,7 @@ A healthy database returns no rows. A fault is `Degraded`, and statements keep r
 
 ## [Mnemic].[Health]
 
-`[Mnemic].[Health]` has one row for each faulted domain of the database the connection is bound to.
+`[Mnemic].[Health]` has one row for each faulted domain of the database the connection is bound to. Reading it needs `Read` on the database or [`ServerMonitor`](auth-admin.md#roles-and-permissions).
 
 ```
 FROM [Mnemic].[Health] [WHERE <condition>] [SELECT <columns>]
@@ -43,7 +43,7 @@ Returns:
 | `Code` | `STRING` | The detector's code, such as [`PAGE_CHECKSUM`](errors.md#page_checksum), as the server's log and the refused statement name it ([engine faults](errors.md#engine-faults)). |
 | `Resumable` | `BOOL` | Whether `ALTER ENGINE RESUME` can clear the fault. `FALSE` for a [fault that requires recovery](#faults-that-require-recovery), which only reopening the database clears. A fault of the audit trail that reads `TRUE` is cleared by `sa` alone. |
 | `ReadsAdmitted` | `BOOL` | Whether ordinary reads keep running while the fault stands: `TRUE` for a `Degraded` fault and for a lone [`WAL_FLUSH_FAILED`](#reads-after-a-failed-wal-flush), and `FALSE` for every other quarantined one. The database runs an ordinary read exactly while every row's is `TRUE`. |
-| `Message` | `STRING` | The detector's message, such as the page and byte offset. It is for people: read `Code` in a program. |
+| `Message` | `STRING` | The detector's message, such as the page and byte offset, for `sa` and a holder of `UserAdmin` on the database. A message can carry a value the fault met, so every other user reads the code and the class the [error catalog](system-collections.md#mnemicerrorcatalog) gives it, such as `PAGE_CHECKSUM (StructuralCorruption)`, or the code alone where the catalog has none, as for a plugin's code. It is for people: read `Code` in a program. |
 | `FirstObservedAtUtc` | `DATETIME` | When the first fault of the domain was recorded since the database opened. |
 | `LastObservedAtUtc` | `DATETIME` | When the latest was recorded. |
 
@@ -97,6 +97,7 @@ BACKUP: Engine is quarantined and requires recovery on reopen; only ordinary rea
 - The message begins with the kind of statement refused, by the MQL words that begin it, such as `INSERT`, `FROM` or `BACKUP`.
 - The message then says what the database still runs.
 - After the dash it names each fault that refuses this statement, oldest first, by its code and its own message. A read names the rows whose `ReadsAdmitted` is `FALSE`, and any other statement every quarantined row. A `Degraded` row is never named.
+- A user without `UserAdmin` on the database reads each fault as its `Message` column shows it to them, by its code and class, such as `FROM: Engine is quarantined; only direct [Mnemic].[Health] queries and recovery controls are allowed — PAGE_CHECKSUM (StructuralCorruption).`
 - `requires recovery on reopen` appears when a fault it names requires recovery, so only reopening the database clears the refusal. Otherwise, resuming the named domains clears it.
 
 ## ALTER ENGINE RESUME
@@ -161,7 +162,7 @@ Every database has its own health, and so does the server's own database, which 
 - A structural fault in one database quarantines that database alone. Every other database keeps working, and so do `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE` (of the faulted database too), `CREATE USER` and the server's `/health/ready`.
 - A database whose files cannot be opened has no engine to quarantine. Each connection to it, and each `REOPEN DATABASE` of it, fails with the fault's code ([a database that cannot be opened](connecting.md#a-database-that-cannot-be-opened)), and the server's own database records nothing.
 - A statement that fails always answers its client with the fault's class and code, including a failure that surfaces while the session cleans up after text that did not parse.
-- The faults of the server's own database show on a server-level connection, where `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME` act on it. Reading them needs `ServerMonitor` and resuming them `ServerOperator`, which `sa` holds and only a grant without `ON DATABASE` gives ([roles and permissions](auth-admin.md#roles-and-permissions)). A user other than `sa` reads only `[Mnemic].[Health]` there: a query that also reads another collection, through a subquery or a join, fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege). While it is quarantined, `/health/ready` answers `503` and the statements it serves, `CREATE DATABASE` and `CREATE USER`, are refused ([health and metrics](../operations.md#health-and-metrics)).
+- The faults of the server's own database show on a server-level connection, where `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME` act on it. Reading them needs `ServerMonitor` and resuming them `ServerOperator`, which `sa` holds and only a grant without `ON DATABASE` gives ([roles and permissions](auth-admin.md#roles-and-permissions)). Their messages show to `sa` and a holder of `UserAdmin` granted without `ON DATABASE`, and every other reader reads each fault by its code and class. A user other than `sa` reads only `[Mnemic].[Health]` there: a query that also reads another collection, through a subquery or a join, fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege). While it is quarantined, `/health/ready` answers `503` and the statements it serves, `CREATE DATABASE` and `CREATE USER`, are refused ([health and metrics](../operations.md#health-and-metrics)).
 
 ## Faults the engine reports
 
