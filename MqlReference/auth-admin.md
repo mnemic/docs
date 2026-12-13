@@ -31,7 +31,7 @@ A role is a set of permissions. A user holds roles through grants, each on one d
 | `[Admin]` | yes | yes | yes | no | no |
 | `[Owner]` | yes | yes | yes | yes | yes |
 
-The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with any set of the permissions. The permissions are named here as `LIST ROLES` and `LIST AUDIT` show them, and `CREATE ROLE` writes them as `READ`, `WRITE`, `DDL`, `USERADMIN` and `SOFT_VETO_BYPASS`:
+The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with any set of the permissions. The permissions are named here as `LIST AUDIT` shows them, and `CREATE ROLE` writes them as `READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`, `SERVER_MONITOR` and `SERVER_OPERATOR`. `LIST ROLES` shows the first five:
 
 | Permission | The statements it allows |
 |---|---|
@@ -40,6 +40,10 @@ The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with
 | `Ddl` | Every `CREATE`, `ALTER` and `DROP` of a collection, index, enum, type, view, materialized view, trigger, diagram or statistics, `REFRESH MATERIALIZED VIEW`, migrations and `SET CREATEDBY`, and the maintenance statements `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `ANALYZE`. |
 | `UserAdmin` | Every statement on this page, including `LIST AUDIT`. |
 | `SoftVetoBypass` | A statement that a plugin objects to only with an advisory objection, which would otherwise fail with [`PLUGIN_VETO`](errors.md#plugin_veto). A plugin's normal and critical objections apply to every user. |
+| `ServerMonitor` | A server plugin's statements that read the state of the whole server. |
+| `ServerOperator` | A server plugin's statements that change how the server runs, but not its data, its users or what it trusts. It includes `ServerMonitor`. |
+
+`ServerMonitor` and `ServerOperator` act on the whole server, so only a grant without `ON DATABASE` gives them, on every connection. No built-in role carries either, and `sa` holds both. A grant on a database of a role that carries one, and a change that gives one to a role with a grant on a database, fail with [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation). While the [write format ceiling](maintenance.md#write-format-ceiling) is held at level `1`, no role takes either, since 1.0 refuses to start on a data directory where a role carries one ([roll back](../upgrade.md#roll-back)).
 
 `ServerAdmin` is no permission a role can hold: only `sa` holds it, and no grant gives it. It is needed by the statements that act on the server, or that replace or remove a database's recovery history: `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE` and `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, the `ALTER ENGINE` statements, and the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`. The [write format ceiling](maintenance.md#write-format-ceiling) statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` need it too.
 
@@ -147,15 +151,18 @@ CREATE ROLE <role> [WITH (<permission>: { TRUE | FALSE } [, ...])]
 ```sql
 CREATE ROLE [Auditor] WITH (READ: TRUE);
 CREATE ROLE [BreakGlass] WITH (SOFT_VETO_BYPASS: TRUE);
+CREATE ROLE [Monitoring] WITH (SERVER_MONITOR: TRUE);
 ```
 
 ### Rules
 
-- The permission keys are `READ`, `WRITE`, `DDL`, `USERADMIN` and `SOFT_VETO_BYPASS`, written in any case. A key the list leaves out is `FALSE`, and a role created without `WITH` has no permission.
+- The permission keys are `READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`, `SERVER_MONITOR` and `SERVER_OPERATOR`, written in any case. A key the list leaves out is `FALSE`, and a role created without `WITH` has no permission.
 - Each permission stands alone: `WRITE: TRUE` does not give `READ`, so set both when a role needs both.
 - A key named twice fails with [`SYNTAX_ERROR`](errors.md#syntax_error), so a typo never overwrites the value before it.
 - The built-in role names `Reader`, `Writer`, `Admin` and `Owner` fail with [`RESERVED_NAME`](errors.md#reserved_name), and a name a role has already, compared without regard to case, with [`DUPLICATE_NAME`](errors.md#duplicate_name).
 - `[BreakGlass]` above holds only `SoftVetoBypass`: an operator who may override advisory objections and nothing else.
+- `[Monitoring]` above holds only `ServerMonitor`, which it gives through a grant without `ON DATABASE` ([roles and permissions](#roles-and-permissions)).
+- A role with `SERVER_MONITOR` or `SERVER_OPERATOR` set fails with [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) while the write format ceiling is held at level `1`.
 
 ## ALTER ROLE
 
@@ -170,6 +177,8 @@ ALTER ROLE [Auditor] WITH (DDL: TRUE);
 ```
 
 Every permission the list does not name keeps its value. The list names at least one permission, each once. The role keeps its name and its grants, and sessions that hold it see the change at their next statement. A built-in role fails with [`RESERVED_NAME`](errors.md#reserved_name), and a role that does not exist with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
+
+A change after which the role carries `ServerMonitor` or `ServerOperator` fails with [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation) while a grant gives the role on a database. Revoke those grants first. While the write format ceiling is held at level `1`, it fails with [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised). A change that takes either away is accepted at every level.
 
 ## DROP ROLE
 
@@ -187,7 +196,7 @@ A built-in role fails with [`RESERVED_NAME`](errors.md#reserved_name).
 
 ## LIST ROLES
 
-`LIST ROLES` lists every role, built-in or your own, in no defined order. Beside the four built-in roles, it lists `[Auditor]` with the permissions `CREATE ROLE` and `ALTER ROLE` gave it:
+`LIST ROLES` lists every role, built-in or your own, in no defined order. Beside the four built-in roles, it lists `[Auditor]` with the permissions `CREATE ROLE` and `ALTER ROLE` gave it, and `[Monitoring]`, whose server permission it does not show:
 
 ```sql
 LIST ROLES;
@@ -199,6 +208,7 @@ Returns:
 |---|---|---|---|---|---|---|---|
 | ... | ... | ... | ... | ... | ... | ... | ... |
 | 'Auditor' | NULL | FALSE | TRUE | FALSE | TRUE | FALSE | FALSE |
+| 'Monitoring' | NULL | FALSE | FALSE | FALSE | FALSE | FALSE | FALSE |
 | ... | ... | ... | ... | ... | ... | ... | ... |
 
 | Column | Type | Meaning |
@@ -207,6 +217,8 @@ Returns:
 | `Description` | `STRING` (nullable) | For a built-in role, the statements its permissions allow. A role of your own has none. |
 | `IsBuiltIn` | `BOOL` | Whether the role is one of the four built-in roles. |
 | `Read`, `Write`, `Ddl`, `UserAdmin`, `SoftVetoBypass` | `BOOL` | Whether the role holds each permission. |
+
+`LIST ROLES` does not show whether a role carries `ServerMonitor` or `ServerOperator`.
 
 ## GRANT
 
@@ -227,6 +239,12 @@ GRANT [Reader] TO [alice] ON DATABASE shop;
 - `ON DATABASE` takes a database name bare when it is a plain identifier, such as `shop`, or in brackets, which any name allows, such as `[my-shop]`. The statement prints it in brackets.
 - `ON DATABASE` must name a database that exists. A name no database holds fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), so a grant never waits for a database created later under the name. A database dropped while the statement runs fails it the same way, and it never applies to a database that takes the name meanwhile.
 - A grant the user holds already changes nothing. `GRANT` answers `AFFECTED 1` for a new grant and `AFFECTED 0` for one the user holds.
+- A role that carries `ServerMonitor` or `ServerOperator` is granted only without `ON DATABASE`, since a grant on a database never gives either. With `ON DATABASE` it fails with [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation):
+
+```sql
+-- fails with INVALID_GRANT_OPERATION
+GRANT [Monitoring] TO [alice] ON DATABASE shop;
+```
 
 ## REVOKE
 
@@ -336,6 +354,8 @@ The statements on this page fail with these codes, all of class `User`:
 | [`DUPLICATE_NAME`](errors.md#duplicate_name) | `CREATE USER` or `CREATE ROLE` of a name that exists. User names compare in lower case, role names without regard to case. |
 | [`UNKNOWN_OBJECT`](errors.md#unknown_object) | `ALTER USER`, `DROP USER`, `ALTER ROLE` or `DROP ROLE` of one that does not exist, `GRANT` or `REVOKE` of an unknown role or user, and `ON DATABASE` naming a database that does not exist or was dropped while the statement ran. |
 | [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller lacks `UserAdmin` at the statement's scope, or a user other than `sa` changes `sa`'s password. |
+| [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation) | `GRANT … ON DATABASE` of a role that carries `ServerMonitor` or `ServerOperator`, or `ALTER ROLE` after which a role with a grant on a database carries one. |
+| [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) | `CREATE ROLE` or `ALTER ROLE` after which a role carries `ServerMonitor` or `ServerOperator`, while the write format ceiling is held at level `1`. |
 | [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter), [`INVALID_VALUE`](errors.md#invalid_value) | A password parameter the caller did not bind, or one that binds no `STRING`. |
 | [`SYNTAX_ERROR`](errors.md#syntax_error) | A statement that does not parse, including a permission key named twice. |
 

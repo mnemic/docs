@@ -86,6 +86,8 @@ A statement that the user's role does not allow on the database fails with `Perm
 | Migrations, `CREATE`, `ALTER` and `DROP` of collections and indexes, `BACKUP`, `VERIFY DATABASE`, `ARCHIVE WAL`, `PLAN WAL ARCHIVE RETENTION` | `DDL` | `[Admin]`, `[Owner]` |
 | `GRANT … ON DATABASE`, `REVOKE … ON DATABASE`, `LIST GRANTS ON DATABASE` | `UserAdmin` on that database | `[Owner]` on that database, or a server-wide `[Owner]` |
 | `CREATE`, `ALTER` and `DROP` of users and roles, `LIST USERS`, a `GRANT` or `REVOKE` without `ON DATABASE` | `UserAdmin` on the server | `sa`, or `[Owner]` granted without `ON DATABASE`, which applies to every database |
+| A server plugin's statements that read the state of the whole server | `ServerMonitor` | `sa`, or a role of your own with `SERVER_MONITOR` or `SERVER_OPERATOR`, granted without `ON DATABASE` |
+| A server plugin's statements that change how the server runs | `ServerOperator` | `sa`, or a role of your own with `SERVER_OPERATOR`, granted without `ON DATABASE` |
 | `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE`, `BACKUP SERVER`, `APPLY WAL ARCHIVE RETENTION`, `ALTER SERVER ROTATE CERTIFICATE`, `ALTER SERVER HOLD FORMAT LEVEL`, `ALTER SERVER RELEASE FORMAT LEVEL` | `ServerAdmin` | `sa` alone |
 
 Grant the user the role it needs on the database, such as `GRANT [Admin] TO [shop_migrator] ON DATABASE [shop]`, or run the statement as a user that holds it. An `[Owner]` of one database grants and revokes roles on it, and creates no user: that needs `GRANT [Owner] TO [<user>]`, without `ON DATABASE`. A grant takes effect at the session's next statement ([users and roles](MqlReference/auth-admin.md)).

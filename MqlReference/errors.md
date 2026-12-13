@@ -529,8 +529,9 @@ What was asked would write a format of a level above the [write format ceiling](
 
 - Opening a database whose file is above the ceiling is refused before the open changes it. The message names the file.
 - Restoring a backup or a plugin's snapshot whose database is above the ceiling is refused once its copy is read, before the restore is staged. So is a point-in-time restore or rehearsal whose replay would raise it there, once the replay reaches it. The copy is removed. Installing a snapshot from another host is refused before anything is copied.
-- Restoring the server identity from a backup taken at a level above the ceiling, whose user records are in that level's form, is refused before the restore is staged.
+- Restoring the server identity from a backup taken at a level above the ceiling, whose user and role records are in that level's form, is refused before the restore is staged.
 - What a plugin does that needs a higher level is refused before it writes: registering a commit participant, which fails the database's open unless the plugin opens it without one, applying a change from another database at an origin position, writing or installing a portable state cut, and recording that the data directory requires the plugin.
+- A `CREATE ROLE` or `ALTER ROLE` after which a role carries `ServerMonitor` or `ServerOperator` is refused before it writes ([roles and permissions](auth-admin.md#roles-and-permissions)).
 
 The message names what needed the level, the level, the ceiling and what holds it: the operator, the plugins that claim a hold, or an embedded engine's options.
 
@@ -591,6 +592,14 @@ CREATE COLLECTION [Shop].[Notes] WITH SCHEMA ([Id] FLOAT64 PRIMARY KEY);
 ```
 
 To fix it, change the definition as the message says ([schema definition](ddl.md)). Not retryable. SQLSTATE `42P16` or `42P17`.
+
+### `INVALID_GRANT_OPERATION`
+
+Message, for example: `Role 'Monitoring' carries a server permission, which only a server-wide grant gives: grant it without ON DATABASE.`
+
+A grant or a role change would give a permission over the whole server through a grant on one database: a `GRANT … ON DATABASE` of a role that carries `ServerMonitor` or `ServerOperator`, or an `ALTER ROLE` that gives one of them to a role with a grant on a database ([roles and permissions](auth-admin.md#roles-and-permissions)). Nothing was changed.
+
+To fix it, grant the role without `ON DATABASE`, or revoke the role's grants on databases before you give it the permission. Not retryable unchanged. SQLSTATE `0LP01`.
 
 ### `INVALID_STATEMENT`
 
@@ -1441,7 +1450,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="audit_anchor_failstop"></a>`AUDIT_ANCHOR_FAILSTOP` | StructuralCorruption | A change of the external audit anchor did not finish, and the database is quarantined. Restart the server, whose start settles the anchor. | [Audit](../security.md#audit) |
 | <a id="audit_failstop"></a>`AUDIT_FAILSTOP` | StructuralCorruption | The audit trail cannot be written under a fail-stop policy, so every database of the server is quarantined. Restore the audit storage, then restart the server. | [Audit](../security.md#audit) |
 | <a id="auth_audit_catalog_semantics"></a>`AUTH_AUDIT_CATALOG_SEMANTICS` | StructuralCorruption | The audit trail's rows break their sequence or hash chain, so the server stops. Restore the server's data, or start it on the volume the trail belongs to. | [Audit](../security.md#audit) |
-| <a id="auth_catalog_semantics"></a>`AUTH_CATALOG_SEMANTICS` | StructuralCorruption | The server's users, roles or grants are damaged. Restore the server's identity backup. | [Restore a server](../backup-restore.md#restore-a-server-whose-volumes-are-lost) |
+| <a id="auth_catalog_semantics"></a>`AUTH_CATALOG_SEMANTICS` | StructuralCorruption | The server's users, roles or grants are damaged. Restore the server's identity backup. A 1.0 server reports it, and exits with code `3`, on a data directory where a later release gave a role a server permission: roll back to the backups. | [Restore a server](../backup-restore.md#restore-a-server-whose-volumes-are-lost), [roll back](../upgrade.md#roll-back) |
 | <a id="automatic_index_recovery_chain_cycle"></a>`AUTOMATIC_INDEX_RECOVERY_CHAIN_CYCLE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="automatic_index_recovery_page_identity"></a>`AUTOMATIC_INDEX_RECOVERY_PAGE_IDENTITY` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="automatic_index_recovery_page_range"></a>`AUTOMATIC_INDEX_RECOVERY_PAGE_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
