@@ -10,6 +10,7 @@ Run statements, browse documents and administer a Mnemic server in Studio, in yo
   - To back up a database or change its schema: `Admin` or `Owner` on it, which give the `DDL` permission that `BACKUP` and a migration need.
   - To create a user and grant it a role: `Owner` on the server, which gives `UserAdmin` on every database.
   - To create or drop a database, to restore one, to back up or restore the server's identity, and to rotate the certificate: no role gives these, so only `sa` may.
+  - To give a role a server permission, to change, grant or take away a role that carries one, and to change or delete a user who holds one: only `sa` may ([server permissions](MqlReference/auth-admin.md#server-permissions)).
 - The examples use the [sample database](MqlReference/sample-database.md) `shop`, which each client guide creates.
 - With mutual TLS on, your browser opens the Studio the server serves only with a client certificate that one of the server's client authorities issued, on loopback too ([mutual TLS](security.md#mutual-tls)). Studio's own connection to the server presents a certificate the server issued for it, so it needs nothing more of yours.
 
@@ -252,6 +253,19 @@ Create a user for each application, with only the roles it needs ([users and rol
 4. Check it worked. The user's row shows `Writer on shop` under **Roles**.
 
 The same in MQL is `CREATE USER [app] WITH PASSWORD '…'` and `GRANT [Writer] TO [app] ON DATABASE shop`, run in a query.
+
+## Create a role that watches the server
+
+A role that carries a server permission lets a user watch or run the whole server without signing in as `sa` ([server permissions](MqlReference/auth-admin.md#server-permissions)). Only `sa` creates, changes and grants such a role.
+
+1. In the Object Explorer, open **Security** under the server and double-click **Roles**. The **Roles** tab lists the server's roles, with a column for each permission.
+2. Choose **New Role…** on the tab's toolbar and enter the name, such as `Monitoring`. Under **Server**, check **Server monitor**, and choose **Create**. **Server operator** also resumes the server's health and tunes admission and slow queries, and includes **Server monitor**.
+3. On the **Users** tab, select the user, such as `app`, and choose **Grant Role…** under **Roles**. Pick `Monitoring` and choose **Grant**. A role that carries a server permission is granted on every database only, so **On one database** is off.
+4. Check it worked. On the **Roles** tab, the role's row has a check under **Server monitor**. On the **Users** tab, the user's row shows `Monitoring` under **Roles**.
+
+The same in MQL is `CREATE ROLE [Monitoring] WITH (SERVER_MONITOR: TRUE)` and `GRANT [Monitoring] TO [app]`. **Edit…** on the **Roles** tab changes which server permissions a role carries. Studio shows no server permission for a server of a release without them.
+
+Signed in as another user, Studio turns off what only `sa` may do, and the drawer or the dialog says why. The **Server** checks are off. So are **Edit…**, **Delete** and **Grant** for a role that carries a server permission. For a user who holds one, **Password…**, **Enable** or **Disable**, **Delete** and the role's **×** are off too.
 
 ## Change a user's password, sign-in or account
 
