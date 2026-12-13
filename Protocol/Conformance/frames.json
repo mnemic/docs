@@ -147,6 +147,40 @@
       }
     },
     {
+      "name": "ExecuteMql naming its transaction",
+      "direction": "client",
+      "opcode": 160,
+      "payload": "07000000100193f2a17b5c7d118e2a91b7c4d05f1325000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a2038290000",
+      "frame": "41000000a007000000100193f2a17b5c7d118e2a91b7c4d05f1325000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a2038290000",
+      "fields": {
+        "requestId": 7,
+        "flags": 16,
+        "includeTotalCount": false,
+        "readSources": false,
+        "txId": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+        "mql": "INSERT INTO [Shop].[Orders] ([Id]: 8)",
+        "parameters": []
+      }
+    },
+    {
+      "name": "ExecuteMql naming its transaction after a page",
+      "direction": "client",
+      "opcode": 160,
+      "payload": "080000001c00000000320000000193f2a17b5c7d118e2a91b7c4d05f131400000046524f4d205b53686f705d2e5b4f72646572735d0000",
+      "frame": "38000000a0080000001c00000000320000000193f2a17b5c7d118e2a91b7c4d05f131400000046524f4d205b53686f705d2e5b4f72646572735d0000",
+      "fields": {
+        "requestId": 8,
+        "flags": 28,
+        "includeTotalCount": false,
+        "readSources": false,
+        "pageOffset": 0,
+        "pageLimit": 50,
+        "txId": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+        "mql": "FROM [Shop].[Orders]",
+        "parameters": []
+      }
+    },
+    {
       "name": "CancelRequest",
       "direction": "client",
       "opcode": 98,

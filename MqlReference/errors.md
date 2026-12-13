@@ -618,7 +618,7 @@ To fix it, write the statement as the message says. Not retryable. SQLSTATE clas
 
 Messages include `No transaction in progress.`, `A transaction is already in progress. COMMIT or ROLLBACK before starting a new one.` and `CREATE COLLECTION requires a migration context. Use BEGIN MIGRATION / COMMIT MIGRATION.`
 
-A transaction or migration statement does not fit the session's state: `COMMIT` or `ROLLBACK` without a transaction, a `BEGIN` inside one, a schema change outside a migration, maintenance inside a transaction or migration, or `COMMIT MIGRATION` without one. A joined transaction's statement after its creator ended it names the creator's outcome.
+A transaction or migration statement does not fit the session's state: `COMMIT` or `ROLLBACK` without a transaction, a `BEGIN` inside one, a schema change outside a migration, maintenance inside a transaction or migration, or `COMMIT MIGRATION` without one. A joined transaction's statement after its creator ended it names the creator's outcome. A request that names the transaction of its statement is refused inside a transaction or migration, and when an active transaction holds the id ([named transactions](../Protocol/requests.md#named-transactions)).
 
 ```sql
 -- fails with INVALID_TRANSACTION_STATE

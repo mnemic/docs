@@ -22,6 +22,7 @@ An `ExecuteMql` frame (`0xA0`) carries one statement:
 | 1 | `flags` | The request's delivery options ([flags](#flags)). |
 | 4 if `flags` has `0x04` | `pageOffset` | Signed 32-bit offset of the page's first row, `0` to `2147483647`. |
 | 4 if `flags` has `0x04` | `pageLimit` | Signed 32-bit number of rows in the page, `1` to `2147483647`. |
+| 16 if `flags` has `0x10` | `txId` | The transaction the statement commits in on its own, as a GUID in RFC 9562 byte order ([GUID](values.md#guid)), never all zero ([named transactions](#named-transactions)). |
 | 4 | `mqlLen` | Signed 32-bit byte length of `mql`, never negative. |
 | n | `mql` | The text of one MQL statement, strict UTF-8, sent as written. |
 | 2 | `paramCount` | Unsigned 16-bit number of parameters, including `0`. |
@@ -37,8 +38,27 @@ Nothing follows the last parameter. A body that breaks any rule of this page is 
 | `0x02` | Read sources | The [result schema frame](#result-schema-frame) carries the read sources of its columns ([read sources](../MqlReference/read-sources.md)). |
 | `0x04` | Page | The answer carries only rows `[pageOffset, pageOffset + pageLimit)` of the statement's result, and the two page fields follow the flags ([paging](../MqlReference/queries.md#paging-a-statements-result)). |
 | `0x08` | Commit outcome | An [Error](#error) answering the request says whether its failure left a commit of the request in doubt, and names that commit's transaction ([unknown commit outcomes](#unknown-commit-outcomes)). |
+| `0x10` | Transaction id | The statement commits in the transaction `txId` names, which follows the page fields, or the flags without a page ([named transactions](#named-transactions)). |
 
 Every other bit must be zero. None of the options changes what the statement computes. A request that asks for read sources or a page around a statement that reads no rows, such as a write, DDL, `SUBSCRIBE` or transaction control, is answered with [`User / FEATURE_NOT_SUPPORTED`](../MqlReference/errors.md#feature_not_supported) before the statement runs ([request options](../MqlReference/connecting.md#request-options)).
+
+### Named transactions
+
+A request that sets flag `0x10` names the transaction its statement commits in on its own, so its client knows the transaction before the commit: when the answer never arrives, it can ask by that id whether the commit took effect, of whatever keeps a record of the database's commits, or look for the statement's effect in its data. The id goes to one commit, the statement's own:
+
+- a write's rows commit under it, on every attempt the server makes of them;
+- a structural statement that commits on its own, such as `CREATE DIAGRAM` or an online `CREATE INDEX`, gives it to the commit that makes the change.
+
+Any other commit the statement makes, such as one that creates a catalog it needs, takes an identifier of its own. Once a commit under the id may have taken effect, no later commit takes it. Outside a transaction and a migration, a statement that commits nothing, such as a query or `BEGIN TRANSACTION`, runs as without the flag. A statement that acts on the server rather than the session's database, such as `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, `RESTORE DATABASE` or `BACKUP SERVER`, runs outside the session's transaction and always runs as without the flag: the commits it makes take identifiers of their own.
+
+Any other request that sets the flag is refused with [`User / INVALID_TRANSACTION_STATE`](../MqlReference/errors.md#invalid_transaction_state) before its statement runs:
+
+- Inside a transaction or a migration, whatever the statement, including a query or `COMMIT`. A statement there commits in the transaction or migration rather than on its own.
+- When an active transaction already holds the id.
+
+Like any failed statement, the refusal ends the transaction or migration. A `txId` of all zero bytes is malformed.
+
+The server keeps no record of the ids it was given: a later request may name the same id again, and its statement commits again. The flag identifies the commit and deduplicates nothing. Servers of the 1.0 releases do not know the flag and answer a request that sets it with [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request), so a client sets it only when its application asked for it.
 
 ## Parameters
 
@@ -184,7 +204,7 @@ A client decides what to do from the class and the code, never from the message.
 A commit can end without its client learning whether it took effect, as when a server plugin that takes part in each commit failed without refusing it ([`COMMIT_OUTCOME_UNKNOWN`](../MqlReference/errors.md#commit_outcome_unknown)), or when the database's log write failed after the commit reached it ([`WAL_FLUSH_FAILED`](../MqlReference/errors.md#wal_flush_failed)). The class and code say that the outcome is unknown. A request that sets the commit outcome flag `0x08` is also told which transaction it concerns:
 
 - Every Error answering such a request ends with `outcome`, whatever ended the request: a failure of its statement, a refusal over the [pending-request budget](#pending-request-budget), a [cancellation](#cancellation), the session's termination, or a malformed body whose `flags` byte names no undefined bit.
-- `outcome` is `1` when the commit may have taken effect: an autocommit statement's own transaction, the transaction a `COMMIT` ends, or the one an engine statement such as `COMMIT MIGRATION` committed in. A session joined to a transaction whose commit went in doubt is told the joined transaction ([`JOIN TRANSACTION`](../MqlReference/transactions.md#join-transaction)).
+- `outcome` is `1` when the commit may have taken effect: an autocommit statement's own transaction, the one the request named when it set `0x10` ([named transactions](#named-transactions)), the transaction a `COMMIT` ends, or the one an engine statement such as `COMMIT MIGRATION` committed in. A session joined to a transaction whose commit went in doubt is told the joined transaction ([`JOIN TRANSACTION`](../MqlReference/transactions.md#join-transaction)).
 - `outcome` is `0` for every other failure, which left nothing of the request in doubt. A `WAL_FLUSH_FAILED` that refuses a later write while writes are quarantined is one: that write published nothing.
 
 Any statement may set the flag, and it changes no answer but an Error. A request without it is answered as above without the two fields, byte for byte as servers of the 1.0 releases answer it. Those servers do not know the flag, so they answer a request that sets it with [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) and no `outcome`, and one they have not read yet with its own code and no `outcome`, such as a refusal over the pending-request budget or the cancellation of a request its session's end ended before it ran. A client that set the flag therefore accepts an Error that ends after its `code`, whatever the code, as one that names no transaction, and sets the flag only when its application asked for it.
