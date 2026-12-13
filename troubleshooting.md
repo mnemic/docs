@@ -86,8 +86,8 @@ A statement that the user's role does not allow on the database fails with `Perm
 | Migrations, `CREATE`, `ALTER` and `DROP` of collections and indexes, `BACKUP`, `VERIFY DATABASE`, `ARCHIVE WAL`, `PLAN WAL ARCHIVE RETENTION` | `DDL` | `[Admin]`, `[Owner]` |
 | `GRANT … ON DATABASE`, `REVOKE … ON DATABASE`, `LIST GRANTS ON DATABASE` | `UserAdmin` on that database | `[Owner]` on that database, or a server-wide `[Owner]` |
 | `CREATE`, `ALTER` and `DROP` of users and roles, `LIST USERS`, a `GRANT` or `REVOKE` without `ON DATABASE` | `UserAdmin` on the server | `sa`, or `[Owner]` granted without `ON DATABASE`, which applies to every database |
-| A server plugin's statements that read the state of the whole server | `ServerMonitor` | `sa`, or a role of your own with `SERVER_MONITOR` or `SERVER_OPERATOR`, granted without `ON DATABASE` |
-| A server plugin's statements that change how the server runs | `ServerOperator` | `sa`, or a role of your own with `SERVER_OPERATOR`, granted without `ON DATABASE` |
+| `FROM [Mnemic].[Health]` on a connection bound to no database, and a server plugin's statements that read the state of the whole server | `ServerMonitor` | `sa`, or a role of your own with `SERVER_MONITOR` or `SERVER_OPERATOR`, granted without `ON DATABASE` |
+| `ALTER ENGINE RESUME`, `ALTER ENGINE SET ADMISSION`, `ALTER ENGINE SET SLOWQUERY`, and a server plugin's statements that change how the server runs | `ServerOperator` | `sa`, or a role of your own with `SERVER_OPERATOR`, granted without `ON DATABASE` |
 | `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE`, `BACKUP SERVER`, `APPLY WAL ARCHIVE RETENTION`, `ALTER SERVER ROTATE CERTIFICATE`, `ALTER SERVER HOLD FORMAT LEVEL`, `ALTER SERVER RELEASE FORMAT LEVEL` | `ServerAdmin` | `sa` alone |
 | A user or role statement that gives, changes or takes away `ServerMonitor` or `ServerOperator` ([server permissions](MqlReference/auth-admin.md#server-permissions)) | `ServerAdmin` | `sa` alone |
 

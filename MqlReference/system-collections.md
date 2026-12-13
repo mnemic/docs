@@ -483,7 +483,7 @@ One row for each open client connection, as PostgreSQL's `pg_stat_activity` has.
 | `ConnectedAtUtc` | `DATETIME` | When it connected. |
 | `LastActivityUtc` | `DATETIME` (nullable) | Its last activity. |
 
-A user without `UserAdmin` sees only the sessions of their own user name, and a session before its sign-in is hidden from them.
+A user without `UserAdmin` sees only the sessions of their own user name, and a session before its sign-in is hidden from them. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) sees every session.
 
 ### `[Mnemic].[Transactions]`
 
@@ -623,7 +623,7 @@ The history holds only the read: `ALTER ENGINE SET SLOWQUERY` started before its
 | `Mql` | `STRING` | The statement's text, at most 4,096 characters, with every credential as `'***'`. |
 
 - The history keeps the newest statements up to its capacity, 1,024 unless `ALTER ENGINE SET SLOWQUERY` sets another, and it is empty after the database reopens.
-- A user without `UserAdmin` sees only their own statements, since the text holds its literals, and a statement no user name is recorded for is hidden from them.
+- A user without `UserAdmin`, even one who holds `ServerMonitor`, sees only their own statements, since the text holds its literals, and a statement no user name is recorded for is hidden from them.
 
 ### `[Mnemic].[StatementStats]`
 

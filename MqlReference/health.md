@@ -41,7 +41,7 @@ Returns:
 | `Domain` | `STRING` | The fault domain, in the form `ALTER ENGINE RESUME` takes ([fault domains](#fault-domains)). |
 | `State` | `STRING` | `Degraded` or `Quarantined`. |
 | `Code` | `STRING` | The detector's code, such as [`PAGE_CHECKSUM`](errors.md#page_checksum), as the server's log and the refused statement name it ([engine faults](errors.md#engine-faults)). |
-| `Resumable` | `BOOL` | Whether `ALTER ENGINE RESUME` can clear the fault. `FALSE` for a [fault that requires recovery](#faults-that-require-recovery), which only reopening the database clears. |
+| `Resumable` | `BOOL` | Whether `ALTER ENGINE RESUME` can clear the fault. `FALSE` for a [fault that requires recovery](#faults-that-require-recovery), which only reopening the database clears. A fault of the audit trail that reads `TRUE` is cleared by `sa` alone. |
 | `ReadsAdmitted` | `BOOL` | Whether ordinary reads keep running while the fault stands: `TRUE` for a `Degraded` fault and for a lone [`WAL_FLUSH_FAILED`](#reads-after-a-failed-wal-flush), and `FALSE` for every other quarantined one. The database runs an ordinary read exactly while every row's is `TRUE`. |
 | `Message` | `STRING` | The detector's message, such as the page and byte offset. It is for people: read `Code` in a program. |
 | `FirstObservedAtUtc` | `DATETIME` | When the first fault of the domain was recorded since the database opened. |
@@ -121,7 +121,8 @@ ALTER ENGINE RESUME 'EngineWide';
 ### Rules
 
 - It clears only the refusal. The cause stays: restore a known-good backup before you expect writes to the domain to work, since a detector reports the fault again at its next touch of a damaged page.
-- It runs while the database is quarantined, and needs `ServerAdmin`, which only `sa` holds.
+- It runs while the database is quarantined, and needs `ServerOperator`, which `sa` holds and a role with `SERVER_OPERATOR` granted without `ON DATABASE` gives ([roles and permissions](auth-admin.md#roles-and-permissions)).
+- Only `sa` resumes a fault of the audit trail, whose code starts with `AUDIT_`, such as [`AUDIT_FAILSTOP`](errors.md#audit_failstop), since clearing one runs the database on without its audit trail.
 - On a server-level connection it acts on the server's own database, as `FROM [Mnemic].[Health]` reads it there ([a fault belongs to the engine that owns it](#a-fault-belongs-to-the-engine-that-owns-it)).
 
 ### Errors
@@ -131,7 +132,7 @@ ALTER ENGINE RESUME 'EngineWide';
 | [`INVALID_VALUE`](errors.md#invalid_value) | The domain is not in a form the table above names: `invalid fault domain '<domain>'`. | Copy the domain from `[Mnemic].[Health]`. |
 | [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | No fault is recorded for the domain: `domain 'EngineWide' is not faulted; nothing to clear`. Or its fault requires recovery: `domain '<domain>' requires recovery on reopen`. | Reopen the database for a fault that requires recovery. |
 | [`FAULT_STATE_CHANGED`](errors.md#fault_state_changed) | A detector replaced the fault, or another `ALTER ENGINE RESUME` cleared it, after the statement read it. Nothing was cleared. The class is `Transient`. | Read `[Mnemic].[Health]` again and resume the fault it shows. |
-| [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller is not `sa`. | Run it as `sa`. |
+| [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller does not hold `ServerOperator`. Or the caller is not `sa` and the fault is one of the audit trail: `fault AUDIT_FAILSTOP of domain 'EngineWide' is a fault of the server's audit trail, which only the server's administrator resumes`. | Run it as `sa`, or as a user granted a role with `SERVER_OPERATOR` without `ON DATABASE`. Only `sa` resumes a fault of the audit trail. |
 
 ### Faults that require recovery
 
@@ -160,7 +161,7 @@ Every database has its own health, and so does the server's own database, which 
 - A structural fault in one database quarantines that database alone. Every other database keeps working, and so do `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE` (of the faulted database too), `CREATE USER` and the server's `/health/ready`.
 - A database whose files cannot be opened has no engine to quarantine. Each connection to it, and each `REOPEN DATABASE` of it, fails with the fault's code ([a database that cannot be opened](connecting.md#a-database-that-cannot-be-opened)), and the server's own database records nothing.
 - A statement that fails always answers its client with the fault's class and code, including a failure that surfaces while the session cleans up after text that did not parse.
-- The faults of the server's own database show on a server-level connection, where `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME` act on it, for `sa` only. While it is quarantined, `/health/ready` answers `503` and the statements it serves, `CREATE DATABASE` and `CREATE USER`, are refused ([health and metrics](../operations.md#health-and-metrics)).
+- The faults of the server's own database show on a server-level connection, where `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME` act on it. Reading them needs `ServerMonitor` and resuming them `ServerOperator`, which `sa` holds and only a grant without `ON DATABASE` gives ([roles and permissions](auth-admin.md#roles-and-permissions)). A user other than `sa` reads only `[Mnemic].[Health]` there: a query that also reads another collection, through a subquery or a join, fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege). While it is quarantined, `/health/ready` answers `503` and the statements it serves, `CREATE DATABASE` and `CREATE USER`, are refused ([health and metrics](../operations.md#health-and-metrics)).
 
 ## Faults the engine reports
 
@@ -240,7 +241,7 @@ It answers with the policy in force, such as `Admission updated: maxBytes=268435
 - A percentage may be a fraction, `0.70`, or a percent, `70`: a value above 1 is divided by 100. After the change the three must hold `warn < spill < reject`, each strictly between 0 and 1. `MaxBytes` is a positive whole number, and the three points must fall on different whole bytes of it.
 - On a server, every database shares one budget, so the statement changes it for all of them. The server keeps the policy in its own database and applies it again at its next start.
 - The engine checks the whole new policy and writes it down before it applies it, so a failed or cancelled statement leaves the policy as it was. Two statements that change different keys at once both take effect.
-- It runs outside a transaction or migration, since `ROLLBACK` could not undo it, and needs `ServerAdmin`. A `ReadOnly` database refuses it, and so does a `Draining` one. A `Fenced` one runs it.
+- It runs outside a transaction or migration, since `ROLLBACK` could not undo it, and needs `ServerOperator`. A `ReadOnly` database refuses it, and so does a `Draining` one. A `Fenced` one runs it.
 - `EXPLAIN ANALYZE` shows the reservations a statement made and the policy in force in its `AdmissionDecisions` column, as `reserved=X/max=Y warn=W%/spill=S%/reject=R% crossings=Z`. `crossings` counts every crossing during the statement, including those of statements running beside it.
 
 ### Errors
@@ -282,7 +283,7 @@ It answers with the policy in force, such as `Slow-query policy updated: thresho
 - Every successful statement turns the history on, even with `Threshold = NONE` or a change of `RingCapacity` alone. With `NONE`, the history keeps what it holds, and sessions with their own threshold add to it.
 - A smaller `RingCapacity` keeps the newest statements. The history lives in memory, so it is empty after the database reopens.
 - The database writes the policy down before it applies it, so a failed or cancelled statement leaves it as it was, and the next open applies it again over the host's settings.
-- It acts on the database the connection is bound to. It runs outside a transaction or migration and needs `ServerAdmin`.
+- It acts on the database the connection is bound to. It runs outside a transaction or migration and needs `ServerOperator`, which only a grant without `ON DATABASE` gives.
 - Waiting behind another change of the policy longer than the lock wait allows fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout) and changes nothing.
 
 `[Mnemic].[Capabilities]` shows whether the default records statements as `SlowQueryLog`, and the history's size as `SlowQueryRingCapacity`, zero until the history is on ([system collections](system-collections.md#mnemiccapabilities)). The server's log records each slow statement too, as a warning of the `Mnemic.Mql.SlowQuery` category.

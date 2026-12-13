@@ -199,7 +199,7 @@ Returns:
 ### Rules
 
 - A read of the list sees its own statement, as PostgreSQL's `pg_stat_activity` does.
-- It needs `Read`. A user without `UserAdmin` sees only the statements of their own user name, and a statement no user name is recorded for is hidden from them. `UserAdmin` and `sa` see every statement.
+- It needs `Read`. A user without `UserAdmin` sees only the statements of their own user name, and a statement no user name is recorded for is hidden from them. `UserAdmin` and `sa` see every statement. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) sees every statement too, but `Mql` shows another user's, or one no user name is recorded for, by its kind alone, the words that begin it, such as `FROM` or `INSERT`, and is empty when the server holds only its text.
 - A statement that another runs inside it, such as a trigger's body or the upkeep of a materialized view, is part of it: the list shows only the statement that set it off.
 
 `LIST QUERIES` itself returns every column, so it lists its own statement too:
@@ -235,7 +235,7 @@ Statement cancelled by user 'sa'.
 ### Rules
 
 - Cancelling a statement that has ended, or an id no statement has, does nothing and succeeds.
-- It needs `Read`. A user without `UserAdmin` cancels only statements of their own user name. Another user's statement, and one no user name is recorded for, needs `UserAdmin`.
+- It needs `Read`. A user without `UserAdmin`, even one who holds `ServerMonitor`, cancels only statements of their own user name. Another user's statement, and one no user name is recorded for, needs `UserAdmin`.
 - Cancelling a statement cancels the statements running inside it, such as a trigger's body.
 - An id that is not a GUID does not parse.
 

@@ -378,7 +378,7 @@ Turn on audit to keep a tamper-evident trail of authorization decisions, which t
 |---|---|
 | `DropWrite` (default) | The statement runs, and `mnemic_auth_audit_events_dropped_total` on `/metrics` counts the lost record ([health and metrics](operations.md#health-and-metrics)). |
 | `FailOperation` | The statement is refused, so nothing runs without its record. |
-| `Shutdown` | The statement is refused, and every database the server hosts is quarantined with [`AUDIT_FAILSTOP`](MqlReference/errors.md#engine-faults) ([health](MqlReference/health.md)). |
+| `Shutdown` | The statement is refused, and every database the server hosts is quarantined with [`AUDIT_FAILSTOP`](MqlReference/errors.md#engine-faults), which only `sa` resumes ([health](MqlReference/health.md#alter-engine-resume)). |
 
 A plugin's statement that needs no permission keeps no record, so no failure mode refuses it for its record ([users and roles](MqlReference/auth-admin.md#roles-and-permissions)). A database that `Shutdown` quarantined refuses it as it refuses other statements.
 
