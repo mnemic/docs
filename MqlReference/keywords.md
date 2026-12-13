@@ -107,7 +107,7 @@ Reserved: `LAST`, `PER`, `STARTING`, `TIMEZONE`, `MINUTE`, `HOUR`, `DAY`, `WEEK`
 
 Reserved: `ENABLE`, `DISABLE`
 
-Contextual: `USER`, `USERS`, `ROLE`, `ROLES`, `GRANT`, `GRANTS`, `REVOKE`, `AUDIT`, `PASSWORD`, and the permission names `READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`, `SERVER_MONITOR` and `SERVER_OPERATOR`
+Contextual: `USER`, `USERS`, `ROLE`, `ROLES`, `GRANT`, `GRANTS`, `REVOKE`, `AUDIT`, `PASSWORD`, `PERMISSIONS`, and the permission names `READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`, `SERVER_MONITOR` and `SERVER_OPERATOR`
 
 The authentication plugin's statements read them, not the core lexer, and every server loads that plugin ([users and roles](auth-admin.md)).
 

@@ -31,7 +31,7 @@ A role is a set of permissions. A user holds roles through grants, each on one d
 | `[Admin]` | yes | yes | yes | no | no |
 | `[Owner]` | yes | yes | yes | yes | yes |
 
-The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with any set of the permissions. The permissions are named here as `LIST AUDIT` shows them, and `CREATE ROLE` writes them as `READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`, `SERVER_MONITOR` and `SERVER_OPERATOR`. `LIST ROLES` shows the first five:
+The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with any set of the permissions. The permissions are named here as `LIST AUDIT` shows them, and `CREATE ROLE` writes them as `READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`, `SERVER_MONITOR` and `SERVER_OPERATOR`. `LIST ROLES` shows the first five, and [`LIST SERVER PERMISSIONS`](#list-server-permissions) the last two:
 
 | Permission | The statements it allows |
 |---|---|
@@ -234,7 +234,34 @@ Returns:
 | `IsBuiltIn` | `BOOL` | Whether the role is one of the four built-in roles. |
 | `Read`, `Write`, `Ddl`, `UserAdmin`, `SoftVetoBypass` | `BOOL` | Whether the role holds each permission. |
 
-`LIST ROLES` does not show whether a role carries `ServerMonitor` or `ServerOperator`.
+`LIST ROLES` does not show whether a role carries `ServerMonitor` or `ServerOperator`. `LIST SERVER PERMISSIONS` does.
+
+## LIST SERVER PERMISSIONS
+
+`LIST SERVER PERMISSIONS` lists the roles of your own that carry `ServerMonitor` or `ServerOperator`, one row for each role and each of the two it carries. Here `[Monitoring]` from `CREATE ROLE` above carries one:
+
+```sql
+LIST SERVER PERMISSIONS;
+```
+
+Returns:
+
+| RoleName | Permission |
+|---|---|
+| 'Monitoring' | 'ServerMonitor' |
+
+| Column | Type | Meaning |
+|---|---|---|
+| `RoleName` | `STRING` | The role's name. |
+| `Permission` | `STRING` | `ServerMonitor` or `ServerOperator`, as `LIST AUDIT` names it. |
+
+### Rules
+
+- Rows come ordered by the role's name, compared without regard to case, then by the permission.
+- A role that carries `ServerOperator` holds `ServerMonitor` too. It has a row for `ServerMonitor` only when `CREATE ROLE` or `ALTER ROLE` set `SERVER_MONITOR`.
+- No built-in role carries either, so none has a row. A role that carries neither has none either.
+- It needs `UserAdmin` server-wide, as `LIST ROLES` does. Holding `ServerMonitor` or `ServerOperator` does not let a user run it.
+- `LIST GRANTS` shows who holds each role. A grant without `ON DATABASE` of a role listed here gives the user its server permissions.
 
 ## GRANT
 
