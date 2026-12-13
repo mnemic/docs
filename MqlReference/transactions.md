@@ -360,6 +360,14 @@ The answer to `BEGIN TRANSACTION` carries the transaction's identity, a `GUID` (
 - A trigger, plugin or nested query of a statement that holds the transaction's turn runs in that turn. Work it leaves to run later waits for a turn of its own, and checks first whether the transaction ended.
 - The transaction is committed once its commit reached the write-ahead log. When the creator's `COMMIT` then fails because applying the pages failed, joiners still get the committed outcome, since reopening the database completes the commit: never run that work again as if it rolled back.
 
+## A commit whose outcome is unknown
+
+A commit can fail without the database knowing whether it took effect. A server plugin that takes part in each commit may have failed without refusing it ([`COMMIT_OUTCOME_UNKNOWN`](errors.md#commit_outcome_unknown)), or the log write may have failed after the commit reached it ([`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed)). Committing or rolling back again does not settle it, and neither does running the work again, which may apply it twice.
+
+The error names the transaction whose commit is in doubt: the one `BEGIN TRANSACTION` answered with, or an autocommit statement's own, which its caller sees only here. An in-process caller reads it from the error. Over the protocol, a request that sets flag `0x08` is told it ([unknown commit outcomes](../Protocol/requests.md#unknown-commit-outcomes)).
+
+On a server without a commit participant, the transaction id in an unknown outcome is for correlation and logs. No row carries it. To learn whether the write took effect, check your data by an idempotency key of your own.
+
 ## Common mistakes
 
 <a id="pitfall-cancel-a-migration-with-abort-migration-a-transaction-with-rollback"></a>

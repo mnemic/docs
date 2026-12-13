@@ -36,6 +36,7 @@ Nothing follows the last parameter. A body that breaks any rule of this page is 
 | `0x01` | Total count | The terminal [ResultEnd](#resultend) carries the number of rows the statement returns instead of `-1`. With a page, it is the number of the statement's rows of which the page is part. |
 | `0x02` | Read sources | The [result schema frame](#result-schema-frame) carries the read sources of its columns ([read sources](../MqlReference/read-sources.md)). |
 | `0x04` | Page | The answer carries only rows `[pageOffset, pageOffset + pageLimit)` of the statement's result, and the two page fields follow the flags ([paging](../MqlReference/queries.md#paging-a-statements-result)). |
+| `0x08` | Commit outcome | An [Error](#error) answering the request says whether its failure left a commit of the request in doubt, and names that commit's transaction ([unknown commit outcomes](#unknown-commit-outcomes)). |
 
 Every other bit must be zero. None of the options changes what the statement computes. A request that asks for read sources or a page around a statement that reads no rows, such as a write, DDL, `SUBSCRIBE` or transaction control, is answered with [`User / FEATURE_NOT_SUPPORTED`](../MqlReference/errors.md#feature_not_supported) before the statement runs ([request options](../MqlReference/connecting.md#request-options)).
 
@@ -173,8 +174,20 @@ An Error frame (`0x81`) ends the answer to a request that failed or was refused:
 | 1 | `errorClass` | The error's class ([error classes](#error-classes)). |
 | 1 | `codeLen` | Unsigned 8-bit byte length of `code`, never `0`. |
 | n | `code` | The error's stable code, such as [`UNIQUE_VIOLATION`](../MqlReference/errors.md#unique_violation), strict UTF-8 ([errors](../MqlReference/errors.md#classified-error-surface)). |
+| 1 if the request set `0x08` | `outcome` | `0`: the failure left no commit of the request in doubt. `1`: the commit of the transaction `txId` names may have taken effect. No other value is defined. |
+| 16 if `outcome` = 1 | `txId` | The transaction's identifier as a GUID in RFC 9562 byte order ([GUID](values.md#guid)), as in an [MqlOk](#mqlok), never all zero. |
 
 A client decides what to do from the class and the code, never from the message.
+
+### Unknown commit outcomes
+
+A commit can end without its client learning whether it took effect, as when a server plugin that takes part in each commit failed without refusing it ([`COMMIT_OUTCOME_UNKNOWN`](../MqlReference/errors.md#commit_outcome_unknown)), or when the database's log write failed after the commit reached it ([`WAL_FLUSH_FAILED`](../MqlReference/errors.md#wal_flush_failed)). The class and code say that the outcome is unknown. A request that sets the commit outcome flag `0x08` is also told which transaction it concerns:
+
+- Every Error answering such a request ends with `outcome`, whatever ended the request: a failure of its statement, a refusal over the [pending-request budget](#pending-request-budget), a [cancellation](#cancellation), the session's termination, or a malformed body whose `flags` byte names no undefined bit.
+- `outcome` is `1` when the commit may have taken effect: an autocommit statement's own transaction, the transaction a `COMMIT` ends, or the one an engine statement such as `COMMIT MIGRATION` committed in. A session joined to a transaction whose commit went in doubt is told the joined transaction ([`JOIN TRANSACTION`](../MqlReference/transactions.md#join-transaction)).
+- `outcome` is `0` for every other failure, which left nothing of the request in doubt. A `WAL_FLUSH_FAILED` that refuses a later write while writes are quarantined is one: that write published nothing.
+
+Any statement may set the flag, and it changes no answer but an Error. A request without it is answered as above without the two fields, byte for byte as servers of the 1.0 releases answer it. Those servers do not know the flag, so they answer a request that sets it with [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) and no `outcome`, and one they have not read yet with its own code and no `outcome`, such as a refusal over the pending-request budget or the cancellation of a request its session's end ended before it ran. A client that set the flag therefore accepts an Error that ends after its `code`, whatever the code, as one that names no transaction, and sets the flag only when its application asked for it.
 
 ### Error classes
 

@@ -132,6 +132,21 @@
       }
     },
     {
+      "name": "ExecuteMql asking for its commit outcome",
+      "direction": "client",
+      "opcode": 160,
+      "payload": "060000000825000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a2037290000",
+      "frame": "31000000a0060000000825000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a2037290000",
+      "fields": {
+        "requestId": 6,
+        "flags": 8,
+        "includeTotalCount": false,
+        "readSources": false,
+        "mql": "INSERT INTO [Shop].[Orders] ([Id]: 7)",
+        "parameters": []
+      }
+    },
+    {
       "name": "CancelRequest",
       "direction": "client",
       "opcode": 98,
@@ -386,6 +401,40 @@
         "message": "Another transaction wrote the document first.",
         "errorClass": 2,
         "code": "TX_CONFLICT_FWW"
+      }
+    },
+    {
+      "name": "Error of a missing collection, to a request that asked for its commit outcome",
+      "direction": "server",
+      "opcode": 129,
+      "answers": "ExecuteMql with flag 0x08",
+      "payload": "0e000000002d00436f6c6c656374696f6e20275b53686f705d2e5b4d697373696e675d2720646f6573206e6f742065786973742e0014434f4c4c454354494f4e5f4e4f545f464f554e4400",
+      "frame": "4c000000810e000000002d00436f6c6c656374696f6e20275b53686f705d2e5b4d697373696e675d2720646f6573206e6f742065786973742e0014434f4c4c454354494f4e5f4e4f545f464f554e4400",
+      "fields": {
+        "requestId": 14,
+        "sessionState": 0,
+        "message": "Collection '[Shop].[Missing]' does not exist.",
+        "errorClass": 0,
+        "code": "COLLECTION_NOT_FOUND",
+        "outcome": 0,
+        "txId": null
+      }
+    },
+    {
+      "name": "Error of a commit whose outcome is unknown, to a request that asked for it",
+      "direction": "server",
+      "opcode": 129,
+      "answers": "ExecuteMql with flag 0x08",
+      "payload": "0f00000000590054686520636f6d6d69742773206f7574636f6d65206973206e6f74206b6e6f776e20746f207468697320656e67696e653b206974206973207265736f6c766564207768656e2074686520656e67696e652072656f70656e732e0316434f4d4d49545f4f5554434f4d455f554e4b4e4f574e010193f2a17b5c7d118e2a91b7c4d05f13",
+      "frame": "8a000000810f00000000590054686520636f6d6d69742773206f7574636f6d65206973206e6f74206b6e6f776e20746f207468697320656e67696e653b206974206973207265736f6c766564207768656e2074686520656e67696e652072656f70656e732e0316434f4d4d49545f4f5554434f4d455f554e4b4e4f574e010193f2a17b5c7d118e2a91b7c4d05f13",
+      "fields": {
+        "requestId": 15,
+        "sessionState": 0,
+        "message": "The commit's outcome is not known to this engine; it is resolved when the engine reopens.",
+        "errorClass": 3,
+        "code": "COMMIT_OUTCOME_UNKNOWN",
+        "outcome": 1,
+        "txId": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13"
       }
     },
     {
@@ -745,6 +794,18 @@
       "name": "Error with a trailing byte",
       "opcode": 129,
       "payload": "0c0000000002006e6f00014500"
+    },
+    {
+      "name": "Error to a request that asked for its commit outcome, with an outcome of 2",
+      "opcode": 129,
+      "answers": "ExecuteMql with flag 0x08",
+      "payload": "0f0000000002006e6f0316434f4d4d49545f4f5554434f4d455f554e4b4e4f574e020193f2a17b5c7d118e2a91b7c4d05f13"
+    },
+    {
+      "name": "Error to a request that asked for its commit outcome, with its transaction cut short",
+      "opcode": 129,
+      "answers": "ExecuteMql with flag 0x08",
+      "payload": "0f0000000002006e6f0316434f4d4d49545f4f5554434f4d455f554e4b4e4f574e010193f2a17b5c7d118e2a91b7c4d05f"
     },
     {
       "name": "ChangeNotification whose key tag names no primary-key type",
