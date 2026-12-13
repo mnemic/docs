@@ -43,7 +43,7 @@ Returns:
 | `Code` | `STRING` | The detector's code, such as [`PAGE_CHECKSUM`](errors.md#page_checksum), as the server's log and the refused statement name it ([engine faults](errors.md#engine-faults)). |
 | `Resumable` | `BOOL` | Whether `ALTER ENGINE RESUME` can clear the fault. `FALSE` for a [fault that requires recovery](#faults-that-require-recovery), which only reopening the database clears. A fault of the audit trail that reads `TRUE` is cleared by `sa` alone. |
 | `ReadsAdmitted` | `BOOL` | Whether ordinary reads keep running while the fault stands: `TRUE` for a `Degraded` fault and for a lone [`WAL_FLUSH_FAILED`](#reads-after-a-failed-wal-flush), and `FALSE` for every other quarantined one. The database runs an ordinary read exactly while every row's is `TRUE`. |
-| `Message` | `STRING` | The detector's message, such as the page and byte offset, for `sa` and a holder of `UserAdmin` on the database. A message can carry a value the fault met, so every other user reads the code and the class the [error catalog](system-collections.md#mnemicerrorcatalog) gives it, such as `PAGE_CHECKSUM (StructuralCorruption)`, or the code alone where the catalog has none, as for a plugin's code. It is for people: read `Code` in a program. |
+| `Message` | `STRING` | The detector's message, such as the page and byte offset, for `sa` and a holder of `Read` or `UserAdmin` on the database. A message can carry a value of the database's data, so a holder of `ServerMonitor` without `Read` reads the code and the class the [error catalog](system-collections.md#mnemicerrorcatalog) gives it, such as `PAGE_CHECKSUM (StructuralCorruption)`, or the code alone where the catalog has none, as for a plugin's code. It is for people: read `Code` in a program. |
 | `FirstObservedAtUtc` | `DATETIME` | When the first fault of the domain was recorded since the database opened. |
 | `LastObservedAtUtc` | `DATETIME` | When the latest was recorded. |
 
@@ -97,7 +97,7 @@ BACKUP: Engine is quarantined and requires recovery on reopen; only ordinary rea
 - The message begins with the kind of statement refused, by the MQL words that begin it, such as `INSERT`, `FROM` or `BACKUP`.
 - The message then says what the database still runs.
 - After the dash it names each fault that refuses this statement, oldest first, by its code and its own message. A read names the rows whose `ReadsAdmitted` is `FALSE`, and any other statement every quarantined row. A `Degraded` row is never named.
-- A user without `UserAdmin` on the database reads each fault as its `Message` column shows it to them, by its code and class, such as `FROM: Engine is quarantined; only direct [Mnemic].[Health] queries and recovery controls are allowed — PAGE_CHECKSUM (StructuralCorruption).`
+- A holder of `ServerMonitor` without `Read` on the database reads each fault as its `Message` column shows it to them, by its code and class, such as `FROM: Engine is quarantined; only direct [Mnemic].[Health] queries and recovery controls are allowed — PAGE_CHECKSUM (StructuralCorruption).`
 - `requires recovery on reopen` appears when a fault it names requires recovery, so only reopening the database clears the refusal. Otherwise, resuming the named domains clears it.
 
 ## ALTER ENGINE RESUME
