@@ -137,7 +137,7 @@ ALTER ENGINE RESUME 'EngineWide';
 
 ### Faults that require recovery
 
-`ALTER ENGINE RESUME` refuses these codes, and their rows read `Resumable = FALSE`. Each says that the database running now may disagree with what is on disk, so only the recovery that reopening the database runs can clear it:
+`ALTER ENGINE RESUME` refuses these codes, and their rows read `Resumable = FALSE`. Each says that the database running now may disagree with what is on disk, or the audit trail with its anchor, so only the recovery that reopening the database runs can clear it:
 
 | Code | What happened |
 |---|---|
@@ -152,6 +152,7 @@ ALTER ENGINE RESUME 'EngineWide';
 | [`PLUGIN_RECOVERY_REQUIRED`](errors.md#plugin_recovery_required) | A plugin's derived state, such as a vector index, cannot prove that it covers every commit. The next open rebuilds it from its source. |
 | [`COMMIT_OUTCOME_UNKNOWN`](errors.md#commit_outcome_unknown) | A server plugin that takes part in each commit may disagree with the database on whether a commit happened, so commits are halted until the database reopens and its recovery decides it. Reads go on. |
 | [`COMMIT_PARTICIPANT_CONTRACT`](errors.md#commit_participant_contract) | A statement succeeded after a commit of its was written, but the statement never reached the server plugin that takes part in each commit, so the plugin may lack a change the database holds. Commits are halted until the database reopens. Reads go on. |
+| [`AUDIT_ANCHOR_FAILSTOP`](errors.md#audit_anchor_failstop) | A change of the external audit anchor did not reach both of its records, so the audit trail may have forked. The reconciliation of the server's next start settles it. |
 
 Reopen the database: on a server, [`REOPEN DATABASE`](databases.md#reopening-a-database) from a server-level connection reopens a database, which ends the sessions connected to it. The server's own database is no database `REOPEN DATABASE` can name, so a fault of it that requires recovery needs a server restart. A server plugin may instead reopen it in process, which ends every session that sent a connect before it, as a restart ends them.
 
