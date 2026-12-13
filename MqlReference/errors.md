@@ -1093,11 +1093,19 @@ To fix it, restore the audit trail's storage, then run the statement again. Retr
 
 ### `AUTHORIZATION_STATE_UNKNOWN`
 
-Message: `Statement refused: the outcome of a change to the authorization state is not known until the master database reopens, which a restart of the server does.`, or for a sign-in `Authentication is unavailable: …`.
+Message: `Statement refused: the outcome of a change to the authorization state is not known until the master database reopens, which a restart of the server does.`, or for a sign-in `Authentication is unavailable: …`, and for a server plugin's question about what a user holds `Authorization is unavailable: …`.
 
 A change of the server's users, roles or grants failed, and whether it committed is known only once the server's own database reopens and its recovery runs, as after the write fault [`WAL_FLUSH_FAILED`](#wal_flush_failed). Until then the server refuses every sign-in and every statement of a session but `sa`'s, since it cannot tell what each session may do. Sessions of `sa` keep working, and so does a statement a server plugin adds that needs no permission ([troubleshooting](../troubleshooting.md#sign-ins-and-statements-fail-with-authorization_state_unknown)).
 
 To fix it, restart the server once the fault beneath is corrected, then sign in and run the statement again. Retryable. No SQLSTATE analogue.
+
+### `AUTHORIZATION_UNAVAILABLE`
+
+Message: `Authorization is unavailable: no server run serves the server's users, roles and grants, as while its plugins start and once it stopped.`
+
+A server plugin asked whether a user holds a server permission, `ServerMonitor` or `ServerOperator`, while the server could not tell: while its plugins start, before it serves, or once it stopped. Only a server plugin meets it.
+
+To fix it, ask again once the server runs. Retryable. No SQLSTATE analogue.
 
 ### `CASCADE_PLAN_STALE`
 

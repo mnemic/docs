@@ -111,7 +111,7 @@ ALTER USER [bob] ENABLE;
 
 ### Rules
 
-- `DISABLE` refuses the user's next sign-in with the same `Authentication failed.` that a wrong password gets, so a refusal never tells a disabled user from an unknown one. Sessions already signed in keep running. `ENABLE` lets the user sign in again, with every grant kept.
+- `DISABLE` refuses the user's next sign-in with the same `Authentication failed.` that a wrong password gets, so a refusal never tells a disabled user from an unknown one. A session the user signed in before stays open, but from its next statement it holds no permission, as a session of a dropped user does. `ENABLE` lets the user sign in again, with every grant kept, and gives an open session its grants back at its next statement.
 - `WITH PASSWORD` takes a literal or a parameter, as `CREATE USER` does.
 - `sa` cannot be disabled.
 - Only `sa` alters a user who holds `ServerMonitor` or `ServerOperator` through a grant ([server permissions](#server-permissions)).
@@ -415,7 +415,7 @@ The statements that change users, roles or grants each commit on their own, and 
 
 - **Granting `[Writer]` and expecting migrations to run.** Migrations need `Ddl`, which `[Admin]` and `[Owner]` hold. Grant `[Admin]` to the user that runs migrations and `[Writer]` to the application ([create an application user](../operations.md#create-an-application-user)).
 - **Granting before the database exists.** `GRANT … ON DATABASE` of a missing database fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). Create the database first, and grant again after a drop and re-create.
-- **Expecting `DISABLE` to end sessions.** It refuses the user's next sign-in only. Sessions already signed in keep running until they close.
+- **Expecting `DISABLE` to end sessions.** It refuses the user's next sign-in, and a session already signed in fails its next statement with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege), but stays open until it closes.
 - **Writing a password into a script.** A literal password is masked in what the server prints, but it is in your script. Bind it as a parameter.
 
 ## See also
