@@ -26,7 +26,7 @@ The server remembers the configured root password it last applied. A password se
 
 Authentication is always enabled. The server limits failed sign-ins per source address and per source address and user name, and bounds the password hashing it runs at once across the process. Only a failed verification counts against a limit, so correct credentials are never refused for how many arrive at once ([users and grants](MqlReference/auth-admin.md#roles-and-per-database-authorization)). Authentication records must use the exact current v1 shape. A successful login may raise an outdated password work factor, which is security maintenance inside that shape, not a change of format.
 
-A change of users, roles or grants whose outcome only a restart's recovery can tell fails closed: until the server restarts, it refuses every sign-in and every statement of a session but `sa`'s with [`AUTHORIZATION_STATE_UNKNOWN`](MqlReference/errors.md#authorization_state_unknown).
+A change of users, roles or grants whose outcome only a restart's recovery can tell fails closed: until the server restarts, it refuses every sign-in, and every statement of a session but `sa`'s, with [`AUTHORIZATION_STATE_UNKNOWN`](MqlReference/errors.md#authorization_state_unknown). A statement a server plugin adds that needs no permission still runs.
 
 ## Secrets in files
 
@@ -372,13 +372,15 @@ Turn on audit to keep a tamper-evident trail of authorization decisions, which t
 |---|---|
 | `off` (default) | None. |
 | `DenialsOnly` | Every refused statement. |
-| `AllowsAndDenials` | Every statement the server authorized or refused. |
+| `AllowsAndDenials` | Every statement the server authorized or refused, except a plugin's statement that needs no permission. |
 
 | `MNEMIC_AUDIT_FAILURE_MODE` | When a decision's record cannot be kept |
 |---|---|
 | `DropWrite` (default) | The statement runs, and `mnemic_auth_audit_events_dropped_total` on `/metrics` counts the lost record ([health and metrics](operations.md#health-and-metrics)). |
 | `FailOperation` | The statement is refused, so nothing runs without its record. |
 | `Shutdown` | The statement is refused, and every database the server hosts is quarantined with [`AUDIT_FAILSTOP`](MqlReference/errors.md#engine-faults) ([health](MqlReference/health.md)). |
+
+A plugin's statement that needs no permission keeps no record, so no failure mode refuses it for its record ([users and roles](MqlReference/auth-admin.md#roles-and-permissions)). A database that `Shutdown` quarantined refuses it as it refuses other statements.
 
 - A mode other than `off` needs `MNEMIC_AUDIT_ANCHOR_FILE`, `MNEMIC_AUDIT_ANCHOR_KEY_FILE` and `MNEMIC_AUDIT_BINDING_ID`. Without one of them startup fails with exit code `2`, such as `Invalid server configuration: MNEMIC_AUDIT_MODE turns audit on, which needs MNEMIC_AUDIT_ANCHOR_FILE, MNEMIC_AUDIT_ANCHOR_KEY_FILE and MNEMIC_AUDIT_BINDING_ID; MNEMIC_AUDIT_ANCHOR_FILE is not set.`
 - The anchor file's path is absolute. Its directory must exist, and the server's user must be able to create the anchor in it. The server creates the file on its first start with audit on, while the trail holds no rows, and appends to it as it records decisions.

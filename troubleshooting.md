@@ -94,7 +94,7 @@ A connect fails with `INSUFFICIENT_PRIVILEGE` too when a user other than `sa` na
 
 ### Sign-ins and statements fail with `AUTHORIZATION_STATE_UNKNOWN`
 
-A change of the users, roles or grants failed in a way only the recovery of the server's own database settles, such as a write fault of that database while the change committed ([`WAL_FLUSH_FAILED`](#writes-return-wal_flush_failed)). Until then the server cannot tell what each session may do. It refuses every sign-in, and every statement of a session other than `sa`'s, with [`AUTHORIZATION_STATE_UNKNOWN`](MqlReference/errors.md#authorization_state_unknown), class `Transient`, and logs a warning under that code that begins `The authorization state is unknown`. Sessions of `sa` that are open keep working.
+A change of the users, roles or grants failed in a way only the recovery of the server's own database settles, such as a write fault of that database while the change committed ([`WAL_FLUSH_FAILED`](#writes-return-wal_flush_failed)). Until then the server cannot tell what each session may do. It refuses every sign-in, and every statement of a session other than `sa`'s, with [`AUTHORIZATION_STATE_UNKNOWN`](MqlReference/errors.md#authorization_state_unknown), class `Transient`, and logs a warning under that code that begins `The authorization state is unknown`. Sessions of `sa` that are open keep working. So does a statement a server plugin adds that needs no permission ([users and roles](MqlReference/auth-admin.md#roles-and-permissions)).
 
 1. Keep an open `sa` session if there is one: no new sign-in succeeds, including `sa`'s.
 2. Correct the fault the server logged before the warning.
@@ -285,7 +285,7 @@ A write of the WAL to disk failed after the server accepted a commit ([engine fa
 
 1. Stop writes, and keep the storage error and the database's files.
 2. Correct the disk or permission fault underneath.
-3. Reopen the database, so recovery verifies what reached the disk: `REOPEN DATABASE [name]` reopens a user database. A fault of the server's own database withdraws readiness, and needs a server restart, since `REOPEN DATABASE` cannot name it ([health](MqlReference/health.md#a-fault-belongs-to-the-engine-that-owns-it)). When the fault failed a change of the users, roles or grants, only `sa`'s open sessions work until then ([`AUTHORIZATION_STATE_UNKNOWN`](#sign-ins-and-statements-fail-with-authorization_state_unknown)).
+3. Reopen the database, so recovery verifies what reached the disk: `REOPEN DATABASE [name]` reopens a user database. A fault of the server's own database withdraws readiness, and needs a server restart, since `REOPEN DATABASE` cannot name it ([health](MqlReference/health.md#a-fault-belongs-to-the-engine-that-owns-it)). When the fault failed a change of the users, roles or grants, only `sa`'s open sessions work until then, and other sessions run only a statement a server plugin adds that needs no permission ([`AUTHORIZATION_STATE_UNKNOWN`](#sign-ins-and-statements-fail-with-authorization_state_unknown)).
 
 Do not resume writes merely because the storage device appears writable again.
 

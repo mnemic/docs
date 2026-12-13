@@ -50,6 +50,7 @@ The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with
 - `sa` is the built-in superuser. It signs in with the password the server starts with, `MNEMIC_ROOT_PASSWORD` or `MNEMIC_ROOT_PASSWORD_FILE` ([credentials](../security.md#credentials)), and may run every statement.
 - A grant on a database is bound to the database, not to its name: [`DROP DATABASE`](databases.md#drop-database) revokes it, and a database created again under the name starts with no grants.
 - A change of grants or roles applies to a connected session at its next statement, with no reconnect.
+- A statement a server plugin adds may need no permission. Any signed-in user may run it on any connection, whatever the user's grants. The server runs it only when the plugin declares that it makes no lasting change, and the plugin answers for what it shows.
 
 ## CREATE USER
 
@@ -302,8 +303,9 @@ Returns:
 
 ### Rules
 
-- The server records decisions only while audit is on, which the standalone server's `MNEMIC_AUDIT_MODE` turns on ([audit](../security.md#audit)). `DenialsOnly` records every refusal, and `AllowsAndDenials` adds every statement the server allowed.
+- The server records decisions only while audit is on, which the standalone server's `MNEMIC_AUDIT_MODE` turns on ([audit](../security.md#audit)). `DenialsOnly` records every refusal, and `AllowsAndDenials` adds every statement the server allowed, except a plugin's statement that needs no permission.
 - A statement that ran shows in a `LIST AUDIT` run right after it. Its record is missing only when the server could not keep it and `MNEMIC_AUDIT_FAILURE_MODE` is `DropWrite`, which counts the lost record on `/metrics`. `FailOperation` and `Shutdown` refuse the statement rather than run it without its record, and `Shutdown` also quarantines every database with [`AUDIT_FAILSTOP`](errors.md#audit_failstop).
+- A plugin's statement that needs no permission keeps no record and is counted on `/metrics` instead, so `FailOperation` runs it while records cannot be kept. A database that `Shutdown` quarantined refuses it, as it refuses every statement but its health read and recovery controls.
 - The server deletes rows older than `MNEMIC_AUDIT_RETENTION`, 90 days by default, in an hourly pass.
 - Audit on needs an anchor file outside the data volume, its key and a binding id: `MNEMIC_AUDIT_ANCHOR_FILE`, `MNEMIC_AUDIT_ANCHOR_KEY_FILE` and `MNEMIC_AUDIT_BINDING_ID` ([audit settings](../configuration.md#audit)). At each start the server checks the trail against the anchor and refuses a trail that was rolled back or moved ahead of it. A trail that holds rows beside an anchor that holds none refuses the start with [`AUDIT_ANCHOR_MISSING`](errors.md#audit_anchor_missing), since whoever removed the anchor could have rolled the trail back. Put the anchor back, or start once with `MNEMIC_AUDIT_ANCHOR_REPROVISION=true`, which makes a new anchor at the trail's head and records that it did.
 - A restore of the server's identity rolls the trail back to its backup, which the anchor accepts and records ([RESTORE SERVER](maintenance.md#restore-server--verify)).
