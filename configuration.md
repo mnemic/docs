@@ -206,6 +206,21 @@ Memory environment:
   MNEMIC_SNAPSHOT_HISTORY_BYTES
                              History budget all databases share (default: automatic)
 
+Lock and commit environment (the last two apply to a plugin that takes part in commits):
+  MNEMIC_LOCK_TIMEOUT        Longest wait for a lock (default: 30s)
+  MNEMIC_MIGRATION_DRAIN_TIMEOUT
+                             Longest wait of a schema change for admitted statements
+                             (default: 30s)
+  MNEMIC_LOCK_FREE_READS=true|false
+                             Reads latch pages instead of locking collections
+                             (default: false)
+  MNEMIC_COMMIT_PARTICIPANT_DEADLINE
+                             Longest wait for the plugin's answer to a commit, at most
+                             half of each wait above (default: 15s, or less)
+  MNEMIC_MAX_COMMIT_CHANGESET_BYTES
+                             Bytes of changes one commit may hand the plugin
+                             (default: 268435456)
+
 Statistics environment:
   MNEMIC_STATEMENT_STATS_CAPACITY
                              Statement shapes [Mnemic].[StatementStats] keeps in each
@@ -401,6 +416,20 @@ A plugin you list in `MNEMIC_TRUSTED_SESSION_PLUGINS` carries a session to the s
 | `MNEMIC_SNAPSHOT_HISTORY_BYTES` | 2 GiB or a tenth of the memory available to the process, whichever is less | The bytes of document history that open snapshots retain, a positive 64-bit integer: one budget every database of the server shares. A commit that would cross it ends the oldest open snapshots, whose next read fails with [`SNAPSHOT_TOO_OLD`](MqlReference/errors.md#snapshot_too_old). |
 | `MNEMIC_STATEMENT_STATS_CAPACITY` | None | How many statement shapes [`[Mnemic].[StatementStats]`](MqlReference/system-collections.md#mnemicstatementstats) keeps in each database, a positive 32-bit integer. Unset, the collection stays empty. Each shape costs about 1.5 KiB and its text. |
 
+### Locks and commits
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `MNEMIC_LOCK_TIMEOUT` | `30s` | A [duration](#durations), at most `2147483647ms`: how long an operation waits for a lock before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
+| `MNEMIC_MIGRATION_DRAIN_TIMEOUT` | `30s` | A duration, at most `2147483647ms`: how long a migration, or another catalog change, waits for the statements already admitted to finish before it fails with `LOCK_TIMEOUT`. |
+| `MNEMIC_LOCK_FREE_READS` | `false` | `true` makes a read latch each page while it reads it instead of locking its collection against commits, so the commits of a collection written often wait only for the reads of the pages they replace. |
+| `MNEMIC_COMMIT_PARTICIPANT_DEADLINE` | `15s`, or half of the shorter of the two waits above when that is less | A duration from `1s` to `10m`: how long a plugin that takes part in each commit of a database may take to answer for one commit. A commit it has not answered by then fails with [`COMMIT_OUTCOME_UNKNOWN`](MqlReference/errors.md#commit_outcome_unknown). |
+| `MNEMIC_MAX_COMMIT_CHANGESET_BYTES` | `268435456` (256 MiB) | The bytes of changes one commit may hand a plugin that takes part in each commit, a positive 64-bit integer. Each changed row counts its key, its values before and after the change, the `CreatedBy` attribution of each, and 256 bytes more, a row a statement derives, such as a view's, as much as a row a write changes; statement text counts nothing. A write that would take its transaction past it fails with [`COMMIT_CHANGESET_TOO_LARGE`](MqlReference/errors.md#commit_changeset_too_large). |
+
+The deadline is at most half of `MNEMIC_LOCK_TIMEOUT` and of `MNEMIC_MIGRATION_DRAIN_TIMEOUT`, so a wait queued behind the plugin keeps half its time. A longer one stops the start with exit code `2` before any database opens, naming the deadline's variable and the variable of each wait it is longer than half of, with that wait's value.
+
+The deadline and the change-set limit apply only to a database a plugin takes part in the commits of, which none of the plugins the image ships does. The server checks them all the same.
+
 ### Data directory, plugins and log
 
 | Variable | Default | What it sets |
@@ -473,6 +502,7 @@ MNEMIC_AUDIT_RETENTION=720h
 - A sign, a fraction, a space and any other unit are refused, so write `1500ms` for `1.5s` and `36h` for a day and a half.
 - Zero is refused, so no duration turns a setting off.
 - `MNEMIC_STATEMENT_TIMEOUT`, `MNEMIC_WAL_ARCHIVE_INTERVAL` and `MNEMIC_STOP_PREPARATION_TIMEOUT` are at most `4294967294ms` (about 49.7 days), the longest timer the server sets.
+- `MNEMIC_LOCK_TIMEOUT` and `MNEMIC_MIGRATION_DRAIN_TIMEOUT` are at most `2147483647ms` (about 24.9 days), and `MNEMIC_COMMIT_PARTICIPANT_DEADLINE` lies between `1s` and `10m`.
 - `MNEMIC_STOP_PREPARATION_TIMEOUT` has no off state: a server whose plugins do not prepare for a stop does not wait.
 
 Two of the settings are off while their variable is unset, and two are always on:
@@ -621,14 +651,14 @@ The snapshot history budget, `MNEMIC_SNAPSHOT_HISTORY_BYTES`, is one budget for 
 
 ### Limits and background work
 
-These limits bound what a statement holds and waits for, and how often expired rows are deleted. Every database of the standalone server runs with them, and no setting changes them:
+These limits bound what a statement holds and waits for, and how often expired rows are deleted. Every database of the standalone server runs with them. The lock wait and the migration drain are [settings](#locks-and-commits), and no setting changes the others:
 
 | Limit | Value | What it bounds |
 |---|---|---|
 | In-memory query state, `MaxInMemoryStreamingState` in [`[Mnemic].[Capabilities]`](MqlReference/system-collections.md#mnemiccapabilities) | 64 MiB | The query state a statement keeps in memory before it spills or is refused, such as a hash join's build side, a window's partition or a covered range's candidates. A covered range past it fails with [`COVERED_STATE_LIMIT`](MqlReference/errors.md#covered_state_limit). An online index build that tracks more changes fails with [`ONLINE_BUILD_CAPACITY_EXCEEDED`](MqlReference/errors.md#online_build_capacity_exceeded). |
 | Expiry sweep | 1 s | How often the engine deletes the rows an expiry index has expired. |
-| Lock wait | 30,000 ms | How long an operation waits for a lock before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
-| Migration drain | 30,000 ms | How long a migration, or another catalog change, waits for the statements already admitted to finish before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
+| Lock wait | 30,000 ms, or `MNEMIC_LOCK_TIMEOUT` | How long an operation waits for a lock before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
+| Migration drain | 30,000 ms, or `MNEMIC_MIGRATION_DRAIN_TIMEOUT` | How long a migration, or another catalog change, waits for the statements already admitted to finish before it fails with [`LOCK_TIMEOUT`](MqlReference/errors.md#lock_timeout). |
 
 ### Vector-index cache
 

@@ -1183,7 +1183,7 @@ To fix it, run the statement again. Retryable. SQLSTATE `40001`.
 
 Message: `Bounded wait on lock '<lock>' exceeded <n> ms — caller should back off and retry.`
 
-An operation waited for a lock longer than its bound, 30 seconds by default, such as a write behind a schema change or a migration behind running statements. The message names the lock and how long the wait took.
+An operation waited for a lock longer than its bound, 30 seconds by default, such as a write behind a schema change or a migration behind running statements. `MNEMIC_LOCK_TIMEOUT` sets the bound of a lock, and `MNEMIC_MIGRATION_DRAIN_TIMEOUT` that of a migration's wait for running statements ([locks and commits](../configuration.md#locks-and-commits)). The message names the lock and how long the wait took.
 
 To fix it, run it again, and keep transactions and migrations short ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `55P03`.
 
@@ -1331,9 +1331,9 @@ To fix it, run the statement again when the load drops, or give each database a 
 
 Message: `The transaction's row changes need <n> bytes, more than the <n> bytes one commit may carry, so the write failed and nothing was committed. Split the work into smaller transactions.`
 
-A server plugin takes part in each commit of the database, and a write would take the rows its transaction changed past what one commit may hand it: 256 MiB, counting each changed row's key and row images plus 256 bytes for the row itself, so a statement that changes many small rows, such as a large `DELETE`, can meet the limit too. The write fails before the commit. Outside a transaction, the statement writes nothing. Inside one, the transaction becomes abort-only, and only a rollback ends it ([transactions](transactions.md)).
+A server plugin takes part in each commit of the database, and a write would take the rows its transaction changed past what one commit may hand it. That is 256 MiB unless [`MNEMIC_MAX_COMMIT_CHANGESET_BYTES`](../configuration.md#locks-and-commits) sets another. Each changed row, including a row a statement derives, such as a view's, counts its key, its row images before and after the change and the `CreatedBy` attribution of each, plus 256 bytes for the row itself. So a statement that changes many small rows, such as a large `DELETE`, can meet the limit too. The write fails before the commit. Outside a transaction, the statement writes nothing. Inside one, the transaction becomes abort-only, and only a rollback ends it ([transactions](transactions.md)).
 
-To fix it, split the work into smaller transactions, such as a large `UPDATE` or `DELETE` into ranges of keys. The limit is one no setting of the server changes. Retryable by its class, but running the same transaction again meets the same limit. SQLSTATE `54000`.
+To fix it, split the work into smaller transactions, such as a large `UPDATE` or `DELETE` into ranges of keys. Retryable by its class, but running the same transaction again meets the same limit. SQLSTATE `54000`.
 
 ### `COVERED_STATE_LIMIT`
 
@@ -1407,7 +1407,7 @@ To fix it, run the statement again if you still want it, with a longer timeout i
 
 Message: `The commit's outcome is not known to this engine; it is resolved when the engine reopens.`
 
-The database does not know whether your commit happened. A server plugin takes part in each commit of the database, and it failed without refusing your commit, did not answer within its deadline or before the database finished closing, or accepted the commit and the database then failed before writing it. Unlike other `Cancellation` errors, nothing is rolled back: the database wrote nothing of the commit, but the plugin may have acted on it. Committing or rolling back the transaction again returns the same error. A session joined to the transaction is told the outcome is unknown, never that it was rolled back ([`JOIN TRANSACTION`](transactions.md#join-transaction)).
+The database does not know whether your commit happened. A server plugin takes part in each commit of the database, and it failed without refusing your commit, did not answer within its deadline ([`MNEMIC_COMMIT_PARTICIPANT_DEADLINE`](../configuration.md#locks-and-commits)) or before the database finished closing, or accepted the commit and the database then failed before writing it. Unlike other `Cancellation` errors, nothing is rolled back: the database wrote nothing of the commit, but the plugin may have acted on it. Committing or rolling back the transaction again returns the same error. A session joined to the transaction is told the outcome is unknown, never that it was rolled back ([`JOIN TRANSACTION`](transactions.md#join-transaction)).
 
 The database then stops accepting commits ([`COMMITS_HALTED`](#commits_halted)), and `[Mnemic].[Health]` shows a `Degraded` row with this code that only reopening the database clears ([faults the engine reports](health.md#faults-the-engine-reports)). Reads go on.
 
