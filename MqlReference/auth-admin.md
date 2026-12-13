@@ -234,7 +234,7 @@ Returns:
 | `IsBuiltIn` | `BOOL` | Whether the role is one of the four built-in roles. |
 | `Read`, `Write`, `Ddl`, `UserAdmin`, `SoftVetoBypass` | `BOOL` | Whether the role holds each permission. |
 
-`LIST ROLES` does not show whether a role carries `ServerMonitor` or `ServerOperator`. `LIST SERVER PERMISSIONS` does.
+`LIST ROLES` does not show whether a role carries `ServerMonitor` or `ServerOperator`. `LIST SERVER PERMISSIONS` does. Both read the stored roles, so they always agree.
 
 ## LIST SERVER PERMISSIONS
 
