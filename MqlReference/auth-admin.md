@@ -16,7 +16,7 @@ Returns:
 |---|---|---|---|
 | 'alice' | 'Writer' | 'shop' | <instant> |
 
-Every statement on this page needs `UserAdmin`. A statement with an `ON DATABASE` scope needs it on that database, which a grant of `[Owner]` there gives. Every other statement needs it server-wide, which `sa` and a server-wide grant of `[Owner]` give.
+Every statement on this page needs `UserAdmin`. A statement with an `ON DATABASE` scope needs it on that database, which a grant of `[Owner]` there gives. Every other statement needs it server-wide, which `sa` and a server-wide grant of `[Owner]` give. A statement that gives, changes or takes away a server permission needs `ServerAdmin`, which only `sa` holds ([server permissions](#server-permissions)).
 
 ## Roles and permissions
 
@@ -38,14 +38,14 @@ The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with
 | `Read` | Every statement that only reads: queries, `EXPLAIN`, `DESCRIBE`, `LIST DATABASE`, `LIST PLUGINS`, `COMPLETE` and `VALIDATE`. Also `SUBSCRIBE` and `UNSUBSCRIBE`, `SET`, `SHOW`, `SET STATEMENT TIMEOUT`, `LIST QUERIES` and `CANCEL QUERY`, and transaction control: `BEGIN TRANSACTION`, `JOIN TRANSACTION`, `COMMIT` and `ROLLBACK`. |
 | `Write` | `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION`. |
 | `Ddl` | Every `CREATE`, `ALTER` and `DROP` of a collection, index, enum, type, view, materialized view, trigger, diagram or statistics, `REFRESH MATERIALIZED VIEW`, migrations and `SET CREATEDBY`, and the maintenance statements `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `ANALYZE`. |
-| `UserAdmin` | Every statement on this page, including `LIST AUDIT`. |
+| `UserAdmin` | Every statement on this page, including `LIST AUDIT`, but those that give, change or take away a server permission. |
 | `SoftVetoBypass` | A statement that a plugin objects to only with an advisory objection, which would otherwise fail with [`PLUGIN_VETO`](errors.md#plugin_veto). A plugin's normal and critical objections apply to every user. |
 | `ServerMonitor` | A server plugin's statements that read the state of the whole server. |
 | `ServerOperator` | A server plugin's statements that change how the server runs, but not its data, its users or what it trusts. It includes `ServerMonitor`. |
 
 `ServerMonitor` and `ServerOperator` act on the whole server, so only a grant without `ON DATABASE` gives them, on every connection. No built-in role carries either, and `sa` holds both. A grant on a database of a role that carries one, and a change that gives one to a role with a grant on a database, fail with [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation). While the [write format ceiling](maintenance.md#write-format-ceiling) is held at level `1`, no role takes either, since 1.0 refuses to start on a data directory where a role carries one ([roll back](../upgrade.md#roll-back)).
 
-`ServerAdmin` is no permission a role can hold: only `sa` holds it, and no grant gives it. It is needed by the statements that act on the server, or that replace or remove a database's recovery history: `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE` and `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, the `ALTER ENGINE` statements, and the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`. The [write format ceiling](maintenance.md#write-format-ceiling) statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` need it too.
+`ServerAdmin` is no permission a role can hold: only `sa` holds it, and no grant gives it. It is needed by the statements that give, change or take away a server permission. It is also needed by the statements that act on the server, or that replace or remove a database's recovery history: `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, every `RESTORE` and `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, the `ALTER ENGINE` statements, and the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`. The [write format ceiling](maintenance.md#write-format-ceiling) statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` need it too.
 
 ### Rules
 
@@ -55,6 +55,18 @@ The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with
 - A grant on a database is bound to the database, not to its name: [`DROP DATABASE`](databases.md#drop-database) revokes it, and a database created again under the name starts with no grants.
 - A change of grants or roles applies to a connected session at its next statement, with no reconnect.
 - A statement a server plugin adds may need no permission. Any signed-in user may run it on any connection, whatever the user's grants. The server runs it only when the plugin declares that it makes no lasting change, and the plugin answers for what it shows.
+
+### Server permissions
+
+Only `sa` gives, changes or takes away a server permission. These statements need `ServerAdmin`:
+
+- `CREATE ROLE` that sets `SERVER_MONITOR` or `SERVER_OPERATOR` to `TRUE`, and `ALTER ROLE` that names either key.
+- `ALTER ROLE`, `DROP ROLE`, `GRANT` and `REVOKE` of a role that carries `ServerMonitor` or `ServerOperator`.
+- `ALTER USER` and `DROP USER` of a user who holds either through a grant.
+
+From any other user, including a server-wide `[Owner]`, such a statement fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) before it runs, and the audit records `ServerAdmin denied`. A database's `[Owner]` who grants such a role on their database gets this error too, not `INVALID_GRANT_OPERATION`. Every other statement on this page still needs only `UserAdmin`, so an `[Owner]` keeps managing the other users and roles. A statement that names a role or user that does not exist fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), as for any user administrator.
+
+The statement checks again as it runs. If `sa` gives the user or the role a server permission after the statement was authorized, it fails with the same error and changes nothing, and the audit keeps the `UserAdmin granted` it recorded first.
 
 ## CREATE USER
 
@@ -100,6 +112,7 @@ ALTER USER [bob] ENABLE;
 - `DISABLE` refuses the user's next sign-in with the same `Authentication failed.` that a wrong password gets, so a refusal never tells a disabled user from an unknown one. Sessions already signed in keep running. `ENABLE` lets the user sign in again, with every grant kept.
 - `WITH PASSWORD` takes a literal or a parameter, as `CREATE USER` does.
 - `sa` cannot be disabled.
+- Only `sa` alters a user who holds `ServerMonitor` or `ServerOperator` through a grant ([server permissions](#server-permissions)).
 - Only `sa` changes `sa`'s password: `ALTER USER [sa] WITH PASSWORD '…'` from any other user, including a server-wide `[Owner]`, fails with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) (`Permission denied.`), since `[Owner]` ranks below `sa`.
 - A password `sa` sets this way lasts across restarts. The password the server starts with replaces it only at a start where that password has changed since the last start, which is how you recover a lost `sa` password.
 
@@ -115,7 +128,7 @@ DROP USER <user>
 DROP USER [bob];
 ```
 
-`sa` cannot be dropped.
+`sa` cannot be dropped. Only `sa` drops a user who holds `ServerMonitor` or `ServerOperator` through a grant ([server permissions](#server-permissions)).
 
 ## LIST USERS
 
@@ -162,6 +175,7 @@ CREATE ROLE [Monitoring] WITH (SERVER_MONITOR: TRUE);
 - The built-in role names `Reader`, `Writer`, `Admin` and `Owner` fail with [`RESERVED_NAME`](errors.md#reserved_name), and a name a role has already, compared without regard to case, with [`DUPLICATE_NAME`](errors.md#duplicate_name).
 - `[BreakGlass]` above holds only `SoftVetoBypass`: an operator who may override advisory objections and nothing else.
 - `[Monitoring]` above holds only `ServerMonitor`, which it gives through a grant without `ON DATABASE` ([roles and permissions](#roles-and-permissions)).
+- Only `sa` creates a role with `SERVER_MONITOR` or `SERVER_OPERATOR` set to `TRUE` ([server permissions](#server-permissions)). Both keys set to `FALSE` need only `UserAdmin`.
 - A role with `SERVER_MONITOR` or `SERVER_OPERATOR` set fails with [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) while the write format ceiling is held at level `1`.
 
 ## ALTER ROLE
@@ -178,6 +192,8 @@ ALTER ROLE [Auditor] WITH (DDL: TRUE);
 
 Every permission the list does not name keeps its value. The list names at least one permission, each once. The role keeps its name and its grants, and sessions that hold it see the change at their next statement. A built-in role fails with [`RESERVED_NAME`](errors.md#reserved_name), and a role that does not exist with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
 
+Only `sa` alters a role that carries `ServerMonitor` or `ServerOperator`, and only `sa` runs an `ALTER ROLE` whose list names `SERVER_MONITOR` or `SERVER_OPERATOR` ([server permissions](#server-permissions)).
+
 A change after which the role carries `ServerMonitor` or `ServerOperator` fails with [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation) while a grant gives the role on a database. Revoke those grants first. While the write format ceiling is held at level `1`, it fails with [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised). A change that takes either away is accepted at every level.
 
 ## DROP ROLE
@@ -192,7 +208,7 @@ DROP ROLE <role>
 DROP ROLE [BreakGlass];
 ```
 
-A built-in role fails with [`RESERVED_NAME`](errors.md#reserved_name).
+A built-in role fails with [`RESERVED_NAME`](errors.md#reserved_name). Only `sa` drops a role that carries `ServerMonitor` or `ServerOperator` ([server permissions](#server-permissions)).
 
 ## LIST ROLES
 
@@ -239,6 +255,7 @@ GRANT [Reader] TO [alice] ON DATABASE shop;
 - `ON DATABASE` takes a database name bare when it is a plain identifier, such as `shop`, or in brackets, which any name allows, such as `[my-shop]`. The statement prints it in brackets.
 - `ON DATABASE` must name a database that exists. A name no database holds fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), so a grant never waits for a database created later under the name. A database dropped while the statement runs fails it the same way, and it never applies to a database that takes the name meanwhile.
 - A grant the user holds already changes nothing. `GRANT` answers `AFFECTED 1` for a new grant and `AFFECTED 0` for one the user holds.
+- Only `sa` grants a role that carries `ServerMonitor` or `ServerOperator` ([server permissions](#server-permissions)).
 - A role that carries `ServerMonitor` or `ServerOperator` is granted only without `ON DATABASE`, since a grant on a database never gives either. With `ON DATABASE` it fails with [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation):
 
 ```sql
@@ -259,7 +276,7 @@ REVOKE [Auditor] FROM [alice];
 REVOKE [Reader] FROM [alice] ON DATABASE shop;
 ```
 
-`REVOKE` removes only the grant of the scope it names, so a server-wide `REVOKE` leaves a grant of the same role on a database in place. It answers `AFFECTED 1`, or `AFFECTED 0` when the user holds no such grant. An unknown user, role or database fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
+`REVOKE` removes only the grant of the scope it names, so a server-wide `REVOKE` leaves a grant of the same role on a database in place. It answers `AFFECTED 1`, or `AFFECTED 0` when the user holds no such grant. An unknown user, role or database fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). Only `sa` revokes a role that carries `ServerMonitor` or `ServerOperator` ([server permissions](#server-permissions)).
 
 ## LIST GRANTS
 
@@ -353,7 +370,7 @@ The statements on this page fail with these codes, all of class `User`:
 | [`RESERVED_NAME`](errors.md#reserved_name) | `CREATE USER [sa]`, `ALTER USER [sa] DISABLE` or `DROP USER [sa]`, and `CREATE ROLE`, `ALTER ROLE` or `DROP ROLE` of a built-in role. |
 | [`DUPLICATE_NAME`](errors.md#duplicate_name) | `CREATE USER` or `CREATE ROLE` of a name that exists. User names compare in lower case, role names without regard to case. |
 | [`UNKNOWN_OBJECT`](errors.md#unknown_object) | `ALTER USER`, `DROP USER`, `ALTER ROLE` or `DROP ROLE` of one that does not exist, `GRANT` or `REVOKE` of an unknown role or user, and `ON DATABASE` naming a database that does not exist or was dropped while the statement ran. |
-| [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller lacks `UserAdmin` at the statement's scope, or a user other than `sa` changes `sa`'s password. |
+| [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller lacks `UserAdmin` at the statement's scope, a user other than `sa` gives, changes or takes away a server permission, or a user other than `sa` changes `sa`'s password. |
 | [`INVALID_GRANT_OPERATION`](errors.md#invalid_grant_operation) | `GRANT … ON DATABASE` of a role that carries `ServerMonitor` or `ServerOperator`, or `ALTER ROLE` after which a role with a grant on a database carries one. |
 | [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) | `CREATE ROLE` or `ALTER ROLE` after which a role carries `ServerMonitor` or `ServerOperator`, while the write format ceiling is held at level `1`. |
 | [`UNKNOWN_PARAMETER`](errors.md#unknown_parameter), [`INVALID_VALUE`](errors.md#invalid_value) | A password parameter the caller did not bind, or one that binds no `STRING`. |
