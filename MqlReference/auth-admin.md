@@ -35,7 +35,7 @@ The four built-in roles are fixed. `CREATE ROLE` defines a role of your own with
 
 | Permission | The statements it allows |
 |---|---|
-| `Read` | Every statement that only reads: queries, `EXPLAIN`, `DESCRIBE`, `LIST DATABASE`, `LIST PLUGINS`, `COMPLETE` and `VALIDATE`. Also `SUBSCRIBE` and `UNSUBSCRIBE`, `SET`, `SHOW`, `SET STATEMENT TIMEOUT`, `LIST QUERIES` and `CANCEL QUERY`, and transaction control: `BEGIN TRANSACTION`, `JOIN TRANSACTION`, `COMMIT` and `ROLLBACK`. |
+| `Read` | Every statement that only reads: queries, `EXPLAIN`, `DESCRIBE`, `LIST DATABASE`, `LIST PLUGINS`, `COMPLETE` and `VALIDATE`. Also `SUBSCRIBE` and `UNSUBSCRIBE`, `SET`, `SHOW`, `RESET`, `SET STATEMENT TIMEOUT`, `LIST QUERIES` and `CANCEL QUERY`, and transaction control: `BEGIN TRANSACTION`, `JOIN TRANSACTION`, `COMMIT` and `ROLLBACK`. |
 | `Write` | `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION`. |
 | `Ddl` | Every `CREATE`, `ALTER` and `DROP` of a collection, index, enum, type, view, materialized view, trigger, diagram or statistics, `REFRESH MATERIALIZED VIEW`, migrations and `SET CREATEDBY`, and the maintenance statements `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `ANALYZE`. |
 | `UserAdmin` | Every statement on this page, including `LIST AUDIT`, but those that give, change or take away a server permission. |

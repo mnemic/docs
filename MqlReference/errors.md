@@ -730,7 +730,7 @@ The statement is valid, and what it targets is not in the state it requires:
 - A point-in-time restore names a backup whose `IsPointInTimeRecoveryCapable` was `FALSE`, one below the floor an applied retention plan set, or a target the archive does not cover. `APPLY WAL ARCHIVE RETENTION` names a plan with blockers ([point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
 - A server plugin replays a captured row onto a temporal version whose window differs from the one it was captured from, or whose preceding version starts at another instant. Nothing of the row is written.
 - [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level) names a level above the write format ceiling while a loaded plugin holds it. The message names the plugin, and nothing changes.
-- `SET` names a plugin's setting that the plugin takes only when the connection opens ([plugin parameters](maintenance.md#plugin-parameters)).
+- `SET` or `RESET` names a plugin's setting that the plugin takes only when the connection opens ([plugin parameters](maintenance.md#plugin-parameters)).
 
 ```sql
 -- fails with OBJECT_NOT_IN_PREREQUISITE_STATE

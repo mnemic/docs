@@ -16,11 +16,11 @@ Each statement needs the permission this table names:
 |---|---|
 | `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `SET CREATEDBY` | `Ddl`, which `[Admin]` and `[Owner]` hold |
 | `RESTORE`, `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, `REOPEN DATABASE`, which promotes a restore, the server identity statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, and the write format ceiling statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` | `ServerAdmin`, which only `sa` holds |
-| `SET` and `SHOW` | `Read` |
+| `SET`, `SHOW` and `RESET` | `Read` |
 
 The permissions are on [users and roles](auth-admin.md#roles-and-per-database-authorization).
 
-The statements that act on the bound database run outside a transaction or a migration, except `SET` and `SHOW`, which also run inside one, and `SET CREATEDBY`, which runs only inside a migration. Inside one the others fail with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state), such as `Cannot backup while a transaction is active. COMMIT or ROLLBACK first.`
+The statements that act on the bound database run outside a transaction or a migration, except `SET`, `SHOW` and `RESET`, which also run inside one, and `SET CREATEDBY`, which runs only inside a migration. Inside one the others fail with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state), such as `Cannot backup while a transaction is active. COMMIT or ROLLBACK first.`
 
 The [server identity](#server-identity) and [write format ceiling](#write-format-ceiling) statements and `REOPEN DATABASE` act on the server, apart from the session's transaction or migration. An open one neither refuses them nor holds their effect, so a `ROLLBACK` undoes nothing they did.
 
@@ -656,16 +656,19 @@ It answers `Orphan-page reclamation requested. Reopen the database to run it (RE
 - Run `SHRINK` afterwards to return the freed space to the file system.
 - A database kept in memory has no next open and fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported). `DROP DATABASE` removes a pending request.
 
-## SET and SHOW
+## SET, SHOW and RESET
 
+<a id="set-and-show"></a>
 <a id="session-parameters--set--show"></a>
 
-`SET` changes a setting for the current connection only, and `SHOW` reads the value in force, as PostgreSQL's `SET` and `SHOW` do. A setting is one of the engine's, such as `slow_query_threshold`, or one a plugin adds, whose name has a dot ([plugin parameters](#plugin-parameters)).
+`SET` changes a setting for the current connection only, `SHOW` reads the value in force, and `RESET` takes back the connection's change, as PostgreSQL's `SET`, `SHOW` and `RESET` do. A setting is one of the engine's, such as `slow_query_threshold`, or one a plugin adds, whose name has a dot ([plugin parameters](#plugin-parameters)).
 
 ```
 SET <parameter> { = | TO } { '<value>' | <n> | NONE | DEFAULT }
 SHOW <parameter>
 SHOW ALL
+RESET <parameter>
+RESET ALL
 
 <parameter> ::= <name> | <namespace>.<name>
 ```
@@ -681,7 +684,7 @@ Returns:
 |---|---|---|---|
 | 'slow_query_threshold' | '250ms' | 'session' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
 
-The connection keeps the setting until it closes or sets it again, and a new connection starts at the database's defaults. `SHOW` returns one row for the parameter, with four `STRING` columns: `Name`, the value in force as `Value`, `Source` and `Description`. `Source` is `session` for a setting the connection changed, `plugin-default` for a plugin's setting the connection did not change, and `engine-default` otherwise. `SHOW ALL` lists every setting `SET` can change, ordered by name.
+The connection keeps the setting until it closes, sets it again or resets it, and a new connection starts at the database's defaults. `SHOW` returns one row for the parameter, with four `STRING` columns: `Name`, the value in force as `Value`, `Source` and `Description`. `Source` is `session` for a setting the connection changed, `plugin-default` for a plugin's setting the connection did not change, and `engine-default` otherwise. `SHOW ALL` lists every setting `SET` can change, ordered by name.
 
 | Parameter | Values | What it does |
 |---|---|---|
@@ -702,22 +705,36 @@ Returns:
 |---|---|---|---|
 | 'slow_query_threshold' | 'NONE' | 'engine-default' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
 
+`RESET <parameter>` does what `SET <parameter> = DEFAULT` does, and `RESET ALL` does it for every setting the connection changed:
+
+```sql
+SET slow_query_threshold = '2s';
+RESET ALL;
+SHOW slow_query_threshold;
+```
+
+Returns:
+
+| Name | Value | Source | Description |
+|---|---|---|---|
+| 'slow_query_threshold' | 'NONE' | 'engine-default' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
+
 ### Rules
 
 - A string value escapes a quote by doubling it, as every MQL string does: `'it''s'`.
-- A parameter `SET` does not know fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), whose message names that parameter alone, and a value it does not take with [`INVALID_VALUE`](errors.md#invalid_value). `SHOW ALL` lists the parameters there are.
-- `SET STATEMENT TIMEOUT` has a syntax of its own and is no parameter of this list ([timeouts and cancellation](cancellation.md#set-statement-timeout)). A name with a dot is always a parameter, so `SET statement.timeout` names a plugin's parameter, and `SHOW all.mode` is no `SHOW ALL`.
+- A parameter `SET`, `SHOW` or `RESET` does not know fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), whose message names that parameter alone, and a value `SET` does not take with [`INVALID_VALUE`](errors.md#invalid_value). `SHOW ALL` lists the parameters there are.
+- `SET STATEMENT TIMEOUT` has a syntax of its own and is no parameter of this list ([timeouts and cancellation](cancellation.md#set-statement-timeout)). A name with a dot is always a parameter, so `SET statement.timeout` names a plugin's parameter, and neither `SHOW all.mode` nor `RESET all.mode` acts on every setting.
 - A connection's slow-query threshold sends its slow statements to the server's log even when the database's default records none. They reach `[Mnemic].[SlowQueries]` only while the database keeps a slow-query history ([slow queries](health.md#alter-engine-set-slowquery)).
 
 ### Plugin parameters
 
-A plugin loaded on the database can add settings of its own. Each has a name in two parts, `<namespace>.<name>`, such as `myplugin.detail`. The namespace belongs to one plugin, and no other plugin of the database may use it. `SET`, `SHOW` and `SHOW ALL` treat these settings as the engine's own:
+A plugin loaded on the database can add settings of its own. Each has a name in two parts, `<namespace>.<name>`, such as `myplugin.detail`. The namespace belongs to one plugin, and no other plugin of the database may use it. `SET`, `SHOW`, `SHOW ALL` and `RESET` treat these settings as the engine's own:
 
 - A name can be written in any case, and `SHOW` reports it as the plugin wrote it. Either part may be a word MQL reserves, such as `limit`.
 - The plugin checks each value. A value it does not take fails with [`INVALID_VALUE`](errors.md#invalid_value), whose message gives the plugin's reason. If the plugin fails while it checks the value, the statement fails with [`SESSION_PARAMETER_PLUGIN_FAILED`](errors.md#session_parameter_plugin_failed), and the setting keeps its value.
-- Until the connection sets it, the setting has the plugin's default, and `SHOW` reports `Source` `plugin-default`. `DEFAULT` goes back to it.
+- Until the connection sets it, the setting has the plugin's default, and `SHOW` reports `Source` `plugin-default`. `DEFAULT` and `RESET` go back to it.
 - A setting exists only on a database whose plugins add it. On another database, `SET` of its name fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
-- A plugin may take a setting only when the connection opens. `SHOW` reads it, and `SET` of it fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
+- A plugin may take a setting only when the connection opens. `SHOW` reads it, and `SET` or `RESET` of it fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
 
 A plugin's documentation lists the settings it adds and the values each takes.
 

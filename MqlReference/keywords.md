@@ -84,9 +84,9 @@ Reserved: `BEGIN`, `COMMIT`, `ROLLBACK`, `ABORT`, `MIGRATION`, `TRANSACTION`, `I
 
 Reserved: `ARCHIVE`, `BACKUP`, `RESTORE`, `VERIFY`, `DEFRAGMENT`, `SHRINK`, `ANALYZE`, `SUBSCRIBE`, `UNSUBSCRIBE`, `PLUGIN`, `CHANNEL`, `DEPENDENCY`, `SHOW`
 
-Contextual: `RECLAIM`, `ORPHAN`, `PAGES`, `INCREMENTAL`, `BUDGET`, `WAL`, `REQUIRE`, `PITR`, `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT`, `REPLAY`, `PLAN`, `RETENTION`, `KEEP`, `BACKUPS`, `TIMELINES`, `SERVER`, `ROTATE`, `CERTIFICATE`, `HOLD`, `RELEASE`, `LEVEL`, `PLUGINS`, `REOPEN`, `DISPLAY`
+Contextual: `RECLAIM`, `ORPHAN`, `PAGES`, `INCREMENTAL`, `BUDGET`, `WAL`, `REQUIRE`, `PITR`, `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT`, `REPLAY`, `PLAN`, `RETENTION`, `KEEP`, `BACKUPS`, `TIMELINES`, `SERVER`, `ROTATE`, `CERTIFICATE`, `HOLD`, `RELEASE`, `LEVEL`, `PLUGINS`, `REOPEN`, `DISPLAY`, `RESET`
 
-- `SHOW`, with `SET`, reads and changes a session parameter: `SET <name> = <value>`, `SHOW <name>` and `SHOW ALL` ([SET and SHOW](maintenance.md#set-and-show)).
+- `SHOW` and `RESET`, with `SET`, read, change and take back a session parameter: `SET <name> = <value>`, `SHOW <name>`, `SHOW ALL`, `RESET <name>` and `RESET ALL` ([SET, SHOW and RESET](maintenance.md#set-show-and-reset)).
 - `RECLAIM`, `ORPHAN` and `PAGES` form [`RECLAIM ORPHAN PAGES`](maintenance.md#reclaim-orphan-pages). `INCREMENTAL` and `BUDGET` bound one pass of [`DEFRAGMENT INCREMENTAL … BUDGET <n>`](maintenance.md#defragment-incremental).
 - `WAL`, `REQUIRE` and `PITR` are words of `ARCHIVE WAL` and `BACKUP … REQUIRE PITR`. `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT` and `REPLAY` are words of a point-in-time restore and its rehearsal, whose `USING` is reserved ([WAL archiving and point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
 - `PLAN`, `RETENTION`, `KEEP`, `BACKUPS` and `TIMELINES` form [`PLAN WAL ARCHIVE RETENTION` and `APPLY WAL ARCHIVE RETENTION`](maintenance.md#wal-archive-retention), whose `APPLY`, `ARCHIVE` and `IN` keep their reserved roles.
