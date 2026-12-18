@@ -1341,7 +1341,7 @@ Message: `The transaction's row changes need <n> bytes, more than the <n> bytes 
 
 A server plugin takes part in each commit of the database, and a write would take the rows its transaction changed past what one commit may hand it. That is 256 MiB unless [`MNEMIC_MAX_COMMIT_CHANGESET_BYTES`](../configuration.md#locks-and-commits) sets another. Each changed row, including a row a statement derives, such as a view's, counts its key, its row images before and after the change and the `CreatedBy` attribution of each, plus 256 bytes for the row itself. So a statement that changes many small rows, such as a large `DELETE`, can meet the limit too. The write fails before the commit. Outside a transaction, the statement writes nothing. Inside one, the transaction becomes abort-only, and only a rollback ends it ([transactions](transactions.md)).
 
-A plugin that takes a transaction's changes in parts while the transaction runs takes them at the end of each statement, so the limit then counts only the changes it has not taken yet, and only a single statement that changes more than the limit fails.
+A plugin that takes a transaction's changes in parts while the transaction runs takes them as the transaction writes them, so the limit then counts only the changes it has not taken yet. Then only a single row fails, one whose own changes and those of its triggers and referential actions pass the limit.
 
 To fix it, split the work into smaller transactions, such as a large `UPDATE` or `DELETE` into ranges of keys. Retryable by its class, but running the same transaction again meets the same limit. SQLSTATE `54000`.
 
