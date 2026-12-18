@@ -110,6 +110,49 @@ A refused `Connect` is answered with an Error frame whose session state is that 
 
 The codes are described in [errors](../MqlReference/errors.md).
 
+## ConnectWithSessionParameters
+
+A `ConnectWithSessionParameters` (`0x63`) is a `Connect` that also gives the session parameters the new session starts with, as a PostgreSQL client gives run-time parameters in its startup message. Everything this page says of a `Connect` holds for it: it authenticates, it binds the named database or none, it is answered with [Connect-Ok](#connect-ok) or refused as a `Connect` is ([Connect refusals](#connect-refusals)), and when it succeeds it replaces the session ([rebinding](#rebinding)). Its body is a `Connect`'s, with `features` always present, and then the parameters:
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| | `requestId` to `password` | As in a [Connect](#connect). |
+| 4 | `features` | Unsigned 32-bit set of the [features](#features) the client asks for. Always present: `0` asks for none. |
+| 2 | `parameterCount` | Unsigned 16-bit count of the parameters that follow, at most 64. |
+| 1 | `flags` | Per parameter. Bit `0x01` marks the parameter optional. No other bit is defined, and each must be clear. |
+| 2 | `nameLen` | Per parameter. Unsigned 16-bit byte length of `name`, 1 to 127. |
+| n | `name` | The parameter's name, as `SET` names it: `slow_query_threshold`, or a plugin's `<namespace>.<name>` ([session parameters](../MqlReference/maintenance.md#set-show-and-reset)). It holds only ASCII letters, digits, `_` and `.`, the characters of every name a parameter has. Two names that differ only in case are the same parameter. |
+| 2 | `valueLen` | Per parameter. Unsigned 16-bit byte length of `value`, at most 4 096. |
+| n | `value` | The value, strict UTF-8, as the text between the quotes of a `SET`: `250ms`, not `'250ms'`. |
+
+The parameters may come in any order, and a name may appear once. A client keeps the whole body within 16 383 bytes, as for a `Connect`, since a server reads no more before a `Connect` has succeeded. A body whose parameters break this layout, such as a count over 64, a flag no release defines, an empty name, a name with any other character or a name given twice, is answered with [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) whose message names the parameter's field, for example `ConnectWithSessionParameters.parameters[0].flags`, and never the name, and the connection stays open. A session parameter is never a credential, and a client puts no secret in one: a refusal quotes a value the parameter does not take, as a `SET`'s refusal does.
+
+### The session's baseline
+
+Once the credentials are accepted, and the database a server administrator's `Connect` creates exists, the server checks each value against the database the session binds, as `SET` checks it, or against its own database on a [server-level connection](#server-level-connections). The values it takes are the session's baseline:
+
+- `SHOW` reports each with the `Source` `connect`.
+- `SET` overrides one, and `SET <parameter> = DEFAULT`, `RESET <parameter>`, `RESET ALL` and a [ResetSession](#resetsession) return to it.
+- The baseline is not a change `SET` made, so it sets no [`Settings` bit](requests.md#session-state).
+- A plugin's parameter that only a connect may give, whose `SET` is refused, takes its value here.
+- No grant is checked to give a value, but the server checks the values only on a database the user may learn of, one `LIST DATABASE` names to it. On any other it reads none of them, and answers the connect as one that gave none, so the answer tells nothing of what that database loads.
+
+The baseline lasts for the session's life. Another `Connect` replaces it with the values that one gives, none for a `Connect` (`0x60`).
+
+### Session parameter refusals
+
+A parameter marked optional that the server cannot take is skipped, and the session starts without it. One that is not marked refuses the whole connect:
+
+| A parameter that | Required: the connect is refused with | Optional |
+|---|---|---|
+| The database does not have | [`User / UNKNOWN_OBJECT`](../MqlReference/errors.md#unknown_object), `Unknown session parameter '<name>' given at connect.` | Skipped. |
+| Does not take the value | [`User / INVALID_VALUE`](../MqlReference/errors.md#invalid_value), with the parameter's reason | Skipped: the parameter keeps its default. |
+| Belongs to a plugin that fails while it checks the value | [`PluginFault / SESSION_PARAMETER_PLUGIN_FAILED`](../MqlReference/errors.md#session_parameter_plugin_failed). No health fault is recorded. | Skipped. |
+
+The server logs a skipped parameter at Debug and a plugin's failure at Error, with the name, and for a failure the plugin, never the value or the plugin's exception, whose message can quote it. A refused connect leaves the session the connection held, its values and its open transaction as they were. A database the administrator's `Connect` created stays created.
+
+A server that predates `ConnectWithSessionParameters` answers it with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode) and keeps the connection open. The .NET client sends a `ConnectWithSessionParameters` when it is given session parameters, and a `Connect` otherwise.
+
 ## Features
 
 A client asks for an answer that protocol version `1` does not give every client by setting its bit in the `Connect`'s `features`. The server answers the session as each bit it knows asks, for the session's whole life, until another `Connect` replaces the session, and ignores a bit it does not know, so a client may ask for more than a server gives. A client that asks for nothing leaves the field out, and its `Connect` is the one every 1.0 client sends, answered as 1.0 answered it.
@@ -122,7 +165,7 @@ A server of 1.0 reads no `features` and refuses a `Connect` that carries them wi
 
 ## Protocol version
 
-The protocol has exactly one version, `1`, and no version negotiation: no minimum and maximum. What a client reads beyond the answers version `1` gives every client it asks for in its `Connect` ([features](#features)). The `protocolVersion` field follows the request identifier, ahead of every field whose layout it decides, and the server reads it before anything after it: it refuses any value other than `1` with [`User / PROTOCOL_VERSION_UNSUPPORTED`](../MqlReference/errors.md#protocol_version_unsupported), whatever follows the field, even nothing, and leaves the connection open. A client that cannot speak version 1 closes it. Connect-Ok repeats the version, and a client must refuse any other.
+The protocol has exactly one version, `1`, and no version negotiation: no minimum and maximum. What a client reads beyond the answers version `1` gives every client it asks for in its `Connect` ([features](#features)). The settings its session starts with it gives in a [ConnectWithSessionParameters](#connectwithsessionparameters), a request of version `1` that a server predating it answers with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode). The `protocolVersion` field follows the request identifier, ahead of every field whose layout it decides, and the server reads it before anything after it: it refuses any value other than `1` with [`User / PROTOCOL_VERSION_UNSUPPORTED`](../MqlReference/errors.md#protocol_version_unsupported), whatever follows the field, even nothing, and leaves the connection open. A client that cannot speak version 1 closes it. Connect-Ok repeats the version, and a client must refuse any other.
 
 ## Server-level connections
 
@@ -134,7 +177,7 @@ A client may send another `Connect` on a connection whose `Connect` already succ
 
 - the old session's own transaction or migration is rolled back, and a transaction it joined is left;
 - its subscriptions end without a [SubscriptionEnded](push.md#subscriptionended) frame, and no push for them follows the Connect-Ok;
-- its `SET` state is gone;
+- its `SET` state is gone, and so are the values its connect gave: the new session starts from the values its own `Connect` gives, none for a `Connect` (`0x60`) ([ConnectWithSessionParameters](#connectwithsessionparameters));
 - the new session is bound to the named database, or to none, as the `Connect`'s user.
 
 The Connect-Ok reports the new binding's schema level, and no SchemaChanged push for the old database follows it. A `Connect` naming, byte for byte, the database the connection is bound to binds that database again, whose level is never below one the connection read for it. Any other binding starts its levels anew, so a client binding another database, or none, and then the first again takes the level the last Connect-Ok reports ([SchemaChanged](push.md#schemachanged)).
@@ -157,7 +200,7 @@ A `ResetSession` (`0x61`) returns the connection's session to the state a succes
 |---|---|---|
 | 4 | `requestId` | Unsigned 32-bit request identifier, nonzero. The body is exactly these four bytes. |
 
-It is a request: it runs in order behind the requests sent before it, counts toward the pending-request budget, and cannot be cancelled. The reset rolls back the session's transaction (a joined one is left, not ended) or migration, ends its subscriptions without SubscriptionEnded frames, clears what `SET` changed (the statement timeout and every session parameter), and clears a transaction the session lost, which would otherwise refuse the next statement with [`TX_ABORTED`](../MqlReference/errors.md#tx_aborted). It keeps the user, the bound database and its SchemaChanged pushes, and the session never reuses a subscription identifier it handed out before the reset. No push for an ended subscription follows the Reset-Ok, and a client drops every route of the session's subscriptions when it reads it. The level the Reset-Ok reports is never below one the connection read before it, and every SchemaChanged after the Reset-Ok is higher than it: a push the server was writing when the reset arrived lands before the Reset-Ok ([SchemaChanged](push.md#schemachanged)).
+It is a request: it runs in order behind the requests sent before it, counts toward the pending-request budget, and cannot be cancelled. The reset rolls back the session's transaction (a joined one is left, not ended) or migration, ends its subscriptions without SubscriptionEnded frames, clears what `SET` changed (the statement timeout and every session parameter), and clears a transaction the session lost, which would otherwise refuse the next statement with [`TX_ABORTED`](../MqlReference/errors.md#tx_aborted). Each session parameter returns to the value the session's connect gave, or else its default ([the session's baseline](#the-sessions-baseline)). It keeps the user, the bound database and its SchemaChanged pushes, and the session never reuses a subscription identifier it handed out before the reset. No push for an ended subscription follows the Reset-Ok, and a client drops every route of the session's subscriptions when it reads it. The level the Reset-Ok reports is never below one the connection read before it, and every SchemaChanged after the Reset-Ok is higher than it: a push the server was writing when the reset arrived lands before the Reset-Ok ([SchemaChanged](push.md#schemachanged)).
 
 ### Reset-Ok
 

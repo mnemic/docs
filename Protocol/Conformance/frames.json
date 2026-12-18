@@ -44,6 +44,33 @@
       }
     },
     {
+      "name": "Connect with session parameters",
+      "direction": "client",
+      "opcode": 99,
+      "payload": "010000000100040073686f7003006170700600733363726574010000000200001400736c6f775f71756572795f7468726573686f6c6405003235306d73010c005a6574612e756e6b6e6f776e010078",
+      "frame": "5000000063010000000100040073686f7003006170700600733363726574010000000200001400736c6f775f71756572795f7468726573686f6c6405003235306d73010c005a6574612e756e6b6e6f776e010078",
+      "fields": {
+        "requestId": 1,
+        "protocolVersion": 1,
+        "dbName": "shop",
+        "user": "app",
+        "password": "s3cret",
+        "features": 1,
+        "parameters": [
+          {
+            "flags": 0,
+            "name": "slow_query_threshold",
+            "value": "250ms"
+          },
+          {
+            "flags": 1,
+            "name": "Zeta.unknown",
+            "value": "x"
+          }
+        ]
+      }
+    },
+    {
       "name": "ExecuteMql without options or parameters",
       "direction": "client",
       "opcode": 160,

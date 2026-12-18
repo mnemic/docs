@@ -8,7 +8,7 @@ A session is what one connection holds on a server: its database, a transaction 
 
 ## What a session holds
 
-A session keeps state between its statements only through the statements that begin a transaction or a migration, join a transaction, change a setting with `SET`, or subscribe. This session sets a statement timeout and begins a transaction, and its next statement sees the transaction's own write:
+A session keeps state between its statements only through the settings its connection gave when it opened ([session parameters at connect](../Protocol/connection.md#connectwithsessionparameters)) and the statements that begin a transaction or a migration, join a transaction, change a setting with `SET`, or subscribe. This session sets a statement timeout and begins a transaction, and its next statement sees the transaction's own write:
 
 ```sql
 SET STATEMENT TIMEOUT '30s';
@@ -40,7 +40,7 @@ Returns:
 
 - A session binds one database for its life and keeps no prepared statements.
 - Every answer reports what the session holds once the statement settled ([session state](../Protocol/requests.md#session-state)), whatever the statement was. A raw statement and a client's own transaction or subscription call count the same, since the server decides.
-- A connection whose session holds any of this goes back to a pool only through a reset that succeeded ([ResetSession](../Protocol/connection.md#resetsession)). The reset rolls back an open transaction or migration, ends the subscriptions and clears what `SET` changed, so the next holder gets a session as a new connection does. It also ends a transaction the session lost, which would otherwise refuse the next holder's statements with [`TX_ABORTED`](errors.md#tx_aborted).
+- A connection whose session holds any of this goes back to a pool only through a reset that succeeded ([ResetSession](../Protocol/connection.md#resetsession)). The reset rolls back an open transaction or migration, ends the subscriptions and clears what `SET` changed, returning each setting to the value the connection opened with, so the next holder gets a session as a new connection does. It also ends a transaction the session lost, which would otherwise refuse the next holder's statements with [`TX_ABORTED`](errors.md#tx_aborted).
 - A reset that fails or does not answer in time closes the connection. A reset clears only the state that existed when it began.
 
 <a id="plain-tcp"></a>

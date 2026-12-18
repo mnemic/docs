@@ -638,7 +638,8 @@ A value cannot be held by its type, or lies outside what its clause accepts. Com
 - a count or a bound out of range, such as `LIMIT 0`, a negative `SKIP`, a statement timeout past 49.7 days or a `VECTOR` of another size than its field's;
 - a destination or a backup the statement cannot use: a `BACKUP` destination, or a backup `RESTORE` or a retention plan's `KEEP BACKUPS` names, that is a directory rather than a file, and a `BACKUP` destination among the database's own files ([BACKUP](maintenance.md#backup));
 - a restore of the other kind of backup, such as `RESTORE` of an identity backup or `RESTORE SERVER` of a database's ([RESTORE SERVER](maintenance.md#restore-server--verify));
-- a WAL archive URI that embeds credentials, such as a password or a token in its query, which an archive provider takes from its own configuration instead.
+- a WAL archive URI that embeds credentials, such as a password or a token in its query, which an archive provider takes from its own configuration instead;
+- a session parameter value the parameter does not take, given by `SET` or, for a required parameter, at connect ([ConnectWithSessionParameters](../Protocol/connection.md#connectwithsessionparameters)).
 
 ```sql
 -- fails with INVALID_VALUE
@@ -665,7 +666,7 @@ A statement within the bounds whose nesting exhausts the execution stack fails w
 
 The message names the field of the request that breaks its layout.
 
-A request's body breaks the layout the [protocol](../Protocol/framing.md#malformed-frames) defines, such as a field cut short, bytes after the last field or text that is not UTF-8. The request runs nothing, and the connection keeps serving.
+A request's body breaks the layout the [protocol](../Protocol/framing.md#malformed-frames) defines, such as a field cut short, bytes after the last field or text that is not UTF-8. The request runs nothing, and the connection keeps serving. A `ConnectWithSessionParameters` whose parameter list breaks its layout, such as a flag no release defines, a name given twice or a name with a character other than an ASCII letter, a digit, `_` and `.`, names the parameter's field, for example `ConnectWithSessionParameters.parameters[0].flags`, and never the name.
 
 To fix it, correct the client that sent it. Not retryable. SQLSTATE `08P01`.
 
@@ -948,7 +949,7 @@ To fix it, use a function [functions](functions.md) or [window functions](window
 
 Message, for example: `Unknown subtype 'cash'. Known subtypes: card, invoice.`
 
-A statement names something that is not in scope, other than a collection: an alias, a subtype, a type, an enum, a view, an index, a trigger, a namespace, a database, a session parameter, a transaction or a subscription. A missing collection fails with [`COLLECTION_NOT_FOUND`](#collection_not_found).
+A statement names something that is not in scope, other than a collection: an alias, a subtype, a type, an enum, a view, an index, a trigger, a namespace, a database, a session parameter, a transaction or a subscription. A missing collection fails with [`COLLECTION_NOT_FOUND`](#collection_not_found). A connect that gives a required session parameter the database does not have fails with this code too, naming only that parameter, and the connection stays open ([ConnectWithSessionParameters](../Protocol/connection.md#connectwithsessionparameters)).
 
 ```sql
 -- fails with UNKNOWN_OBJECT
@@ -1754,7 +1755,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="schema_barrier_transition_set_missing"></a>`SCHEMA_BARRIER_TRANSITION_SET_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="seal_state_diverged"></a>`SEAL_STATE_DIVERGED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="server_loop_stopped"></a>`SERVER_LOOP_STOPPED` | Internal | A loop of the server, accepting connections or renewing the certificate, stopped on a failure, and the server stops. Read the log row's failure, and start it again. | [Server log](../configuration.md#standalone-server-log) |
-| <a id="session_parameter_plugin_failed"></a>`SESSION_PARAMETER_PLUGIN_FAILED` | PluginFault | A plugin failed while it checked a value given for one of its settings, so the `SET` did nothing. No health fault is recorded: the server log names the plugin. Check the plugin. | [Plugin parameters](maintenance.md#plugin-parameters) |
+| <a id="session_parameter_plugin_failed"></a>`SESSION_PARAMETER_PLUGIN_FAILED` | PluginFault | A plugin failed while it checked a value given for one of its settings, so the `SET` did nothing, or the connect that gave the value was refused. No health fault is recorded: the server log names the plugin. Check the plugin. | [Plugin parameters](maintenance.md#plugin-parameters) |
 | <a id="shutdown_catalog_read_gate_not_drained"></a>`SHUTDOWN_CATALOG_READ_GATE_NOT_DRAINED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="slot_index_out_of_range"></a>`SLOT_INDEX_OUT_OF_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="slot_page_type_invalid"></a>`SLOT_PAGE_TYPE_INVALID` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |

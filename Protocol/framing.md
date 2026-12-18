@@ -78,6 +78,7 @@ Where a page calls text blank or only white space, white space is exactly the ch
 | `0x60` | Connect | Client to server | [Connection](connection.md#connect) |
 | `0x61` | ResetSession | Client to server | [Connection](connection.md#resetsession) |
 | `0x62` | CancelRequest | Client to server | [Requests](requests.md#cancellation) |
+| `0x63` | ConnectWithSessionParameters | Client to server | [Connection](connection.md#connectwithsessionparameters) |
 | `0x70` | Ping | Client to server | [Connection](connection.md#heartbeat) |
 | `0xA0` | ExecuteMql | Client to server | [Requests](requests.md#executemql) |
 | `0x71` | Pong | Server to client | [Connection](connection.md#heartbeat) |
@@ -126,6 +127,6 @@ The server closes the connection, without writing an Error first, when the strea
 - a Connect, ResetSession or ExecuteMql whose request identifier is `0`, whose body is too short to carry one, or whose identifier names a request on the connection still awaiting its answer ([request identifiers](requests.md#request-identifiers));
 - a CancelRequest before a `Connect` has succeeded, one whose body is not exactly four bytes, or one that names the identifier `0` ([cancellation](requests.md#cancellation)).
 
-A frame whose length and opcode are sound but whose body is malformed is a request with invalid contents, and the server answers it instead of closing: a malformed Connect, ResetSession or ExecuteMql body is answered with an Error classed [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) whose message names the field, an unknown opcode with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode), and the connection keeps serving. A malformed ExecuteMql never runs, so it ends the session's open work as any request the session does not run does ([pipelining and transactions](requests.md#pipelining-and-transactions)).
+A frame whose length and opcode are sound but whose body is malformed is a request with invalid contents, and the server answers it instead of closing. A malformed Connect, ConnectWithSessionParameters, ResetSession or ExecuteMql body is answered with an Error classed [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) whose message names the field, an unknown opcode with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode), and the connection keeps serving. A malformed ExecuteMql never runs, so it ends the session's open work as any request the session does not run does ([pipelining and transactions](requests.md#pipelining-and-transactions)).
 
 A client must treat every malformed server frame, including a push, as a fault of the whole connection: it stops reading, fails every request still awaiting its answer, ends every subscription, and closes the connection. Continuing would hand later bytes to the wrong request. A client must apply this rule whether or not anything in the application is waiting for the frame: a malformed push with no callback attached faults the connection all the same ([push frames](push.md#validation)).

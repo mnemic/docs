@@ -134,6 +134,543 @@
       ]
     },
     {
+      "name": "connect with session parameters",
+      "about": "A ConnectWithSessionParameters is answered by Connect-Ok as a Connect is: the server skips an optional parameter it does not know, and the value it takes is the session's baseline, which SHOW reports with the source connect and which sets no Settings bit.",
+      "section": "connection.md#connectwithsessionparameters",
+      "kind": "server",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000200001400736c6f775f71756572795f7468726573686f6c6405003235306d73010c007a6574612e756e6b6e6f776e010078",
+            "frame": "5a00000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000200001400736c6f775f71756572795f7468726573686f6c6405003235306d73010c007a6574612e756e6b6e6f776e010078",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1,
+              "parameters": [
+                {
+                  "flags": 0,
+                  "name": "slow_query_threshold",
+                  "value": "250ms"
+                },
+                {
+                  "flags": 1,
+                  "name": "zeta.unknown",
+                  "value": "x"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000001900000053484f5720736c6f775f71756572795f7468726573686f6c640000",
+            "frame": "25000000a002000000001900000053484f5720736c6f775f71756572795f7468726573686f6c640000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW slow_query_threshold",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e",
+            "frame": "3d000000a502000000ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000001100000029000000320000003d00000014000000736c6f775f71756572795f7468726573686f6c64050000003235306d7307000000636f6e6e656374eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e",
+            "frame": "31010000a402000000001100000029000000320000003d00000014000000736c6f775f71756572795f7468726573686f6c64050000003235306d7307000000636f6e6e656374eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e",
+            "fields": {
+              "requestId": 2,
+              "row": "001100000029000000320000003d00000014000000736c6f775f71756572795f7468726573686f6c64050000003235306d7307000000636f6e6e656374eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000001ffffffffffffffff",
+            "frame": "0f000000a2020000000001ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": true,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Name": "slow_query_threshold",
+                "Value": "250ms",
+                "Source": "connect",
+                "Description": "Per-session slow-query log threshold; overrides the current engine default. A non-negative duration ('0ms', '30s', '500ms', '2m') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session."
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "connect with an unknown session parameter",
+      "about": "A ConnectWithSessionParameters giving a required parameter the database does not have is refused with UNKNOWN_OBJECT, and the connection stays open.",
+      "section": "connection.md#session-parameter-refusals",
+      "kind": "server",
+      "varies": [
+        "/steps/4/receive/fields/serverVersion",
+        "/steps/4/receive/fields/schemaLevel",
+        "/steps/5/expect/serverVersion",
+        "/steps/5/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100000c007a6574612e756e6b6e6f776e010078",
+            "frame": "3c00000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100000c007a6574612e756e6b6e6f776e010078",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1,
+              "parameters": [
+                {
+                  "flags": 0,
+                  "name": "zeta.unknown",
+                  "value": "x"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "01000000003a00556e6b6e6f776e2073657373696f6e20706172616d6574657220277a6574612e756e6b6e6f776e2720676976656e20617420636f6e6e6563742e000e554e4b4e4f574e5f4f424a454354",
+            "frame": "520000008101000000003a00556e6b6e6f776e2073657373696f6e20706172616d6574657220277a6574612e756e6b6e6f776e2720676976656e20617420636f6e6e6563742e000e554e4b4e4f574e5f4f424a454354",
+            "fields": {
+              "requestId": 1,
+              "sessionState": 0,
+              "message": "Unknown session parameter 'zeta.unknown' given at connect.",
+              "errorClass": 0,
+              "code": "UNKNOWN_OBJECT"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 0,
+            "code": "UNKNOWN_OBJECT"
+          }
+        },
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 2,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "020000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080020000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 2,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "connect with an invalid session parameter value",
+      "about": "A ConnectWithSessionParameters giving a required parameter a value it refuses is refused with INVALID_VALUE.",
+      "section": "connection.md#session-parameter-refusals",
+      "kind": "server",
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100001400736c6f775f71756572795f7468726573686f6c640400736f6f6e",
+            "frame": "4700000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100001400736c6f775f71756572795f7468726573686f6c640400736f6f6e",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1,
+              "parameters": [
+                {
+                  "flags": 0,
+                  "name": "slow_query_threshold",
+                  "value": "soon"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "0100000000ac00496e76616c69642076616c75652027736f6f6e2720666f7220736c6f775f71756572795f7468726573686f6c643a2065787065637465642061206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d27292c2061206e6f6e2d6e6567617469766520696e7465676572206e756d626572206f66207365636f6e64732c206f72204e4f4e4520746f2064697361626c652e000d494e56414c49445f56414c5545",
+            "frame": "c3000000810100000000ac00496e76616c69642076616c75652027736f6f6e2720666f7220736c6f775f71756572795f7468726573686f6c643a2065787065637465642061206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d27292c2061206e6f6e2d6e6567617469766520696e7465676572206e756d626572206f66207365636f6e64732c206f72204e4f4e4520746f2064697361626c652e000d494e56414c49445f56414c5545",
+            "fields": {
+              "requestId": 1,
+              "sessionState": 0,
+              "message": "Invalid value 'soon' for slow_query_threshold: expected a non-negative duration ('0ms', '30s', '500ms', '2m'), a non-negative integer number of seconds, or NONE to disable.",
+              "errorClass": 0,
+              "code": "INVALID_VALUE"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 0,
+            "code": "INVALID_VALUE"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "connect with an invalid optional session parameter value",
+      "about": "A ConnectWithSessionParameters giving an optional parameter a value it refuses is answered by Connect-Ok, and the parameter keeps its default.",
+      "section": "connection.md#session-parameter-refusals",
+      "kind": "server",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100011400736c6f775f71756572795f7468726573686f6c640400736f6f6e",
+            "frame": "4700000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100011400736c6f775f71756572795f7468726573686f6c640400736f6f6e",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1,
+              "parameters": [
+                {
+                  "flags": 1,
+                  "name": "slow_query_threshold",
+                  "value": "soon"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000001900000053484f5720736c6f775f71756572795f7468726573686f6c640000",
+            "frame": "25000000a002000000001900000053484f5720736c6f775f71756572795f7468726573686f6c640000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW slow_query_threshold",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e",
+            "frame": "3d000000a502000000ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000001100000029000000310000004300000014000000736c6f775f71756572795f7468726573686f6c64040000004e4f4e450e000000656e67696e652d64656661756c74eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e",
+            "frame": "37010000a402000000001100000029000000310000004300000014000000736c6f775f71756572795f7468726573686f6c64040000004e4f4e450e000000656e67696e652d64656661756c74eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e",
+            "fields": {
+              "requestId": 2,
+              "row": "001100000029000000310000004300000014000000736c6f775f71756572795f7468726573686f6c64040000004e4f4e450e000000656e67696e652d64656661756c74eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000001ffffffffffffffff",
+            "frame": "0f000000a2020000000001ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": true,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Name": "slow_query_threshold",
+                "Value": "NONE",
+                "Source": "engine-default",
+                "Description": "Per-session slow-query log threshold; overrides the current engine default. A non-negative duration ('0ms', '30s', '500ms', '2m') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session."
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "connect with a malformed parameter list",
+      "about": "A ConnectWithSessionParameters whose parameter sets a flag no release defines is refused with MALFORMED_REQUEST, and the connection stays open.",
+      "section": "connection.md#connectwithsessionparameters",
+      "kind": "server",
+      "varies": [
+        "/steps/3/receive/fields/serverVersion",
+        "/steps/3/receive/fields/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100021400736c6f775f71756572795f7468726573686f6c6405003235306d73",
+            "frame": "4800000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100021400736c6f775f71756572795f7468726573686f6c6405003235306d73"
+          },
+          "raw": true
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "0100000000890057697265207061796c6f6164206669656c642027436f6e6e6563745769746853657373696f6e506172616d65746572732e706172616d65746572735b305d2e666c6167732720697320307830323b206f6e6c792062697420302c207768696368206d61726b7320616e206f7074696f6e616c20706172616d657465722c20697320646566696e65642e00114d414c464f524d45445f52455155455354",
+            "frame": "a4000000810100000000890057697265207061796c6f6164206669656c642027436f6e6e6563745769746853657373696f6e506172616d65746572732e706172616d65746572735b305d2e666c6167732720697320307830323b206f6e6c792062697420302c207768696368206d61726b7320616e206f7074696f6e616c20706172616d657465722c20697320646566696e65642e00114d414c464f524d45445f52455155455354",
+            "fields": {
+              "requestId": 1,
+              "sessionState": 0,
+              "message": "Wire payload field 'ConnectWithSessionParameters.parameters[0].flags' is 0x02; only bit 0, which marks an optional parameter, is defined.",
+              "errorClass": 0,
+              "code": "MALFORMED_REQUEST"
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 2,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "020000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080020000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 2,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "connect with a session parameter name outside the name alphabet",
+      "about": "A ConnectWithSessionParameters whose parameter name holds a character other than an ASCII letter, a digit, '_' and '.', here a line feed, is refused with MALFORMED_REQUEST naming the field and not the name, and the connection stays open.",
+      "section": "connection.md#connectwithsessionparameters",
+      "kind": "server",
+      "varies": [
+        "/steps/3/receive/fields/serverVersion",
+        "/steps/3/receive/fields/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f72640100000001000110007a6574612e666f726765640a6c696e65010078",
+            "frame": "4000000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f72640100000001000110007a6574612e666f726765640a6c696e65010078"
+          },
+          "raw": true
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "0100000000880057697265207061796c6f6164206669656c642027436f6e6e6563745769746853657373696f6e506172616d65746572732e706172616d65746572735b305d2e6e616d652720686f6c6473206120636861726163746572206f74686572207468616e20616e204153434949206c65747465722c20612064696769742c20275f2720616e6420272e272e00114d414c464f524d45445f52455155455354",
+            "frame": "a3000000810100000000880057697265207061796c6f6164206669656c642027436f6e6e6563745769746853657373696f6e506172616d65746572732e706172616d65746572735b305d2e6e616d652720686f6c6473206120636861726163746572206f74686572207468616e20616e204153434949206c65747465722c20612064696769742c20275f2720616e6420272e272e00114d414c464f524d45445f52455155455354",
+            "fields": {
+              "requestId": 1,
+              "sessionState": 0,
+              "message": "Wire payload field 'ConnectWithSessionParameters.parameters[0].name' holds a character other than an ASCII letter, a digit, '_' and '.'.",
+              "errorClass": 0,
+              "code": "MALFORMED_REQUEST"
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 2,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "020000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080020000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 2,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
       "name": "connect with another protocol version",
       "about": "A Connect whose protocol version is not 1 is refused with PROTOCOL_VERSION_UNSUPPORTED before anything after the version is read, and the connection stays open for a Connect of version 1.",
       "section": "connection.md#protocol-version",
@@ -1434,6 +1971,202 @@
                 "Id": 2,
                 "Item": "teapot",
                 "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "reset session returns to the connect values",
+      "about": "After SET overrides a value the ConnectWithSessionParameters gave, ResetSession is answered by Reset-Ok and the session holds the value it connected with again, which sets no Settings bit.",
+      "section": "connection.md#resetsession",
+      "kind": "server",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel",
+        "/steps/7/receive/fields/schemaLevel",
+        "/steps/8/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100001400736c6f775f71756572795f7468726573686f6c6405003235306d73",
+            "frame": "4800000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000100001400736c6f775f71756572795f7468726573686f6c6405003235306d73",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1,
+              "parameters": [
+                {
+                  "flags": 0,
+                  "name": "slow_query_threshold",
+                  "value": "250ms"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000001f00000053455420736c6f775f71756572795f7468726573686f6c64203d20273173270000",
+            "frame": "2b000000a002000000001f00000053455420736c6f775f71756572795f7468726573686f6c64203d20273173270000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SET slow_query_threshold = '1s'",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "0200000008020000000000000000330053657373696f6e20706172616d657465722027736c6f775f71756572795f7468726573686f6c64272073657420746f2031732e0000",
+            "frame": "46000000a30200000008020000000000000000330053657373696f6e20706172616d657465722027736c6f775f71756572795f7468726573686f6c64272073657420746f2031732e0000",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 8,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Session parameter 'slow_query_threshold' set to 1s.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "ok",
+            "sessionState": 8,
+            "resultKind": 2,
+            "affectedCount": "0"
+          }
+        },
+        {
+          "send": {
+            "opcode": 97,
+            "payload": "03000000",
+            "frame": "050000006103000000",
+            "fields": {
+              "requestId": 3
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "0300000001000000",
+            "frame": "09000000800300000001000000",
+            "fields": {
+              "requestId": 3,
+              "schemaLevel": 1
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "reset",
+            "schemaLevel": 1
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "04000000001900000053484f5720736c6f775f71756572795f7468726573686f6c640000",
+            "frame": "25000000a004000000001900000053484f5720736c6f775f71756572795f7468726573686f6c640000",
+            "fields": {
+              "requestId": 4,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW slow_query_threshold",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "04000000ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e",
+            "frame": "3d000000a504000000ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e",
+            "fields": {
+              "requestId": 4,
+              "schema": "ff0101000000000004000c000004004e616d650c0000050056616c75650c00000600536f757263650c00000b004465736372697074696f6e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "04000000001100000029000000320000003d00000014000000736c6f775f71756572795f7468726573686f6c64050000003235306d7307000000636f6e6e656374eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e",
+            "frame": "31010000a404000000001100000029000000320000003d00000014000000736c6f775f71756572795f7468726573686f6c64050000003235306d7307000000636f6e6e656374eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e",
+            "fields": {
+              "requestId": 4,
+              "row": "001100000029000000320000003d00000014000000736c6f775f71756572795f7468726573686f6c64050000003235306d7307000000636f6e6e656374eb0000005065722d73657373696f6e20736c6f772d7175657279206c6f67207468726573686f6c643b206f7665727269646573207468652063757272656e7420656e67696e652064656661756c742e2041206e6f6e2d6e65676174697665206475726174696f6e202827306d73272c2027333073272c20273530306d73272c2027326d2729206f722061206261726520696e746567657220287365636f6e6473293b207a65726f206f627365727665732065766572792073746174656d656e7420616e64204e4f4e452064697361626c6573206f62736572766174696f6e20666f72207468652073657373696f6e2e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "040000000001ffffffffffffffff",
+            "frame": "0f000000a2040000000001ffffffffffffffff",
+            "fields": {
+              "requestId": 4,
+              "sessionState": 0,
+              "statementOutcome": true,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 4,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Name": "slow_query_threshold",
+                "Value": "250ms",
+                "Source": "connect",
+                "Description": "Per-session slow-query log threshold; overrides the current engine default. A non-negative duration ('0ms', '30s', '500ms', '2m') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session."
               }
             ]
           }

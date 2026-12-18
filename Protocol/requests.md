@@ -215,7 +215,7 @@ Every terminal answer to a request — ResultEnd, MqlOk and Error — carries, r
 | `0x01` | Transaction | A transaction it began with `BEGIN TRANSACTION`, abort-only or not, which its `COMMIT` or `ROLLBACK` ends, or a transaction it lost, which refuses its statements with [`TX_ABORTED`](../MqlReference/errors.md#tx_aborted) until `ROLLBACK`. |
 | `0x02` | Joined transaction | Another session's transaction it joined with `JOIN TRANSACTION`, which only that session commits or rolls back. |
 | `0x04` | Migration | A migration begun with `BEGIN MIGRATION`. |
-| `0x08` | Settings | Settings `SET` changed from the server's: the statement timeout or a session parameter. |
+| `0x08` | Settings | Settings `SET` changed from the ones the session opened with: the statement timeout or a session parameter. A value the session's connect gave ([ConnectWithSessionParameters](connection.md#connectwithsessionparameters)) is not a change and sets no bit. |
 | `0x10` | Subscriptions | One or more subscriptions, change or plugin, that the server has not begun to end on its own. |
 
 - `0x00` is a session that holds nothing. At most one of `0x01`, `0x02` and `0x04` is set, and no other bit is defined. Any other byte is malformed.

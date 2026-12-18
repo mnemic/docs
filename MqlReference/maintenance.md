@@ -684,7 +684,7 @@ Returns:
 |---|---|---|---|
 | 'slow_query_threshold' | '250ms' | 'session' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
 
-The connection keeps the setting until it closes, sets it again or resets it, and a new connection starts at the database's defaults. `SHOW` returns one row for the parameter, with four `STRING` columns: `Name`, the value in force as `Value`, `Source` and `Description`. `Source` is `session` for a setting the connection changed, `plugin-default` for a plugin's setting the connection did not change, and `engine-default` otherwise. `SHOW ALL` lists every setting `SET` can change, ordered by name.
+The connection keeps the setting until it closes, sets it again or resets it, and a new connection starts at the values it gives when it opens, or else the database's defaults. `SHOW` returns one row for the parameter, with four `STRING` columns: `Name`, the value in force as `Value`, `Source` and `Description`. `Source` is `session` for a setting the connection changed, `connect` for one it gave when it opened and did not change since, `plugin-default` for a plugin's setting the connection did neither for, and `engine-default` otherwise. `SHOW ALL` lists every setting `SET` can change, ordered by name.
 
 | Parameter | Values | What it does |
 |---|---|---|
@@ -705,7 +705,7 @@ Returns:
 |---|---|---|---|
 | 'slow_query_threshold' | 'NONE' | 'engine-default' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
 
-`RESET <parameter>` does what `SET <parameter> = DEFAULT` does, and `RESET ALL` does it for every setting the connection changed:
+`RESET <parameter>` does what `SET <parameter> = DEFAULT` does, and `RESET ALL` does it for every setting the connection changed. Both go back to the value the connection gave when it opened, if it gave one:
 
 ```sql
 SET slow_query_threshold = '2s';
@@ -724,6 +724,7 @@ Returns:
 - A string value escapes a quote by doubling it, as every MQL string does: `'it''s'`.
 - A parameter `SET`, `SHOW` or `RESET` does not know fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), whose message names that parameter alone, and a value `SET` does not take with [`INVALID_VALUE`](errors.md#invalid_value). `SHOW ALL` lists the parameters there are.
 - `SET STATEMENT TIMEOUT` has a syntax of its own and is no parameter of this list ([timeouts and cancellation](cancellation.md#set-statement-timeout)). A name with a dot is always a parameter, so `SET statement.timeout` names a plugin's parameter, and neither `SHOW all.mode` nor `RESET all.mode` acts on every setting.
+- A connection can give settings when it opens, which a client takes as session parameters. Each is checked as `SET` checks it. A setting the database lacks, or a value it does not take, refuses the connection, unless the client marked the setting optional, which skips it ([ConnectWithSessionParameters](../Protocol/connection.md#connectwithsessionparameters)). On a database that `LIST DATABASE` does not name to the user, the server reads none of them, and the connection opens as one that gave none.
 - A connection's slow-query threshold sends its slow statements to the server's log even when the database's default records none. They reach `[Mnemic].[SlowQueries]` only while the database keeps a slow-query history ([slow queries](health.md#alter-engine-set-slowquery)).
 
 ### Plugin parameters
@@ -732,9 +733,9 @@ A plugin loaded on the database can add settings of its own. Each has a name in 
 
 - A name can be written in any case, and `SHOW` reports it as the plugin wrote it. Either part may be a word MQL reserves, such as `limit`.
 - The plugin checks each value. A value it does not take fails with [`INVALID_VALUE`](errors.md#invalid_value), whose message gives the plugin's reason. If the plugin fails while it checks the value, the statement fails with [`SESSION_PARAMETER_PLUGIN_FAILED`](errors.md#session_parameter_plugin_failed), and the setting keeps its value.
-- Until the connection sets it, the setting has the plugin's default, and `SHOW` reports `Source` `plugin-default`. `DEFAULT` and `RESET` go back to it.
+- Until the connection sets it, the setting has the value the connection gave when it opened, `Source` `connect`, or else the plugin's default, `Source` `plugin-default`. `DEFAULT` and `RESET` go back to it.
 - A setting exists only on a database whose plugins add it. On another database, `SET` of its name fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
-- A plugin may take a setting only when the connection opens. `SHOW` reads it, and `SET` or `RESET` of it fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
+- A plugin may take a setting only when the connection opens, as a value given at connect. `SHOW` reads it, and `SET` or `RESET` of it fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
 
 A plugin's documentation lists the settings it adds and the values each takes.
 
