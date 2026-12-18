@@ -79,6 +79,8 @@ A client and a server both speak protocol version `1`. Every field and operation
 
 What a release adds reaches only a client that asks for it, so a client of an earlier 1.x release keeps reading the answers it was written for. A client asks in its `Connect` for an answer that is new since 1.0 ([features](Protocol/connection.md#features)). A server of 1.0 refuses that `Connect`, and the client sends it again as a client of 1.0 sends it.
 
+A client that gives session parameters when it connects sends them in a `ConnectWithSessionParameters`, which a server of 1.0 answers with [`UNKNOWN_OPCODE`](MqlReference/errors.md#unknown_opcode) ([servers without ConnectWithSessionParameters](Protocol/connection.md#servers-without-connectwithsessionparameters)). The client then connects without them when every one is optional, and otherwise fails, so give a required parameter only to servers of this release or later.
+
 A statement can be stopped as the database drains its statements: at a migration's start, at a close of the database, or at a reopen of the server's own database. It answers the retryable [`STATEMENT_DRAINED`](MqlReference/errors.md#statement_drained) to a client that asks for it, as the .NET client does, and to every embedded session. A client of 1.0 reads [`CANCELLED`](MqlReference/errors.md#cancelled) for it, as 1.0 answered it.
 
 An embedded session reads `STATEMENT_DRAINED` without asking, because an application that embeds the engine runs the engine of the release it was built with. This is a change from 1.0 for such an application. The result, and an `MqlException` built from it, read the class `Transient` and the code `STATEMENT_DRAINED` where 1.0 gave `Cancellation` and `CANCELLED`, so a transaction function reruns the statement.

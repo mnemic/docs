@@ -6233,6 +6233,151 @@
       ]
     },
     {
+      "name": "optional session parameters on a server without them",
+      "about": "A ConnectWithSessionParameters whose parameters are all optional, refused with UNKNOWN_OPCODE by a server that predates it, reaches no outcome: the client sends a plain Connect asking for the same features on the same connection, with a new request identifier, whose Connect-Ok is the outcome.",
+      "section": "connection.md#servers-without-connectwithsessionparameters",
+      "kind": "client",
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000200011400736c6f775f71756572795f7468726573686f6c6405003235306d73010c007a6574612e756e6b6e6f776e010078",
+            "frame": "5a00000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000200011400736c6f775f71756572795f7468726573686f6c6405003235306d73010c007a6574612e756e6b6e6f776e010078",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1,
+              "parameters": [
+                {
+                  "flags": 1,
+                  "name": "slow_query_threshold",
+                  "value": "250ms"
+                },
+                {
+                  "flags": 1,
+                  "name": "zeta.unknown",
+                  "value": "x"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "01000000001400556e6b6e6f776e206f70636f64653a2030783633000e554e4b4e4f574e5f4f50434f4445",
+            "frame": "2c0000008101000000001400556e6b6e6f776e206f70636f64653a2030783633000e554e4b4e4f574e5f4f50434f4445",
+            "fields": {
+              "requestId": 1,
+              "sessionState": 0,
+              "message": "Unknown opcode: 0x63",
+              "errorClass": 0,
+              "code": "UNKNOWN_OPCODE"
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "020000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000000",
+            "frame": "2800000060020000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000000",
+            "fields": {
+              "requestId": 2,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "020000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080020000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 2,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a required session parameter on a server without them",
+      "about": "A ConnectWithSessionParameters giving a required parameter, refused with UNKNOWN_OPCODE by a server that predates it, fails with that refusal: the session cannot start with its parameters there.",
+      "section": "connection.md#servers-without-connectwithsessionparameters",
+      "kind": "client",
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 99,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000200001400736c6f775f71756572795f7468726573686f6c6405003235306d73010c007a6574612e756e6b6e6f776e010078",
+            "frame": "5a00000063010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264010000000200001400736c6f775f71756572795f7468726573686f6c6405003235306d73010c007a6574612e756e6b6e6f776e010078",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1,
+              "parameters": [
+                {
+                  "flags": 0,
+                  "name": "slow_query_threshold",
+                  "value": "250ms"
+                },
+                {
+                  "flags": 1,
+                  "name": "zeta.unknown",
+                  "value": "x"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "01000000001400556e6b6e6f776e206f70636f64653a2030783633000e554e4b4e4f574e5f4f50434f4445",
+            "frame": "2c0000008101000000001400556e6b6e6f776e206f70636f64653a2030783633000e554e4b4e4f574e5f4f50434f4445",
+            "fields": {
+              "requestId": 1,
+              "sessionState": 0,
+              "message": "Unknown opcode: 0x63",
+              "errorClass": 0,
+              "code": "UNKNOWN_OPCODE"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 0,
+            "code": "UNKNOWN_OPCODE"
+          }
+        }
+      ]
+    },
+    {
       "name": "Connect-Ok of another protocol version",
       "about": "A Connect-Ok whose protocol version is not 1 is fatal: the client faults the connection.",
       "section": "connection.md#connect-ok",

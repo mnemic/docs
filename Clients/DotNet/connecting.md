@@ -181,6 +181,48 @@ It prints:
 Signed in as sa, with no password in the URL
 ```
 
+## Session parameters at connect
+
+A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). Give them as `transport.SessionParameters` in the transport callback:
+
+```csharp
+using Mnemic.Abstractions.Storage;
+using Mnemic.Client.Remote;
+
+await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    Environment.GetEnvironmentVariable("MNEMIC_URL")!,
+    options => { },
+    transport => transport.SessionParameters = ConnectSessionParameters.Empty
+        .With("slow_query_threshold", "250ms"));
+
+var threshold = await shop.QueryAsync<SessionParameter>("SHOW slow_query_threshold");
+
+Console.WriteLine($"slow_query_threshold is {threshold[0].Value}, from {threshold[0].Source}");
+
+public sealed class SessionParameter {
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string Description { get; set; } = "";
+}
+```
+
+It prints:
+
+```text
+slow_query_threshold is 250ms, from connect
+```
+
+The values are the session's starting point. `SET` changes one for a while, and `SET slow_query_threshold = DEFAULT`, `RESET` and the reset of a pooled connection return it to the value the open gave. So give at connect what every unit of work wants, and `SET` what one operation needs.
+
+### Details
+
+- `With(name, value)` adds a required parameter, and `With(name, value, optional: true)` an optional one. Two names that differ only in case are the same parameter, and the later `With` replaces the earlier. A name holds only ASCII letters, digits, `_` and `.`, and `With` refuses another with `ArgumentException`.
+- A required parameter the database does not have fails the open with [`UNKNOWN_OBJECT`](../../MqlReference/errors.md#unknown_object), and a value it refuses with [`INVALID_VALUE`](../../MqlReference/errors.md#invalid_value). An optional one is skipped instead.
+- A server that predates session parameters at connect fails an open that gives a required one with [`UNKNOWN_OPCODE`](../../MqlReference/errors.md#unknown_opcode). When every one is optional, the client connects without them.
+- The parameters are part of what the [pool](pooling.md#session-parameters) keeps connections apart by.
+- A session parameter is never a credential. Its value shows in `SHOW` and in the audit record of a `SET`, so put no secret in one.
+
 ## A connection to the server
 
 A URL without a database, or whose database is [white space](../../Protocol/framing.md#white-space) alone, opens no database. It runs the statements that act on the server itself, such as listing its databases:

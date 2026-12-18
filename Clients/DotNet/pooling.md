@@ -36,17 +36,58 @@ Request 2: 5 products
 Request 3: 5 products
 ```
 
-The pool keeps connections apart by everything a connection is opened with: the scheme, the host, the port, the database, the user, the password and the TLS settings. The TLS settings are the fingerprint, the revocation check, the client certificate and a validator callback's instance. An open takes only a connection opened with its own settings.
+The pool keeps connections apart by everything a connection is opened with: the scheme, the host, the port, the database, the user, the password, the TLS settings and the [session parameters](#session-parameters). The TLS settings are the fingerprint, the revocation check, the client certificate and a validator callback's instance. An open takes only a connection opened with its own settings.
 
 ## Leasing a connection
 
 An open database holds its connection alone until it is disposed, so its session is its own: a transaction, a migration, settings made with `SET` and subscriptions belong to it ([how long to keep a database open](connecting.md#how-long-to-keep-a-database-open)). Disposing the database gives the connection back to the pool:
 
 - A connection whose session holds state, such as a transaction, a migration, settings or subscriptions, is reset first. The reset rolls back what was left open and clears what `SET` changed, so the next open gets a session like a new one. A reset that fails or does not answer within 5 seconds closes the connection.
+- The reset returns each session parameter to the value the connection's open gave ([session parameters](#session-parameters)), or else to its default.
 - A connection that still runs a statement when the database is disposed is closed instead, so nothing the database sent reaches the next one. So is a connection that faulted, whose session the server ended, or that used every request identifier.
 - From the moment its disposal begins, the database and everything it handed out refuse every call with `ObjectDisposedException` before anything is sent.
 
 The pool sends a reused connection a `Ping` before an open takes it, unless the connection heard from its server within the last 500 milliseconds. A connection that does not answer within 2 seconds is replaced, so an open seldom gets a connection the server already closed. One the pool finds closed, or whose session the server ended while it was idle, is replaced at once.
+
+## Session parameters
+
+Session parameters given at connect ([connecting](connecting.md#session-parameters-at-connect)) are part of a connection's settings. An open takes only a connection that gave the same parameters, with the same values. A value one request sets with `SET` lasts until the database is disposed:
+
+```csharp
+using Mnemic.Abstractions.Storage;
+using Mnemic.Client.Remote;
+
+var url = Environment.GetEnvironmentVariable("MNEMIC_URL")!;
+var parameters = ConnectSessionParameters.Empty.With("slow_query_threshold", "250ms");
+
+for (var request = 1; request <= 2; request++) {
+    await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+        url,
+        options => { },
+        transport => transport.SessionParameters = parameters);
+
+    var threshold = await shop.QueryAsync<SessionParameter>("SHOW slow_query_threshold");
+    Console.WriteLine($"Request {request}: {threshold[0].Value}, from {threshold[0].Source}");
+
+    await shop.ExecuteAsync("SET slow_query_threshold = '10ms'");
+}
+
+public sealed class SessionParameter {
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string Description { get; set; } = "";
+}
+```
+
+It prints:
+
+```text
+Request 1: 250ms, from connect
+Request 2: 250ms, from connect
+```
+
+The first request's `SET` made its session hold a setting, so the pool reset the connection when the database was disposed. The second request got the connection back with the value its open gave.
 
 ## Sizing and waiting
 

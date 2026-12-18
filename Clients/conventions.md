@@ -8,6 +8,7 @@ What an application can count on, in any language:
 - Opening a connection, the TLS handshake, the heartbeat, the pool and transaction retries start from the same values ([defaults](#defaults)).
 - A transaction function runs again on the same failures, and never after a `COMMIT` whose outcome is unknown ([retrying transactions](#retrying-transactions)).
 - A cancelled write that completed is reported with its outcome, never as cancelled ([cancellation](#cancellation)).
+- A session starts with the session parameters the application gives, on every server that takes them, and a pooled connection's reset returns to them ([session parameters at connect](#session-parameters-at-connect)).
 - A pooled connection comes back with nothing left of the last user's session, and a lease given back sends nothing more ([connection pools](#connection-pools)).
 - A subscription delivers its notifications in the order they arrived, and ends in the same three ways ([subscriptions](#subscriptions)).
 - Spans and metrics carry the same names and attributes ([telemetry](#telemetry)).
@@ -78,7 +79,7 @@ A client starts from these values, which its application may change. Each is the
 | Cancellation grace | 5 seconds for a cancelled request's terminal frame, then the connection closes ([cancellation](#cancellation)). |
 | Rows held after a cancel | 1 MiB, counted over the bodies of the row frames received and still undelivered, until the terminal frame ([cancellation](#cancellation)). |
 | Unread notifications | At most 1,024 held for the application to read. A client that hands each notification to a handler on the connection's reader, as the .NET client does, holds none ([subscriptions](#subscriptions)). |
-| Pool size | 16 connections in each pool, which a client that keeps its pools itself, as the .NET client does, keeps for each address, database, user, password and TLS settings. |
+| Pool size | 16 connections in each pool, which a client that keeps its pools itself, as the .NET client does, keeps for each address, database, user, password, TLS settings and session parameters. |
 | Pool idle time | A connection idle for 5 minutes is closed, checked every 60 seconds. |
 | Pool wait | An open that finds every connection leased waits 10 seconds, then fails with `PoolExhausted`. |
 | Pool probe | A reused connection that read no frame in the last 500 ms is probed with a Ping, and replaced when no Pong answers within 2 seconds. |
@@ -161,11 +162,23 @@ A client that hands an answer's rows to the application as they arrive leaves th
 
 A request whose caller stops waiting for it without cancelling it, as an abandoned promise does, is still read to its terminal frame, in the background and within the cancellation grace, so the connection stays usable, and its outcome is lost to the caller. In a language where dropping a future is how a task is cancelled, as in Rust, the drop cancels the request, which the client then settles as any other cancellation. A client's guide recommends an explicit timeout or cancellation for a write whose outcome matters.
 
+## Session parameters at connect
+
+An application may give the session parameters a session starts with, each a name, a value and whether it is optional. The server holds them as the session's baseline, which `SET` overrides and a reset returns to ([ConnectWithSessionParameters](../Protocol/connection.md#connectwithsessionparameters)). A client:
+
+- Sends a `ConnectWithSessionParameters` only when it is given at least one parameter, and otherwise the `Connect` it always sent.
+- Writes the parameters in ascending order of their names. Each name is folded by the rule of [names](../Protocol/result-schema.md#names), the folded names compare code point by code point, and a name comes before every longer name it begins. So `slow_query_threshold` comes before `Zeta.unknown`, though byte order puts `Z` first.
+- Refuses, before it opens a socket, two names that are the same without regard to case, more than 64 parameters, an empty name, a name over 127 bytes and a value over 4,096 bytes. It refuses too a name with a character other than an ASCII letter, a digit, `_` and `.`.
+- Goes on as [servers without ConnectWithSessionParameters](../Protocol/connection.md#servers-without-connectwithsessionparameters) says when a server predates the request, and remembers nothing of that server.
+- Gives every connection of a pool the pool's parameters, which are part of what keeps pools apart ([connection pools](#connection-pools)).
+
+A value one operation needs is set with `SET` on the session that runs it, and a reset returns it to the value the connect gave. A session parameter is never a credential. Its value shows in `SHOW`, in a pool's identity and in the audit record of a `SET`, so an application puts no secret in one.
+
 ## Connection pools
 
-A pool holds connections of one address, database, user, password and TLS settings: a pool the application makes opens every connection with the settings it was made with, and a client that keeps its pools itself keeps one for each set of settings, so no lease ever gets a connection opened with settings other than its own. A client leases a pooled connection to one user at a time and gives every lease these guarantees:
+A pool holds connections of one address, database, user, password, TLS settings and session parameters: a pool the application makes opens every connection with the settings it was made with, and a client that keeps its pools itself keeps one for each set of settings, so no lease ever gets a connection opened with settings other than its own. A client leases a pooled connection to one user at a time and gives every lease these guarantees:
 
-- A connection whose answers reported a nonzero [session state](../Protocol/requests.md#session-state) byte since its last Connect or reset returns to the pool only through a [ResetSession](../Protocol/connection.md#resetsession) that succeeded. A reset that fails or does not answer in time closes it at once.
+- A connection whose answers reported a nonzero [session state](../Protocol/requests.md#session-state) byte since its last Connect or reset returns to the pool only through a [ResetSession](../Protocol/connection.md#resetsession) that succeeded, which returns each session parameter to the value the pool's connect gave. A reset that fails or does not answer in time closes it at once.
 - A connection given back while a request on it still awaits its terminal frame is closed, so nothing one user sent reaches the next.
 - A reused connection is probed with a [Ping](../Protocol/connection.md#heartbeat) before it is leased, unless it read a frame from its server a short while before, and is replaced when no Pong answers in time.
 - A connection that faulted, read [SessionTerminated](../Protocol/push.md#sessionterminated) or the end of its stream, or used up its [request identifiers](../Protocol/requests.md#request-identifiers) is never leased again.

@@ -151,7 +151,14 @@ A parameter marked optional that the server cannot take is skipped, and the sess
 
 The server logs a skipped parameter at Debug and a plugin's failure at Error, with the name, and for a failure the plugin, never the value or the plugin's exception, whose message can quote it. A refused connect leaves the session the connection held, its values and its open transaction as they were. A database the administrator's `Connect` created stays created.
 
-A server that predates `ConnectWithSessionParameters` answers it with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode) and keeps the connection open. The .NET client sends a `ConnectWithSessionParameters` when it is given session parameters, and a `Connect` otherwise.
+### Servers without ConnectWithSessionParameters
+
+A server that predates `ConnectWithSessionParameters` answers it with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode) and keeps the connection open. A client sends one only when it is given session parameters, and a `Connect` otherwise, so a client given none works with every server. When the server refuses it so, the client goes on by its parameters:
+
+- Every parameter optional: the client sends a plain `Connect` on the same connection, asking for the same features, with a new request identifier. The session starts without the parameters, as on a server whose database has none of them. A server of 1.0 refuses that `Connect`'s features in turn, and the client sends it again without them ([features](#features)).
+- Any parameter required: the connect fails with `UNKNOWN_OPCODE`, since the session cannot start as the client asked.
+
+The client remembers nothing of the refusal, so its next connection gives its parameters again ([client conventions](../Clients/conventions.md#session-parameters-at-connect)).
 
 ## Features
 
