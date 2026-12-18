@@ -730,6 +730,7 @@ The statement is valid, and what it targets is not in the state it requires:
 - A point-in-time restore names a backup whose `IsPointInTimeRecoveryCapable` was `FALSE`, one below the floor an applied retention plan set, or a target the archive does not cover. `APPLY WAL ARCHIVE RETENTION` names a plan with blockers ([point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
 - A server plugin replays a captured row onto a temporal version whose window differs from the one it was captured from, or whose preceding version starts at another instant. Nothing of the row is written.
 - [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level) names a level above the write format ceiling while a loaded plugin holds it. The message names the plugin, and nothing changes.
+- `SET` names a plugin's setting that the plugin takes only when the connection opens ([plugin parameters](maintenance.md#plugin-parameters)).
 
 ```sql
 -- fails with OBJECT_NOT_IN_PREREQUISITE_STATE
@@ -1753,6 +1754,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="schema_barrier_transition_set_missing"></a>`SCHEMA_BARRIER_TRANSITION_SET_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="seal_state_diverged"></a>`SEAL_STATE_DIVERGED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="server_loop_stopped"></a>`SERVER_LOOP_STOPPED` | Internal | A loop of the server, accepting connections or renewing the certificate, stopped on a failure, and the server stops. Read the log row's failure, and start it again. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="session_parameter_plugin_failed"></a>`SESSION_PARAMETER_PLUGIN_FAILED` | PluginFault | A plugin failed while it checked a value given for one of its settings, so the `SET` did nothing. No health fault is recorded: the server log names the plugin. Check the plugin. | [Plugin parameters](maintenance.md#plugin-parameters) |
 | <a id="shutdown_catalog_read_gate_not_drained"></a>`SHUTDOWN_CATALOG_READ_GATE_NOT_DRAINED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="slot_index_out_of_range"></a>`SLOT_INDEX_OUT_OF_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="slot_page_type_invalid"></a>`SLOT_PAGE_TYPE_INVALID` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
