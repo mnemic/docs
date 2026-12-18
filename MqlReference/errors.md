@@ -1119,7 +1119,7 @@ To fix it, run the statement again: a new plan reads the current views. Retryabl
 
 Message, for example: `Statement yielded for atomic catalog publication; retry the statement.`
 
-A migration or a schema change published new definitions while the statement ran against the old ones, so the statement stopped rather than go on with them. Maintenance such as `ANALYZE` or `DEFRAGMENT` yields the same way. A statement that its caller, a deadline or an operator cancelled first reports that cancellation instead.
+A migration or a schema change published new definitions while the statement ran against the old ones, so the statement stopped rather than go on with them. Maintenance such as `ANALYZE` or `DEFRAGMENT` yields the same way. A statement that its caller, a deadline or an operator cancelled first reports that cancellation instead. A statement the publication stopped whose work the engine refused before it applied anything also reports this code, as 1.0 did, in place of [`STRUCTURAL_WRITE_UNAVAILABLE`](#structural_write_unavailable) for a write or an index change whose collection's admission was closed, or [`SCHEMA_GENERATION_CHANGED`](#schema_generation_changed) for a read that could not start under the definitions it was prepared against. A statement that failed for a reason of its own before it could stop reports that failure instead, such as [`COMMIT_OUTCOME_UNKNOWN`](#commit_outcome_unknown) for a commit whose outcome is unknown, which no client retries, or an error a plugin raised.
 
 To fix it, run the statement again: it reads the new definitions. Retryable. SQLSTATE `40001`.
 
