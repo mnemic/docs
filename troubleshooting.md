@@ -123,7 +123,7 @@ To see whether a setting is refused without starting the server, run the same co
 - an invalid TLS mode or certificate;
 - an argument given twice, or the same port for the database and diagnostics listeners;
 - an invalid admission byte count;
-- a setting a loaded plugin refuses, such as `MNEMIC_VAMANA_PAGE_CACHE_BYTES` ([plugin settings](configuration.md#what-the-server-leaves-at-its-defaults));
+- a setting a loaded plugin refuses, such as `MNEMIC_VAMANA_PAGE_CACHE_BYTES` ([plugin settings](configuration.md#what-the-server-leaves-at-its-defaults)), or a `MNEMIC_MAX_COMMIT_CHANGESET_BYTES` smaller than twice the part of a transaction's changes a plugin takes at a time ([locks and commits](configuration.md#locks-and-commits));
 - a data directory or spill directory the server cannot create or write ([permission or read-only filesystem failure](#permission-or-read-only-filesystem-failure));
 - a data directory another server holds ([the data directory is in use](#the-data-directory-is-in-use));
 - a data directory whose lock file another program keeps open, on Windows ([another program keeps a lock file open](#another-program-keeps-a-lock-file-open));

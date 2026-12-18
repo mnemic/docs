@@ -1131,6 +1131,14 @@ A migration or a schema change published new definitions while the statement ran
 
 To fix it, run the statement again: it reads the new definitions. Retryable. SQLSTATE `40001`.
 
+### `CHANGE_STAGING_TIMEOUT`
+
+Message: `The commit participant did not take part of the transaction's changes within the commit participant deadline; nothing was committed.`
+
+A server plugin takes part in each commit of the database and takes a transaction's changes in parts while the transaction runs. It did not take one part within its deadline ([`MNEMIC_COMMIT_PARTICIPANT_DEADLINE`](../configuration.md#locks-and-commits)), so the statement that handed it over failed and nothing was committed. Outside a transaction, the statement wrote nothing. Inside one, the transaction becomes abort-only, and its `COMMIT` fails with [`TX_ABORTED`](#tx_aborted) and rolls it back ([transactions](transactions.md)).
+
+To fix it, run the transaction again, once the plugin answers in time. Retryable. No SQLSTATE analogue.
+
 ### `COMMITS_CLOSING`
 
 Message: `The engine is closing, so it refused the commit and nothing was committed. Run the transaction again once the database is open.`
@@ -1332,6 +1340,8 @@ To fix it, run the statement again when the load drops, or give each database a 
 Message: `The transaction's row changes need <n> bytes, more than the <n> bytes one commit may carry, so the write failed and nothing was committed. Split the work into smaller transactions.`
 
 A server plugin takes part in each commit of the database, and a write would take the rows its transaction changed past what one commit may hand it. That is 256 MiB unless [`MNEMIC_MAX_COMMIT_CHANGESET_BYTES`](../configuration.md#locks-and-commits) sets another. Each changed row, including a row a statement derives, such as a view's, counts its key, its row images before and after the change and the `CreatedBy` attribution of each, plus 256 bytes for the row itself. So a statement that changes many small rows, such as a large `DELETE`, can meet the limit too. The write fails before the commit. Outside a transaction, the statement writes nothing. Inside one, the transaction becomes abort-only, and only a rollback ends it ([transactions](transactions.md)).
+
+A plugin that takes a transaction's changes in parts while the transaction runs takes them at the end of each statement, so the limit then counts only the changes it has not taken yet, and only a single statement that changes more than the limit fails.
 
 To fix it, split the work into smaller transactions, such as a large `UPDATE` or `DELETE` into ranges of keys. Retryable by its class, but running the same transaction again meets the same limit. SQLSTATE `54000`.
 
@@ -1575,6 +1585,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="catalog_spill_stale_reference"></a>`CATALOG_SPILL_STALE_REFERENCE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_spill_truncated"></a>`CATALOG_SPILL_TRUNCATED` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_transaction_overlay_mismatch"></a>`CATALOG_TRANSACTION_OVERLAY_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="change_staging_failed"></a>`CHANGE_STAGING_FAILED` | PluginFault | A server plugin that takes part in each commit failed to take part of a transaction's changes without refusing them, so the statement failed and nothing was committed. The transaction cannot commit, so roll it back. Check the plugin. | [Health](health.md) |
 | <a id="check_expression_invalid"></a>`CHECK_EXPRESSION_INVALID` | StructuralCorruption | A stored `CHECK` cannot be read. The engine checks every stored `CHECK` before a database's first statement, so such a `CHECK` fails that statement, even a read, and quarantines the catalog. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
 | <a id="check_registry_drop_owner_missing"></a>`CHECK_REGISTRY_DROP_OWNER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="check_registry_owner_identity_unavailable"></a>`CHECK_REGISTRY_OWNER_IDENTITY_UNAVAILABLE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
