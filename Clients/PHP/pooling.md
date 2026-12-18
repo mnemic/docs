@@ -41,7 +41,7 @@ It prints:
 1 connection idle, reused by the second query
 ```
 
-A query's lease is held until its rows settled, read to their end or closed, or until they are dropped, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user, password and TLS setup, those of its URL and its options, and two pools never share one. A pool opens nothing until a lease needs a connection. Opening one is bounded by the TCP open, the TLS handshake and the Connect answer together ([timeouts](connecting.md#timeouts-and-the-heartbeat)).
+A query's lease is held until its rows settled, read to their end or closed, or until they are dropped, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user, password, TLS setup and [session parameters](#session-parameters), those of its URL and its options, and two pools never share one. A pool opens nothing until a lease needs a connection. Opening one is bounded by the TCP open, the TLS handshake and the Connect answer together ([timeouts](connecting.md#timeouts-and-the-heartbeat)).
 
 ## Under FPM and in workers
 
@@ -163,6 +163,10 @@ A `Lease` runs statements as a connection does. A returned connection whose sess
 - Once released, a lease refuses every one of these with an `InvalidOperationException` before anything is sent, since the connection may already be the next holder's. `isReleased()` and `isClosed()` still answer, the latter `true` once it was released, or once its connection closed, failed or had its session ended while it was held.
 - A transaction begun on a lease holds the lease, so a lease no variable holds goes back to the pool only once the transaction is dropped. It ends when the lease is released, since the pool's reset rolls it back: its `execute`, `query` and `commit` then throw an `InvalidOperationException` before anything is sent, `isActive()` is `false`, and `rollback`, and dropping it, send nothing.
 - A lease's `runTransaction` released while its work runs sends nothing more and runs the work no further time, throwing the failure that decided the attempt. A lease's `batch` refuses the statement or the `COMMIT` it would send next.
+
+## Session parameters
+
+The `ConnectionOptions` a pool's `PoolOptions` hold give the session parameters every connection of the pool starts its session with, beside the `set.` parameters of its URL ([session parameters at connect](connecting.md#session-parameters-at-connect)). The reset of a returned connection returns each parameter to that value, whatever `SET` the last holder ran, so the next holder starts where every connection of the pool starts. A value one unit of work needs is set with `SET` on its lease. A session parameter is never a credential, so put no secret in one.
 
 ## Sizing and waiting
 

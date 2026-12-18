@@ -172,6 +172,7 @@ An application may give the session parameters a session starts with, each a nam
 - Writes the parameters in ascending order of their names. Each name is folded by the rule of [names](../Protocol/result-schema.md#names), the folded names compare code point by code point, and a name comes before every longer name it begins. So `slow_query_threshold` comes before `Zeta.unknown`, though byte order puts `Z` first.
 - Refuses, before it opens a socket, two names that are the same without regard to case, more than 64 parameters, an empty name, a name over 127 bytes and a value over 4,096 bytes. It refuses too a name with a character other than an ASCII letter, a digit, `_` and `.`, and parameters that do not fit the 16 383 bytes of a `Connect` beside the database name and the credentials.
 - Reads a URL's `set.` parameters as required parameters, and refuses before it opens a socket a name its options give too with another value or as optional, as it refuses two fingerprints that name different keys.
+- Where it reads the URL into a configuration the program then changes, as Go's `Config` and Rust's are, holds the URL's parameters there, and lets the program change them as it changes the URL's database.
 - Goes on as [servers without ConnectWithSessionParameters](../Protocol/connection.md#servers-without-connectwithsessionparameters) says when a server predates the request, and remembers nothing of that server.
 - Gives every connection of a pool the pool's parameters, which are part of what keeps pools apart ([connection pools](#connection-pools)).
 

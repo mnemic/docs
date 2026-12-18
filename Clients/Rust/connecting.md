@@ -69,19 +69,22 @@ connected to the URL's database: true
 `Connection::connect(url)` parses a URL and connects in one call, and `"…".parse::<Config>()` reads a URL as `Config::parse` does. A URL has this form:
 
 ```text
-tcps://user:password@host:port/database?fingerprint=<fingerprint>
+tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<value>
 ```
 
 - `tcps` connects over TLS 1.2 or 1.3. `tcp` connects without TLS, which a server refuses unless its operator turned TLS off and accepted that passwords travel in the clear ([configuration](../../configuration.md#standalone-server-environment)).
 - The port is `5150` when the URL names none.
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it, and any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns, and starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used.
-- `fingerprint`, the one query parameter, trusts a server's own certificate by its fingerprint, on a `tcps` URL alone ([a server's own certificate](#a-servers-own-certificate)).
+- `fingerprint`, a query parameter given at most once, trusts a server's own certificate by its fingerprint, on a `tcps` URL alone ([a server's own certificate](#a-servers-own-certificate)).
+- `set.` parameters, such as `?set.slow_query_threshold=500ms`, start the session with their values, on either scheme ([session parameters at connect](#session-parameters-at-connect)).
 - A user name, password or database name that holds a character a URL reserves, such as a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded. `Config::with_credentials` and `Config::with_database` take such a name as it is.
 
 The client refuses a URL that breaks the grammar before it sends anything, with an `Error::Refused` whose `rule()` names the rule the URL broke ([URLs](../../Protocol/connection.md#urls)). Such a URL has one of these:
 
-- a query other than one `fingerprint`, or a fingerprint on a `tcp` URL
+- a query other than one `fingerprint` and `set.` parameters, or a fingerprint on a `tcp` URL
+- a `set.` parameter without `=`, with an empty name, a name over 127 bytes or a value over 4,096 bytes, named twice without regard to case, or more than 64 of them
+- a `set.` name with a character other than an ASCII letter, a digit, `_` and `.`
 - a fragment, a second path segment or a second `@`
 - an empty user name, host or port
 - a `%` without two hexadecimal digits
@@ -487,6 +490,50 @@ signed in as sa
 ```
 
 With the password apart, the URL needs none, such as `tcps://sa@localhost:5150/shop?fingerprint=<fingerprint>`. `Config`'s `Debug` writes no password.
+
+## Session parameters at connect
+
+A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). `Config::with_session_parameter` gives one, a name and a value:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::{Config, Connection};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::parse(&env::var("MNEMIC_URL")?)?
+        .with_session_parameter("slow_query_threshold", "250ms");
+    let shop = Connection::connect_with(&config).await?;
+
+    let shown = shop.execute("SHOW slow_query_threshold").await?;
+    let row = &shown.rows()[0];
+    println!(
+        "slow_query_threshold is {}, from {}",
+        row.get::<String>("Value")?,
+        row.get::<String>("Source")?
+    );
+    shop.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+slow_query_threshold is 250ms, from connect
+```
+
+The values are the session's starting point. `SET` changes one for a while, and `SET slow_query_threshold = DEFAULT`, `RESET` and the reset of a pooled connection return it to the value the connect gave. So give at connect what every unit of work wants, and `SET` what one operation needs.
+
+### Details
+
+- `with_optional_session_parameter(name, value)` gives an optional parameter, and either replaces a parameter of the same name. A database that does not have an optional parameter, or refuses its value, skips it. A required one fails the connect with [`UNKNOWN_OBJECT`](../../MqlReference/errors.md#unknown_object) or [`INVALID_VALUE`](../../MqlReference/errors.md#invalid_value).
+- A URL gives required ones as `set.` query parameters, such as `?set.slow_query_threshold=250ms`, percent-encoded as a database name is. `Config::parse` puts them in the `Config`, where a program changes them as it changes the URL's database.
+- Two names that differ only in case are the same parameter. A name given twice, an empty name, a name over 127 bytes, a value over 4,096 bytes and more than 64 parameters are refused before a socket opens. So is a name with a character other than an ASCII letter, a digit, `_` and `.`.
+- A server that predates session parameters at connect fails a connect that gives a required one with [`UNKNOWN_OPCODE`](../../MqlReference/errors.md#unknown_opcode). When every one is optional, the client connects without them.
+- A `PoolConfig`'s `Config` gives them to every connection of its pool ([the pool](pooling.md#session-parameters)).
+- A session parameter is never a credential. Its value shows in `SHOW` and in the audit record of a `SET`, so put no secret in one.
 
 ## A connection to the server
 

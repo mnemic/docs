@@ -48,7 +48,7 @@ at most 16 connections
 
 - A query's lease is held until its rows run out or are dropped, and a subscription's until it ends ([subscriptions](subscriptions.md)).
 - A statement the client refuses, such as one with a value it cannot bind, is refused before the call waits for a lease. So a pool whose connections are all leased, or a server that is down, never hides the refusal.
-- Every connection of a pool opens with the same `Config`, with the same server, database, user, password and TLS settings, and two pools never share one.
+- Every connection of a pool opens with the same `Config`, with the same server, database, user, password, TLS settings and [session parameters](#session-parameters), and two pools never share one.
 - A `Pool` is a handle that clones cheaply, and it opens connections as leases need them.
 - A pool is made inside a tokio runtime, whose tasks give leases back and close idle connections. `mnemic::blocking::Pool` is the same for the blocking API, with a thread of its own for that.
 
@@ -104,6 +104,10 @@ the next lease holds state: false
 - A reused connection is probed with a Ping before it is leased, unless it read a frame from the server a short while before, and replaced when the Pong is late.
 - `release` consumes the lease, so nothing can be sent on it afterwards. Dropping a lease gives it back the same way, on a task of the pool's.
 - A transaction begun on a lease borrows it, as its `transaction` and `batch` do while they run. A program that releases or drops the lease before its transaction ends does not compile, and a transaction dropped first sends its `ROLLBACK` before the lease goes back.
+
+## Session parameters
+
+A `PoolConfig`'s `Config` holds the session parameters every connection of the pool starts its session with ([session parameters at connect](connecting.md#session-parameters-at-connect)). The reset of a returned connection returns each parameter to that value, whatever `SET` the last holder ran, so the next holder starts where every connection of the pool starts. A value one unit of work needs is set with `SET` on its lease. A session parameter is never a credential, so put no secret in one.
 
 ## Sizing and waiting
 

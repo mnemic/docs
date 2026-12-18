@@ -56,7 +56,7 @@ It prints:
 ```
 
 - A query's lease is held until its rows run out or are closed, and a subscription's until it ends ([subscriptions](subscriptions.md)).
-- Every connection of a pool has the same server, database, user and TLS setup, and two pools never share one.
+- Every connection of a pool has the same server, database, user, TLS setup and [session parameters](#session-parameters), and two pools never share one.
 - A pool is safe for concurrent use. It opens connections as leases need them, each open bounded by the TCP open, the TLS handshake and the `Connect` answer together ([timeouts](connecting.md#timeouts-and-the-heartbeat)).
 
 ## Leasing a connection
@@ -131,6 +131,10 @@ A returned connection whose session holds state, a transaction, a migration, set
 - A statement another goroutine sends on the lease while `Release` runs either reached the connection first, and is this holder's, or is refused the same way. So is one sent on a transaction, a batch or a subscription the lease made. `Release` waits for no statement's answer.
 
 A transaction begun on a lease ends when the lease is released, since the pool's reset rolls it back and the connection may already be the next holder's. Its `Exec`, `Query` and `Commit` return `mnemic.ErrLeaseReleased` before anything is sent. Its `Rollback` sends nothing and returns `mnemic.ErrTxDone`, so a deferred `Rollback` is safe. A lease's `RunTx` released while its function runs sends nothing more and runs the function no further time, returning the failure that decided the attempt. A lease's `Batch` refuses the statement or the `COMMIT` it would send next.
+
+## Session parameters
+
+A `PoolConfig`'s embedded `Config` holds the `SessionParameters` every connection of the pool starts its session with ([session parameters at connect](connecting.md#session-parameters-at-connect)). The reset of a returned connection returns each parameter to that value, whatever `SET` the last holder ran, so the next holder starts where every connection of the pool starts. A value one unit of work needs is set with `SET` on its lease. A session parameter is never a credential, so put no secret in one.
 
 ## Sizing and waiting
 

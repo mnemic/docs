@@ -29,7 +29,7 @@ It prints:
 0 leased of at most 8
 ```
 
-`query`, `execute`, `transaction` and `batch` on a client each lease a connection for their call and give it back when the answer ended. `subscribe` keeps its lease for as long as the subscription lives ([subscriptions](subscriptions.md)). So calls made at once run at once on different connections. Every connection of a client has the same server, database, user and TLS setup, and two clients never share one.
+`query`, `execute`, `transaction` and `batch` on a client each lease a connection for their call and give it back when the answer ended. `subscribe` keeps its lease for as long as the subscription lives ([subscriptions](subscriptions.md)). So calls made at once run at once on different connections. Every connection of a client has the same server, database, user, TLS setup and [session parameters](#session-parameters), and two clients never share one.
 
 ## Leasing a connection
 
@@ -94,6 +94,10 @@ A transaction run on a lease ends with it. Released while its function runs, the
 - The function does not run again, and `transaction` throws the failure that decided the attempt.
 
 A batch run on a lease refuses the statement or the `COMMIT` it would send next in the same way.
+
+## Session parameters
+
+`createClient` takes the `sessionParameters` option `connect` takes, and every connection of its pool starts its session with them ([session parameters at connect](connecting.md#session-parameters-at-connect)). The reset of a returned connection returns each parameter to that value, whatever `SET` the last holder ran, so the next holder starts where every connection of the pool starts. A `SET` lasts as long as the lease it ran on. A session parameter is never a credential, so put no secret in one.
 
 ## Sizing and waiting
 
