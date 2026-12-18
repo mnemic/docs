@@ -9,7 +9,8 @@ A client is pointed at a server by a URL, which every client reads by the same g
 ```
 url      = scheme "://" [ userinfo "@" ] host [ ":" port ] [ "/" [ database ] ] [ "?" query ]
 userinfo = user [ ":" password ]
-query    = "fingerprint=" fingerprint
+query    = param *( "&" param )
+param    = "fingerprint=" fingerprint / "set." name "=" value
 ```
 
 | Part | Rule |
@@ -19,9 +20,10 @@ query    = "fingerprint=" fingerprint
 | `host` | A host name or IPv4 address, or an IPv6 address in brackets in any text form of RFC 4291 section 2.2: eight groups, groups compressed with `::`, or six groups and an embedded IPv4 address (`[::1]`, `[2001:db8::1]`, `[::ffff:192.0.2.1]`), without a zone. It holds no `:`, `/`, `@`, `[`, `]` or `%` outside the brackets and is never empty. A client connects to every address a name resolves to, IPv6 and IPv4, in the order the resolver gives them, until one connects. On a platform whose socket resolves the name and chooses among its addresses itself, such as Cloudflare Workers, the connection that platform opens meets this rule. |
 | `port` | 1 to 5 ASCII digits, `0` to `9`, naming 1 to 65535. Without the `:` and the port, the port is 5150. |
 | `database` | One path segment, percent-decoded. An empty path or a lone `/` opens a [server-level connection](#server-level-connections). |
-| `fingerprint` | On a `tcps` URL alone, the one query parameter, its name in lower case: the [fingerprint](#transport) of the server's certificate, percent-decoded, 64 hexadecimal digits in either case with an optional `:` between two pairs. A client trusts the server by it in place of an authority, and a fingerprint its options give too must name the same bytes ([certificate fingerprints](../Clients/conventions.md#certificate-fingerprints)). |
+| `fingerprint` | On a `tcps` URL alone, a query parameter given at most once, its name in lower case: the [fingerprint](#transport) of the server's certificate, percent-decoded, 64 hexadecimal digits in either case with an optional `:` between two pairs. A client trusts the server by it in place of an authority, and a fingerprint its options give too must name the same bytes ([certificate fingerprints](../Clients/conventions.md#certificate-fingerprints)). |
+| `set.` | On either scheme, up to 64 query parameters whose names begin with `set.` in lower case. Each gives a required [session parameter](#connectwithsessionparameters) the client sends at connect: its name is the percent-decoded text between `set.` and the first `=`, 1 to 127 ASCII letters, digits, `_` and `.`, and its value the percent-decoded text after that `=`, at most 4 096 bytes. A name the client's options give too must have the same value there, required there too ([session parameters at connect](../Clients/conventions.md#session-parameters-at-connect)). |
 
-Percent-decoding reads `%` and two hexadecimal digits, in either case, as one byte and every other character as its own UTF-8, and the bytes it gives must be strict UTF-8 ([strict UTF-8](framing.md#strict-utf-8)). The decoded user name, password and database go into the `Connect` frame as they are. A raw `@` in the user information, `/` in the database or `%` anywhere is therefore written `%40`, `%2F` and `%25`, and a `?` or `#` in any of them `%3F` and `%23`.
+Percent-decoding reads `%` and two hexadecimal digits, in either case, as one byte and every other character, a `+` among them, as its own UTF-8, and the bytes it gives must be strict UTF-8 ([strict UTF-8](framing.md#strict-utf-8)). The decoded user name, password and database go into the `Connect` frame as they are, and each `set.` name and value into a `ConnectWithSessionParameters`. A raw `@` in the user information, `/` in the database or `%` anywhere is therefore written `%40`, `%2F` and `%25`, a `?` or `#` in any of them `%3F` and `%23`, and a `&` in a `set.` parameter `%26`.
 
 A client refuses these URLs before it opens any connection:
 
@@ -30,9 +32,10 @@ A client refuses these URLs before it opens any connection:
 - a `%` that two hexadecimal digits do not follow, or decoded text that is not strict UTF-8;
 - an empty host, or a bracketed host that is no IPv6 address or that names a zone (`[fe80::1%25eth0]`);
 - an empty `:port`, or a port outside 1 to 65535;
-- a query that is anything but `fingerprint` parameters (`?timeout=5`, a lone `?`, `?FINGERPRINT=`, or a fingerprint beside another parameter);
+- a query parameter that neither is `fingerprint` nor begins with `set.`, both in lower case as written (`?timeout=5`, a lone `?`, an empty parameter, `?FINGERPRINT=`, `?SET.x=1`);
 - a fingerprint named twice, or a fingerprint value that is not 64 hexadecimal digits with an optional `:` between two pairs, including an empty one;
-- a fingerprint on a `tcp` URL, which has no TLS to check it.
+- a fingerprint on a `tcp` URL, which has no TLS to check it;
+- a `set.` parameter without its `=`, with an empty name, a name over 127 bytes or a value over 4 096 bytes once decoded, two `set.` names that differ only in case or not at all, or more than 64 of them.
 
 The conformance kit's [`urls.json`](conformance.md#urlsjson) holds URLs a client accepts, with the parts it reads, and URLs it refuses, each with the rule it breaks.
 
@@ -42,6 +45,7 @@ The conformance kit's [`urls.json`](conformance.md#urlsjson) holds URLs a client
 | `tcp://app:p%40ss@[::1]:6000/` | `::1`, port 6000, a server-level connection with the password `p@ss` |
 | `tcps://app@db.example.com:5150/my%20db` | database `my db` as user `app`, the password given another way |
 | `tcps://app:s3cret@localhost/shop?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6` | `localhost`, port 5150, over TLS, trusting the server whose certificate has that fingerprint |
+| `tcps://app@db.example.com/shop?set.slow_query_threshold=500ms` | database `shop` as user `app`, the session starting with a `slow_query_threshold` of 500 milliseconds |
 
 ## Transport
 

@@ -587,6 +587,482 @@
       "database": "db",
       "serverLevel": false,
       "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+    },
+    {
+      "name": "a session parameter",
+      "url": "tcp://app@db.example.com/shop?set.slow_query_threshold=500ms",
+      "scheme": "tcp",
+      "user": "app",
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "slow_query_threshold",
+          "value": "500ms"
+        }
+      ]
+    },
+    {
+      "name": "session parameters beside a fingerprint",
+      "url": "tcps://db.example.com/shop?set.slow_query_threshold=500ms&fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6&set.app.region=eu",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "db.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "sessionParameters": [
+        {
+          "name": "app.region",
+          "value": "eu"
+        },
+        {
+          "name": "slow_query_threshold",
+          "value": "500ms"
+        }
+      ]
+    },
+    {
+      "name": "session parameters a client orders by the name rule, not by bytes",
+      "url": "tcp://h/db?set.Zeta.unknown=x&set.slow_query_threshold=250ms",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "slow_query_threshold",
+          "value": "250ms"
+        },
+        {
+          "name": "Zeta.unknown",
+          "value": "x"
+        }
+      ]
+    },
+    {
+      "name": "a percent-encoded session parameter value",
+      "url": "tcp://h/db?set.app.note=a%26b%3Dc%20d%C3%A9",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "app.note",
+          "value": "a&b=c dé"
+        }
+      ]
+    },
+    {
+      "name": "a percent-encoded session parameter name",
+      "url": "tcp://h/db?set.app%2Enote=x",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "app.note",
+          "value": "x"
+        }
+      ]
+    },
+    {
+      "name": "a plus sign in a session parameter value, which is no space",
+      "url": "tcp://h/db?set.app.note=a+b",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "app.note",
+          "value": "a+b"
+        }
+      ]
+    },
+    {
+      "name": "an empty session parameter value",
+      "url": "tcp://h/db?set.app.tag=",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "app.tag",
+          "value": ""
+        }
+      ]
+    },
+    {
+      "name": "an equals sign in a session parameter value",
+      "url": "tcp://h/db?set.app.filter=a=b",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "app.filter",
+          "value": "a=b"
+        }
+      ]
+    },
+    {
+      "name": "a session parameter on a server-level URL",
+      "url": "tcp://h/?set.slow_query_threshold=1s",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "slow_query_threshold",
+          "value": "1s"
+        }
+      ]
+    },
+    {
+      "name": "a session parameter name of 127 bytes",
+      "url": "tcp://h/db?set.nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn=1",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "name": "a session parameter value of 4,096 bytes",
+      "url": "tcp://h/db?set.app.note=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "app.note",
+          "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+        }
+      ]
+    },
+    {
+      "name": "64 session parameters",
+      "url": "tcp://h/db?set.app.p0=1&set.app.p1=1&set.app.p2=1&set.app.p3=1&set.app.p4=1&set.app.p5=1&set.app.p6=1&set.app.p7=1&set.app.p8=1&set.app.p9=1&set.app.p10=1&set.app.p11=1&set.app.p12=1&set.app.p13=1&set.app.p14=1&set.app.p15=1&set.app.p16=1&set.app.p17=1&set.app.p18=1&set.app.p19=1&set.app.p20=1&set.app.p21=1&set.app.p22=1&set.app.p23=1&set.app.p24=1&set.app.p25=1&set.app.p26=1&set.app.p27=1&set.app.p28=1&set.app.p29=1&set.app.p30=1&set.app.p31=1&set.app.p32=1&set.app.p33=1&set.app.p34=1&set.app.p35=1&set.app.p36=1&set.app.p37=1&set.app.p38=1&set.app.p39=1&set.app.p40=1&set.app.p41=1&set.app.p42=1&set.app.p43=1&set.app.p44=1&set.app.p45=1&set.app.p46=1&set.app.p47=1&set.app.p48=1&set.app.p49=1&set.app.p50=1&set.app.p51=1&set.app.p52=1&set.app.p53=1&set.app.p54=1&set.app.p55=1&set.app.p56=1&set.app.p57=1&set.app.p58=1&set.app.p59=1&set.app.p60=1&set.app.p61=1&set.app.p62=1&set.app.p63=1",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "sessionParameters": [
+        {
+          "name": "app.p0",
+          "value": "1"
+        },
+        {
+          "name": "app.p1",
+          "value": "1"
+        },
+        {
+          "name": "app.p10",
+          "value": "1"
+        },
+        {
+          "name": "app.p11",
+          "value": "1"
+        },
+        {
+          "name": "app.p12",
+          "value": "1"
+        },
+        {
+          "name": "app.p13",
+          "value": "1"
+        },
+        {
+          "name": "app.p14",
+          "value": "1"
+        },
+        {
+          "name": "app.p15",
+          "value": "1"
+        },
+        {
+          "name": "app.p16",
+          "value": "1"
+        },
+        {
+          "name": "app.p17",
+          "value": "1"
+        },
+        {
+          "name": "app.p18",
+          "value": "1"
+        },
+        {
+          "name": "app.p19",
+          "value": "1"
+        },
+        {
+          "name": "app.p2",
+          "value": "1"
+        },
+        {
+          "name": "app.p20",
+          "value": "1"
+        },
+        {
+          "name": "app.p21",
+          "value": "1"
+        },
+        {
+          "name": "app.p22",
+          "value": "1"
+        },
+        {
+          "name": "app.p23",
+          "value": "1"
+        },
+        {
+          "name": "app.p24",
+          "value": "1"
+        },
+        {
+          "name": "app.p25",
+          "value": "1"
+        },
+        {
+          "name": "app.p26",
+          "value": "1"
+        },
+        {
+          "name": "app.p27",
+          "value": "1"
+        },
+        {
+          "name": "app.p28",
+          "value": "1"
+        },
+        {
+          "name": "app.p29",
+          "value": "1"
+        },
+        {
+          "name": "app.p3",
+          "value": "1"
+        },
+        {
+          "name": "app.p30",
+          "value": "1"
+        },
+        {
+          "name": "app.p31",
+          "value": "1"
+        },
+        {
+          "name": "app.p32",
+          "value": "1"
+        },
+        {
+          "name": "app.p33",
+          "value": "1"
+        },
+        {
+          "name": "app.p34",
+          "value": "1"
+        },
+        {
+          "name": "app.p35",
+          "value": "1"
+        },
+        {
+          "name": "app.p36",
+          "value": "1"
+        },
+        {
+          "name": "app.p37",
+          "value": "1"
+        },
+        {
+          "name": "app.p38",
+          "value": "1"
+        },
+        {
+          "name": "app.p39",
+          "value": "1"
+        },
+        {
+          "name": "app.p4",
+          "value": "1"
+        },
+        {
+          "name": "app.p40",
+          "value": "1"
+        },
+        {
+          "name": "app.p41",
+          "value": "1"
+        },
+        {
+          "name": "app.p42",
+          "value": "1"
+        },
+        {
+          "name": "app.p43",
+          "value": "1"
+        },
+        {
+          "name": "app.p44",
+          "value": "1"
+        },
+        {
+          "name": "app.p45",
+          "value": "1"
+        },
+        {
+          "name": "app.p46",
+          "value": "1"
+        },
+        {
+          "name": "app.p47",
+          "value": "1"
+        },
+        {
+          "name": "app.p48",
+          "value": "1"
+        },
+        {
+          "name": "app.p49",
+          "value": "1"
+        },
+        {
+          "name": "app.p5",
+          "value": "1"
+        },
+        {
+          "name": "app.p50",
+          "value": "1"
+        },
+        {
+          "name": "app.p51",
+          "value": "1"
+        },
+        {
+          "name": "app.p52",
+          "value": "1"
+        },
+        {
+          "name": "app.p53",
+          "value": "1"
+        },
+        {
+          "name": "app.p54",
+          "value": "1"
+        },
+        {
+          "name": "app.p55",
+          "value": "1"
+        },
+        {
+          "name": "app.p56",
+          "value": "1"
+        },
+        {
+          "name": "app.p57",
+          "value": "1"
+        },
+        {
+          "name": "app.p58",
+          "value": "1"
+        },
+        {
+          "name": "app.p59",
+          "value": "1"
+        },
+        {
+          "name": "app.p6",
+          "value": "1"
+        },
+        {
+          "name": "app.p60",
+          "value": "1"
+        },
+        {
+          "name": "app.p61",
+          "value": "1"
+        },
+        {
+          "name": "app.p62",
+          "value": "1"
+        },
+        {
+          "name": "app.p63",
+          "value": "1"
+        },
+        {
+          "name": "app.p7",
+          "value": "1"
+        },
+        {
+          "name": "app.p8",
+          "value": "1"
+        },
+        {
+          "name": "app.p9",
+          "value": "1"
+        }
+      ]
     }
   ],
   "refused": [
@@ -968,6 +1444,101 @@
     {
       "name": "a fingerprint on a tcp URL whose scheme is in upper case",
       "url": "TCP://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "rule": "tls"
+    },
+    {
+      "name": "a session parameter without a value",
+      "url": "tcp://h/db?set.slow_query_threshold",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter without a name",
+      "url": "tcp://h/db?set.=500ms",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter given twice",
+      "url": "tcp://h/db?set.app.mode=fast&set.app.mode=safe",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter given twice in another case",
+      "url": "tcp://h/db?set.app.mode=fast&set.APP.Mode=fast",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter name of 128 bytes",
+      "url": "tcp://h/db?set.nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn=1",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter value of 4,097 bytes",
+      "url": "tcp://h/db?set.app.note=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "rule": "set"
+    },
+    {
+      "name": "65 session parameters",
+      "url": "tcp://h/db?set.app.p0=1&set.app.p1=1&set.app.p2=1&set.app.p3=1&set.app.p4=1&set.app.p5=1&set.app.p6=1&set.app.p7=1&set.app.p8=1&set.app.p9=1&set.app.p10=1&set.app.p11=1&set.app.p12=1&set.app.p13=1&set.app.p14=1&set.app.p15=1&set.app.p16=1&set.app.p17=1&set.app.p18=1&set.app.p19=1&set.app.p20=1&set.app.p21=1&set.app.p22=1&set.app.p23=1&set.app.p24=1&set.app.p25=1&set.app.p26=1&set.app.p27=1&set.app.p28=1&set.app.p29=1&set.app.p30=1&set.app.p31=1&set.app.p32=1&set.app.p33=1&set.app.p34=1&set.app.p35=1&set.app.p36=1&set.app.p37=1&set.app.p38=1&set.app.p39=1&set.app.p40=1&set.app.p41=1&set.app.p42=1&set.app.p43=1&set.app.p44=1&set.app.p45=1&set.app.p46=1&set.app.p47=1&set.app.p48=1&set.app.p49=1&set.app.p50=1&set.app.p51=1&set.app.p52=1&set.app.p53=1&set.app.p54=1&set.app.p55=1&set.app.p56=1&set.app.p57=1&set.app.p58=1&set.app.p59=1&set.app.p60=1&set.app.p61=1&set.app.p62=1&set.app.p63=1&set.app.p64=1",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter name holding a line break",
+      "url": "tcp://h/db?set.app%0Anote=x",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter name holding a space",
+      "url": "tcp://h/db?set.app%20note=x",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter name holding a hyphen",
+      "url": "tcp://h/db?set.app-note=x",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter name holding a letter outside ASCII",
+      "url": "tcp://h/db?set.caf%C3%A9.mode=x",
+      "rule": "set"
+    },
+    {
+      "name": "a session parameter named in upper case",
+      "url": "tcp://h/db?SET.slow_query_threshold=500ms",
+      "rule": "query"
+    },
+    {
+      "name": "a session parameter named in mixed case",
+      "url": "tcp://h/db?Set.slow_query_threshold=500ms",
+      "rule": "query"
+    },
+    {
+      "name": "a set parameter without its dot",
+      "url": "tcp://h/db?set=slow_query_threshold",
+      "rule": "query"
+    },
+    {
+      "name": "a percent-encoded set prefix",
+      "url": "tcp://h/db?%73et.slow_query_threshold=500ms",
+      "rule": "query"
+    },
+    {
+      "name": "an empty parameter after a session parameter",
+      "url": "tcp://h/db?set.slow_query_threshold=500ms&",
+      "rule": "query"
+    },
+    {
+      "name": "a session parameter with a percent before no hexadecimal digits",
+      "url": "tcp://h/db?set.app.note=100%",
+      "rule": "percent"
+    },
+    {
+      "name": "a session parameter that decodes to bytes that are not UTF-8",
+      "url": "tcp://h/db?set.app.note=%FF",
+      "rule": "utf8"
+    },
+    {
+      "name": "a session parameter beside a fingerprint on a tcp URL",
+      "url": "tcp://h/db?set.slow_query_threshold=500ms&fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
       "rule": "tls"
     }
   ]

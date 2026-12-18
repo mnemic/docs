@@ -137,7 +137,7 @@ The Studio a server serves connects to that server and no other. To work with ot
 1. Choose **Connect** on the toolbar, or press Ctrl+O.
 2. Paste a connection URL, such as the quickstart's `MNEMIC_URL`, into **Connection URL**. Studio fills in the host, the port, the login and the certificate's fingerprint from it, and moves its password into the masked **Password** field, so the URL field is empty again.
 3. Or fill in the fields yourself: **Host**, **Port**, **Login** and **Password**. Keep **Use TLS** on, choose **When it has this fingerprint**, and paste the fingerprint from the server's log into **Certificate fingerprint**.
-4. Choose **Connect**. Studio connects to the server itself, so open the URL's database from the Object Explorer.
+4. Choose **Connect**. Studio connects to the server itself, so open the URL's database from the Object Explorer. The URL's `set.` parameters fill no field: Studio's session starts with the server's values.
 
 The desktop application lists the servers you connected to under **Recent servers**, and can keep their passwords in your Windows account (**Remember password**). For a server that asks for a client certificate, pick one of yours under **Client certificate**.
 

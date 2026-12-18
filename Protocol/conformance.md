@@ -8,7 +8,7 @@ The conformance kit is a set of files a client in any language tests itself agai
 | `frames.json` | Every frame except the result schema and row frames, with its decoded fields, and payloads a client must reject. | Build each client frame and compare its bytes. Parse each server frame and compare its fields. Feed each malformed payload to its parser and expect a protocol fault. |
 | `results.json` | Statements a server answered, with the result schema payload, the row documents and the end of each answer, and what they decode to, and result schemas and rows a client must reject. | Decode the bytes and compare the schema and rows offline. Run the setup and each statement against a server and compare what comes back. Feed each malformed schema and row to the decoders and expect a protocol fault. |
 | `sessions.json` | Session scenarios: the frames a client sends and receives on its connections, step by step, and the outcome a client reaches after each step, both for what a server answers and for server frames a client must fault on or route around. | Replay each scenario against the client's protocol core, comparing the frames it writes and the outcomes it reports. Replay the server scenarios against a live server and compare what it answers. |
-| `urls.json` | Connection URLs a client accepts, with the parts it reads from each, its certificate fingerprint among them, and URLs it refuses before it connects, with the rule each breaks. | Read each accepted URL and compare its parts. Read each refused URL and expect a refusal, by the same rule where the client names one. |
+| `urls.json` | Connection URLs a client accepts, with the parts it reads from each, its certificate fingerprint and session parameters among them, and URLs it refuses before it connects, with the rule each breaks. | Read each accepted URL and compare its parts. Read each refused URL and expect a refusal, by the same rule where the client names one. |
 | `names.json` | Names with the bracketed text a client writes each as, names it refuses to write, bracketed texts with the name each reads as or the rule it breaks, and statements with what each `[` in them opens. | Write each name and compare the text, and refuse each refused name. Read each text as one name or refuse it. Scan each statement and compare what each `[` opens and where it ends. |
 | `fingerprints.json` | Certificates as PEM, each with its fingerprint, the SHA-256 of the `subjectPublicKeyInfo` bytes it holds. | Compute each certificate's fingerprint from its DER and compare it. |
 
@@ -221,14 +221,15 @@ The file holds two arrays of URLs read by the grammar of [connection URLs](conne
 | `port` | The port, `5150` when the URL names none. |
 | `database` | The percent-decoded database, `""` when the URL has no path or a lone `/`. |
 | `serverLevel` | Whether the URL opens a [server-level connection](connection.md#server-level-connections), its database being empty or only [white space](framing.md#white-space). |
-| `fingerprint` | The URL's certificate fingerprint as 64 upper-case hexadecimal digits, without its `:` separators, or `null` when the URL has no query. |
+| `fingerprint` | The URL's certificate fingerprint as 64 upper-case hexadecimal digits, without its `:` separators, or `null` when the URL names none. |
+| `sessionParameters` | Only on a URL with `set.` parameters: the session parameters they give, each required, as objects of `name` and `value`, percent-decoded, in the order a client writes them in a [ConnectWithSessionParameters](../Clients/conventions.md#session-parameters-at-connect). A URL without them has no such member. |
 
 Each entry of `refused` is a URL a client refuses before it opens any connection, with `name`, `url` and `rule`, the one rule of the grammar the URL breaks:
 
 | `rule` | The URL |
 |---|---|
 | `scheme` | has a scheme other than `tcp` or `tcps`, in any case, or no `://` after it. |
-| `query` | holds a query that is not `fingerprint` parameters alone: a `?` with nothing after it, an empty parameter, or a parameter whose name, as written, is anything but `fingerprint` in lower case. |
+| `query` | holds a query that is not `fingerprint` and `set.` parameters alone: a `?` with nothing after it, an empty parameter, or a parameter whose name, as written, neither is `fingerprint` nor begins with `set.`, both in lower case. |
 | `fragment` | holds a `#`. |
 | `path` | has more than one path segment, including a `/` after the database. |
 | `at` | holds a second `@`. |
@@ -241,8 +242,11 @@ Each entry of `refused` is a URL a client refuses before it opens any connection
 | `fingerprint` | has a `fingerprint` parameter whose value, percent-decoded, is not 64 hexadecimal digits with an optional `:` between two pairs, including an empty value and a parameter without `=`. |
 | `duplicate` | names the `fingerprint` parameter more than once. |
 | `tls` | is a `tcp` URL, its scheme in any case, with a `fingerprint` parameter. |
+| `set` | has a `set.` parameter without `=`, one whose name decodes to other than 1 to 127 bytes or holds a character other than an ASCII letter, a digit, `_` and `.`, one whose value decodes to more than 4,096 bytes, two whose names are equal without regard to case, or more than 64 of them. |
 
-Every refused URL breaks exactly one rule, so a client that checks the rules in its own order still finds the same one. Some accepted databases hold one white space character each, every one together, characters that are no white space, such as U+001C, U+180E, U+200B and U+FEFF, or a name between no-break spaces. They hold a client's `serverLevel` to the [White_Space](framing.md#white-space) set, rather than to its language's own space test or the six characters MQL skips between tokens, and show that a database that is not blank is read as it is written. The `utf8` vectors percent-decode to bytes that are not strict UTF-8: text that is not UTF-8 before any decoding cannot stand in the kit's JSON, so a client whose strings can hold such text checks that case itself. A client passes when it reads each accepted `url` as the members beside it, comparing `host` as an address where it rewrites an IPv6 address in another text form and `fingerprint` as the bytes it names, and refuses each refused `url` without opening a connection. A client whose refusal names the rule it breaks names `rule`.
+Every refused URL breaks exactly one rule, so a client that checks the rules in its own order still finds the same one. Some accepted databases hold one white space character each, every one together, characters that are no white space, such as U+001C, U+180E, U+200B and U+FEFF, or a name between no-break spaces. They hold a client's `serverLevel` to the [White_Space](framing.md#white-space) set, rather than to its language's own space test or the six characters MQL skips between tokens, and show that a database that is not blank is read as it is written. The `utf8` vectors percent-decode to bytes that are not strict UTF-8: text that is not UTF-8 before any decoding cannot stand in the kit's JSON, so a client whose strings can hold such text checks that case itself.
+
+A client passes when it reads each accepted `url` as the members beside it, comparing `host` as an address where it rewrites an IPv6 address in another text form, `fingerprint` as the bytes it names and `sessionParameters` in the order it would write them, none where the member is absent, and refuses each refused `url` without opening a connection. A client whose refusal names the rule it breaks names `rule`.
 
 ## fingerprints.json
 

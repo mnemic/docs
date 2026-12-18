@@ -21,7 +21,7 @@ The rest of this page states each convention exactly, as a client implements it.
 A client reads a connection URL by the grammar of [URLs](../Protocol/connection.md#urls):
 
 ```text
-tcps://user:password@host:port/database?fingerprint=<fingerprint>
+tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<value>
 ```
 
 | Part | What a client reads |
@@ -31,11 +31,13 @@ tcps://user:password@host:port/database?fingerprint=<fingerprint>
 | Host | A host name, an IPv4 address, or an IPv6 address in brackets in any RFC 4291 text form (`[::1]`, `[::ffff:192.0.2.1]`), without a zone. The client races the addresses a host name resolves to, as RFC 8305 has it: IPv6 and IPv4 take turns, and the next attempt starts when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used and the others are closed. A platform whose socket resolves the name and chooses its address itself does that for it. |
 | Port | 1 to 65535, and 5150 when left out. |
 | Database | An empty path, or one percent-decoded segment, sent as it decoded, including any white space around a name. |
-| `fingerprint` | On a `tcps://` URL alone, the one query parameter, named in lower case: the server certificate's [fingerprint](#certificate-fingerprints), percent-decoded, 64 hexadecimal digits in either case with an optional `:` between two pairs. |
+| `fingerprint` | On a `tcps://` URL alone, a query parameter given at most once, named in lower case: the server certificate's [fingerprint](#certificate-fingerprints), percent-decoded, 64 hexadecimal digits in either case with an optional `:` between two pairs. |
+| `set.<name>` | On either scheme, up to 64 query parameters, `set.` in lower case: each a required [session parameter at connect](#session-parameters-at-connect), its name after `set.` and its value after the first `=`, both percent-decoded. A `+` is a plus sign, not a space. |
 
 A client refuses, before it opens a connection, a URL that breaks the grammar:
 
-- a query string with anything but one `fingerprint` parameter, such as `?timeout=5`, a `?` with nothing after it, or a fingerprint beside another parameter;
+- a query parameter that neither is `fingerprint` nor begins with `set.`, such as `?timeout=5`, `?SET.x=1` or a `?` with nothing after it;
+- a `set.` parameter without `=`, with an empty name, a name over 127 bytes, a name with a character other than an ASCII letter, a digit, `_` and `.`, or a value over 4,096 bytes, a name another gives too without regard to case, and more than 64 of them;
 - a fingerprint named twice, a fingerprint that is not 64 hexadecimal digits with an optional `:` between two pairs, and a fingerprint on a `tcp://` URL, which has no TLS to check it;
 - a fragment, a second path segment, an empty user name (`tcp://:pw@host`), a zone, a malformed percent-encoding, and decoded text that is not UTF-8.
 
@@ -168,7 +170,8 @@ An application may give the session parameters a session starts with, each a nam
 
 - Sends a `ConnectWithSessionParameters` only when it is given at least one parameter, and otherwise the `Connect` it always sent.
 - Writes the parameters in ascending order of their names. Each name is folded by the rule of [names](../Protocol/result-schema.md#names), the folded names compare code point by code point, and a name comes before every longer name it begins. So `slow_query_threshold` comes before `Zeta.unknown`, though byte order puts `Z` first.
-- Refuses, before it opens a socket, two names that are the same without regard to case, more than 64 parameters, an empty name, a name over 127 bytes and a value over 4,096 bytes. It refuses too a name with a character other than an ASCII letter, a digit, `_` and `.`.
+- Refuses, before it opens a socket, two names that are the same without regard to case, more than 64 parameters, an empty name, a name over 127 bytes and a value over 4,096 bytes. It refuses too a name with a character other than an ASCII letter, a digit, `_` and `.`, and parameters that do not fit the 16 383 bytes of a `Connect` beside the database name and the credentials.
+- Reads a URL's `set.` parameters as required parameters, and refuses before it opens a socket a name its options give too with another value or as optional, as it refuses two fingerprints that name different keys.
 - Goes on as [servers without ConnectWithSessionParameters](../Protocol/connection.md#servers-without-connectwithsessionparameters) says when a server predates the request, and remembers nothing of that server.
 - Gives every connection of a pool the pool's parameters, which are part of what keeps pools apart ([connection pools](#connection-pools)).
 
