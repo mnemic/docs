@@ -171,6 +171,8 @@ The protocol has exactly one version, `1`, and no version negotiation: no minimu
 
 A `Connect` whose database name is empty, or only [white space](framing.md#white-space), authenticates the user and binds no database. Its Connect-Ok reports schema level `0`, and no SchemaChanged push ever arrives on it. The connection runs the statements that act on the server rather than one database — `LIST DATABASE`, `LIST PLUGINS`, `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, user and role administration, and the server's own health — and answers a statement that needs a database with [`User / NO_DATABASE_SELECTED`](../MqlReference/errors.md#no_database_selected) ([server-level connections](../MqlReference/connecting.md#server-level-connections)).
 
+Its session keeps the session parameters of the server's own database. A [ConnectWithSessionParameters](#connectwithsessionparameters) that names no database checks its values against that database, and `SET`, `SHOW` and `RESET` of them run on the connection whatever the user's grants. Its answers report the [`Settings` bit](requests.md#session-state) while `SET` has changed one, and a [ResetSession](#resetsession) returns them to the values the `Connect` gave. `SET STATEMENT TIMEOUT` still needs a database.
+
 ## Rebinding
 
 A client may send another `Connect` on a connection whose `Connect` already succeeded, naming the same database, another one or none. Every `Connect` authenticates from its own credentials. When it succeeds it replaces the whole session:

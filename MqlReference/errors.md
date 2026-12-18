@@ -687,7 +687,7 @@ To fix it, write the view's source collection ([materialized views](materialized
 
 Message: `No database is selected: this connection reaches the server, not a database. Name a database at the end of the connection URL, such as tcps://localhost:5150/shop, or bind the shell to one with \c <database>.`
 
-A statement that needs a database arrives on a server-level connection, which no database is bound to ([server-level connections](connecting.md#server-level-connections)).
+A statement that needs a database arrives on a server-level connection, which no database is bound to ([server-level connections](connecting.md#server-level-connections)). `SET`, `SHOW` and `RESET` of a session parameter run there, on the server's own database's settings. `SET STATEMENT TIMEOUT` fails with this code.
 
 To fix it, connect to a database, with its name in the connection URL. Not retryable. SQLSTATE `3D000`.
 
