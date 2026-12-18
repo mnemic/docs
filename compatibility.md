@@ -75,7 +75,13 @@ A `CREATE ROLE` or `ALTER ROLE` after which a role carries a server permission i
 
 ## Clients, servers and plugins
 
-A client and a server both speak protocol version `1`. Every field and operation of the protocol is mandatory, and a connection does not negotiate versions or capabilities: a server answers a client of another protocol version with [`PROTOCOL_VERSION_UNSUPPORTED`](MqlReference/errors.md#protocol_version_unsupported) ([protocol version](Protocol/connection.md#protocol-version)).
+A client and a server both speak protocol version `1`. Every field and operation of the protocol is mandatory, and a connection does not negotiate versions: a server answers a client of another protocol version with [`PROTOCOL_VERSION_UNSUPPORTED`](MqlReference/errors.md#protocol_version_unsupported) ([protocol version](Protocol/connection.md#protocol-version)).
+
+What a release adds reaches only a client that asks for it, so a client of an earlier 1.x release keeps reading the answers it was written for. A client asks in its `Connect` for an answer that is new since 1.0 ([features](Protocol/connection.md#features)). A server of 1.0 refuses that `Connect`, and the client sends it again as a client of 1.0 sends it.
+
+A statement can be stopped as the database drains its statements: at a migration's start, at a close of the database, or at a reopen of the server's own database. It answers the retryable [`STATEMENT_DRAINED`](MqlReference/errors.md#statement_drained) to a client that asks for it, as the .NET client does, and to every embedded session. A client of 1.0 reads [`CANCELLED`](MqlReference/errors.md#cancelled) for it, as 1.0 answered it.
+
+An embedded session reads `STATEMENT_DRAINED` without asking, because an application that embeds the engine runs the engine of the release it was built with. This is a change from 1.0 for such an application. The result, and an `MqlException` built from it, read the class `Transient` and the code `STATEMENT_DRAINED` where 1.0 gave `Cancellation` and `CANCELLED`, so a transaction function reruns the statement.
 
 A plugin declares API version `1` and implements the whole plugin interface. The server loads no plugin written against another version. A plugin also needs a server of the release it was built for or a later one. A server refuses a plugin built for a later release before it opens any database, and names the plugin's file, the assembly and both versions. It refuses a plugin of either kind with exit code `2`, the configuration status ([check a configuration](configuration.md#check-a-configuration)).
 

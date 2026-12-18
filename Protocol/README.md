@@ -33,6 +33,6 @@ A client opens a connection, with TLS unless the server was set up for plain TCP
 - The push frames, routed by subscription identifier, which can arrive between another request's rows ([push frames](push.md)).
 - The heartbeat and the idle limits ([connection](connection.md#heartbeat)).
 
-Every part of the protocol is mandatory, and a connection does not negotiate versions or capabilities ([compatibility](../compatibility.md)). A client checks itself against the [conformance kit](conformance.md), which the reference implementation generates whenever the protocol changes.
+Every part of the protocol is mandatory, and a connection does not negotiate versions ([compatibility](../compatibility.md)). A client asks in its `Connect` for the answers it reads beyond those every client gets ([features](connection.md#features)). A client checks itself against the [conformance kit](conformance.md), which the reference implementation generates whenever the protocol changes.
 
 Beyond the bytes, a client behaves as every other client does, by the [client conventions](../Clients/conventions.md): the URLs and fingerprints it reads, the defaults it starts from, the failures it retries, what its pool promises and the names of its telemetry.

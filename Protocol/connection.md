@@ -69,8 +69,9 @@ A `Connect` (`0x60`) authenticates the connection and binds its session to a dat
 | n | `user` | The user name, strict UTF-8. |
 | 2 | `passwordLen` | Unsigned 16-bit byte length of `password`. |
 | n | `password` | The password, strict UTF-8, as the user typed it. |
+| 4 | `features` | Optional: unsigned 32-bit set of the [features](#features) the client asks for. A client that asks for none leaves the field out. |
 
-The whole body must fit the 16 383 bytes a frame may carry before a `Connect` has succeeded ([frame size limits](framing.md#frame-size-limits)). A body that ends before its version, or a body of version `1` that does not have exactly this layout, is answered with an Error classed [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) whose message names the field, and the connection stays open ([malformed frames](framing.md#malformed-frames)). A `Connect` whose request identifier is `0`, or whose body is too short to carry one, closes the connection ([request identifiers](requests.md#request-identifiers)).
+The whole body must fit the 16 383 bytes a frame may carry before a `Connect` has succeeded ([frame size limits](framing.md#frame-size-limits)). A body that ends before its version, or a body of version `1` that does not have exactly this layout, with or without `features`, is answered with an Error classed [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) whose message names the field, and the connection stays open ([malformed frames](framing.md#malformed-frames)). A `Connect` whose request identifier is `0`, or whose body is too short to carry one, closes the connection ([request identifiers](requests.md#request-identifiers)).
 
 The server answers a `Connect` with exactly one frame: Connect-Ok, or an [Error](requests.md#error). A client sends a `Connect` first on a new connection, and until one succeeds the connection serves nothing else ([authentication](#authentication)).
 
@@ -105,13 +106,23 @@ A refused `Connect` is answered with an Error frame whose session state is that 
 | `StructuralCorruption` with the detector's code | The database's files cannot be opened, for example [`PAGE_CHECKSUM`](../MqlReference/errors.md#page_checksum), or [`DATABASE_FILE_MISSING`](../MqlReference/errors.md#database_file_missing) for a database the server registers whose data file is missing. Every later `Connect` reports the same until the files are repaired or the database is dropped. |
 | The refusals of `CREATE DATABASE` | The server administrator names a database that cannot be created ([database management](../MqlReference/databases.md)). |
 | [`Cancellation / SESSION_TERMINATED`](../MqlReference/errors.md#session_terminated) | The server is ending the connection's session ([session termination](#session-termination)). |
-| [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) | The body ends before its version, or a body of version `1` is malformed: a field cut short, bytes after the password, a length past the body, or text that is not strict UTF-8. |
+| [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) | The body ends before its version, or a body of version `1` is malformed: a field cut short, bytes after the password that are not the 4-byte `features`, a length past the body, or text that is not strict UTF-8. |
 
 The codes are described in [errors](../MqlReference/errors.md).
 
+## Features
+
+A client asks for an answer that protocol version `1` does not give every client by setting its bit in the `Connect`'s `features`. The server answers the session as each bit it knows asks, for the session's whole life, until another `Connect` replaces the session, and ignores a bit it does not know, so a client may ask for more than a server gives. A client that asks for nothing leaves the field out, and its `Connect` is the one every 1.0 client sends, answered as 1.0 answered it.
+
+| Bit | Value | The session reads |
+|---|---|---|
+| `StatementDrained` | `1` | [`Transient / STATEMENT_DRAINED`](../MqlReference/errors.md#statement_drained) for a statement that the database stopped as it drained its statements, at a migration's start, a close of the database or a reopen of the server's own database. A session that does not ask reads [`Cancellation / CANCELLED`](../MqlReference/errors.md#cancelled) for it, with the message 1.0 gave it. |
+
+A server of 1.0 reads no `features` and refuses a `Connect` that carries them with [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request), leaving the connection open. A client that asked sends its `Connect` again without the field, with a new request identifier, and its session reads what 1.0 answers. The .NET client asks for every feature it reads and does this.
+
 ## Protocol version
 
-The protocol has exactly one version, `1`, and no negotiation: no minimum and maximum, no capability bits, no optional fields. The `protocolVersion` field follows the request identifier, ahead of every field whose layout it decides, and the server reads it before anything after it: it refuses any value other than `1` with [`User / PROTOCOL_VERSION_UNSUPPORTED`](../MqlReference/errors.md#protocol_version_unsupported), whatever follows the field, even nothing, and leaves the connection open. A client that cannot speak version 1 closes it. Connect-Ok repeats the version, and a client must refuse any other.
+The protocol has exactly one version, `1`, and no version negotiation: no minimum and maximum. What a client reads beyond the answers version `1` gives every client it asks for in its `Connect` ([features](#features)). The `protocolVersion` field follows the request identifier, ahead of every field whose layout it decides, and the server reads it before anything after it: it refuses any value other than `1` with [`User / PROTOCOL_VERSION_UNSUPPORTED`](../MqlReference/errors.md#protocol_version_unsupported), whatever follows the field, even nothing, and leaves the connection open. A client that cannot speak version 1 closes it. Connect-Ok repeats the version, and a client must refuse any other.
 
 ## Server-level connections
 

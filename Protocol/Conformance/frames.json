@@ -29,6 +29,21 @@
       }
     },
     {
+      "name": "Connect asking for STATEMENT_DRAINED",
+      "direction": "client",
+      "opcode": 96,
+      "payload": "010000000100040073686f700300617070060073336372657401000000",
+      "frame": "1e00000060010000000100040073686f700300617070060073336372657401000000",
+      "fields": {
+        "requestId": 1,
+        "protocolVersion": 1,
+        "dbName": "shop",
+        "user": "app",
+        "password": "s3cret",
+        "features": 1
+      }
+    },
+    {
       "name": "ExecuteMql without options or parameters",
       "direction": "client",
       "opcode": 160,

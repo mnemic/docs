@@ -213,7 +213,7 @@ Returns:
 
 ## What other sessions see
 
-Other sessions see a migration's changes only once it commits. Until then:
+Other sessions see a migration's changes only once it commits. When it begins, `BEGIN MIGRATION` stops the statements other sessions are running on the database and waits for them to leave. Each answers the transient [`STATEMENT_DRAINED`](errors.md#statement_drained) (`Statement drained: a migration of database 'shop' began; retry the statement.`), except under the database's first migration, which creates its migration history and publishes it as a migration's commit publishes its changes, so each answers [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). Run it again: the sessions stay open, and statements that arrive after the start run beside the migration. Until the migration commits:
 
 - The migration's own catalog, enums and types stay private to the migrating session.
 - Once the migration changes a collection's fields or subtypes, other sessions' reads and writes of that collection wait until `COMMIT MIGRATION` publishes, or a rollback restores, the collection's schema, rows and indexes together. The migrating session's own statements read and write the changed collection without waiting.

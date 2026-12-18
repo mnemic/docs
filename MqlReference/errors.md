@@ -1211,6 +1211,24 @@ A read prepared against a collection's schema started after a migration replaced
 
 To fix it, run the statement again. Retryable. SQLSTATE `40001`.
 
+### `STATEMENT_DRAINED`
+
+Message, for example: `Statement drained: a migration of database 'shop' began; retry the statement.`
+
+The database stopped the statements running on it, and this statement was one of them. The message names the cause, and says to retry the statement, or, for a statement that ran in an explicit transaction, `retry its transaction`:
+
+| Cause | Message |
+|---|---|
+| Another session's `BEGIN MIGRATION`, which ends the statements running when the migration begins ([what other sessions see](migrations.md#what-other-sessions-see)) | `Statement drained: a migration of database 'shop' began; retry the statement.` |
+| A close of the database, such as `REOPEN DATABASE` runs, which also applies a staged restore ([ended sessions](databases.md#ended-sessions)) | `Statement drained: database 'shop' closed; retry the statement on a new session.` |
+| A server plugin reopened the server's own database ([ended sessions](databases.md#ended-sessions)) | `Statement drained: the server's own database reopened; retry the statement on a new session.` |
+
+The statement committed nothing of its own. Inside a transaction, a write it stopped makes the transaction abort-only and a `COMMIT` it stopped rolled the transaction back, as for a cancelled statement, while a read it stopped leaves the transaction usable. A close or a reopen ends the session, which rolls its transaction back. A statement that its caller cancelled, or that a deadline or an operator cancelled before the database stopped it, reports [`CANCELLED`](#cancelled) instead.
+
+Only a client that asks for this code in its `Connect` reads it ([features](../Protocol/connection.md#features)), as the .NET client does, and so does every embedded session. A client that does not ask, as no client of 1.0 does, reads `CANCELLED` for the same statement, with the message 1.0 gave it: `Statement cancelled.`, `Statement cancelled: database closed.` or `Statement cancelled: the server's own database reopened.` A client whose caller cancelled the statement reports this code as that cancellation, as it reports `CANCELLED`.
+
+To fix it, run the statement again, or the whole transaction it ran in. A migration's start leaves the session open. A close or a reopen ended it, so run it on a new connection. Retryable. No SQLSTATE analogue.
+
 ### `STRUCTURAL_WRITE_UNAVAILABLE`
 
 Message: `Collection write admission at '<site>' is temporarily closed for a structural operation — caller should back off and retry.`
@@ -1351,7 +1369,7 @@ A `Cancellation` error means the statement stopped before it finished, because y
 
 Messages include `Statement cancelled: timeout exceeded after 30s (elapsed 30.04s).`, `Statement cancelled by user 'sa'.` and `Statement cancelled: client connection lost.`
 
-The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, a drop or close of its database, or a reopen of the server's own database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)).
+The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, or a drop of its database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)). A statement that a migration's start or a close of its database ended reports the retryable [`STATEMENT_DRAINED`](#statement_drained) instead, to a client that asks for it in its `Connect`. Any other client reads this code for it, as 1.0 answered it, with the message `Statement cancelled.`, `Statement cancelled: database closed.` or `Statement cancelled: the server's own database reopened.`
 
 To fix it, run the statement again if you still want it, with a longer timeout if it ran out. Not retryable by class. SQLSTATE `57014`.
 

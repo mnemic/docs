@@ -259,15 +259,15 @@ An idle connection is not watched this way: the server reads it, and the read en
 | `CANCEL QUERY` | `Statement cancelled by user 'sa'.` |
 | The server stopped | `Statement cancelled: server shutting down.` |
 | `DROP DATABASE` of its database | `Statement cancelled: database dropped.` |
-| A close of its database, such as `REOPEN DATABASE` runs | `Statement cancelled: database closed.` |
 | The server ended a session whose client left more notifications unread than it keeps ([unread pushes](../Protocol/push.md#unread-pushes)) | `Statement cancelled: the client left its pushes unread.` |
-| A server plugin reopened the server's own database, which ends every session that sent a connect before it ([ended sessions](databases.md#ended-sessions)) | `Statement cancelled: the server's own database reopened.` |
 | Its caller cancelled it | `Statement cancelled.` |
 
+The database itself also stops the statements running on it: when another session's `BEGIN MIGRATION` begins a migration, when the database closes, as `REOPEN DATABASE` closes it, and when a server plugin reopens the server's own database. A statement stopped this way did nothing wrong, so it answers the retryable [`STATEMENT_DRAINED`](errors.md#statement_drained), whose message names the cause, rather than `CANCELLED`, to a client that asks for it in its `Connect`, as the .NET client does, and to every embedded session. A client of 1.0 reads `CANCELLED` for it, as 1.0 answered it. Run it again: after a migration's start on the same connection, after a close or a reopen on a new one. A statement that a migration's commit stops answers [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) the same way.
+
 - When the server stops, it cancels every running statement before it waits for connections to finish, so a long query does not hold the stop open, as PostgreSQL's fast shutdown ends the running query.
-- A drop or close of a database cancels the running statement of each session it ends before it closes the database, so it does not wait for that statement. The session then ends with [`SESSION_TERMINATED`](errors.md#session_terminated) ([ended sessions](databases.md#ended-sessions)).
-- A statement that was cancelled already when another cause came keeps the first cause.
-- The engine counts each cancelled statement on its meter as `mnemic.statement.cancellations`, tagged with its `reason`: `timeout`, `connection_lost`, `user_cancel`, `server_shutdown`, `database_dropped`, `database_closed`, `pushes_unread`, `master_database_reopened` or `none`. A climbing `timeout` count can point at runaway work or a deadline set too short, `connection_lost` at unstable clients or networks, and `user_cancel` at operators stepping in.
+- A drop or close of a database stops the running statement of each session it ends before it closes the database, so it does not wait for that statement. The session then ends with [`SESSION_TERMINATED`](errors.md#session_terminated) ([ended sessions](databases.md#ended-sessions)).
+- A statement that was cancelled already when another cause came keeps the first cause: one that a deadline or an operator cancelled before the database stopped it answers `CANCELLED`, and so does one whose caller cancelled it, whichever came first, since a caller who asked to stop is never told to retry.
+- The engine counts each cancelled or stopped statement on its meter as `mnemic.statement.cancellations`, tagged with its `reason`: `timeout`, `connection_lost`, `user_cancel`, `server_shutdown`, `database_dropped`, `database_closed`, `pushes_unread`, `master_database_reopened` or `none`, which also counts a statement a migration's start or commit stopped. A climbing `timeout` count can point at runaway work or a deadline set too short, `connection_lost` at unstable clients or networks, and `user_cancel` at operators stepping in.
 
 ## What a cancelled statement returns
 

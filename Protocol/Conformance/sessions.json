@@ -81,6 +81,59 @@
       ]
     },
     {
+      "name": "connect asking for features",
+      "about": "A Connect that ends with the features its client asks for, one no release defines included, is answered by Connect-Ok as any Connect is: the server ignores a feature it does not know.",
+      "section": "connection.md#features",
+      "kind": "server",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000080",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000080",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 2147483649
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
       "name": "connect with another protocol version",
       "about": "A Connect whose protocol version is not 1 is refused with PROTOCOL_VERSION_UNSUPPORTED before anything after the version is read, and the connection stays open for a Connect of version 1.",
       "section": "connection.md#protocol-version",
