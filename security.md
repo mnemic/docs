@@ -558,6 +558,8 @@ The engine never derives a key from a password.
 
 Install plugins only from trusted sources. Every plugin must declare exact API version `1` and implement the complete current contract. Version validation is not a sandbox or malware check.
 
+A plugin signs a session in without a password only when you list it in `MNEMIC_TRUSTED_SESSION_PLUGINS`, and for a user who administers the server only when `MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS` is also `true`. Such a plugin can act as any user the server holds, so list it only when its documentation asks for it and it authenticates its users at least as well as the server does ([connections and sessions](configuration.md#connections-and-sessions)). The audit trail names the plugin for each sign-in it vouched for.
+
 Backups and WAL archives contain user data. Apply the same confidentiality, integrity, retention, and access controls as the live database, and seal them with [the archive key](#the-archive-key). Backup, archive, authentication, and audit records are read only in their version 1 shape ([compatibility](compatibility.md)).
 
 ## Reporting a vulnerability

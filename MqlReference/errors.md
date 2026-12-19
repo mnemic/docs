@@ -575,7 +575,7 @@ To fix it, add the field to `GROUP BY`, or aggregate it, as `SUM([Quantity])` ([
 
 Message, for example: `Permission denied.`
 
-The user lacks the permission a statement or a connect needs, such as a write without `Write`, a schema change without `Ddl`, a statement that only `sa` may run, or a connect to a missing database without the right to create it. A `JOIN TRANSACTION` of another user's transaction fails with it too, as does a `CANCEL QUERY` of another user's statement without `UserAdmin`.
+The user lacks the permission a statement or a connect needs, such as a write without `Write`, a schema change without `Ddl`, a statement that only `sa` may run, or a connect to a missing database without the right to create it. A `JOIN TRANSACTION` of another user's transaction fails with it too, as does a `CANCEL QUERY` of another user's statement without `UserAdmin`. A session a server plugin signs in for a user who administers the server fails with it at its connect, unless the server allows that ([`MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS`](../configuration.md#connections-and-sessions)).
 
 To fix it, run it as a user whose roles give the permission, or have an administrator grant one ([roles and permissions](auth-admin.md#roles-and-permissions)). Not retryable without the grant. SQLSTATE `42501`.
 
@@ -1379,7 +1379,7 @@ To fix it, wait for answers before sending more. Outside a transaction, send the
 
 Message, for example: `Admission rejected for <kind> on <domain>: engine reservation <n>/<n> would exceed reject threshold <n> with <n> more bytes.`
 
-The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)).
+The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). A server plugin that asks the server to serve a session while every connection is taken (`MNEMIC_MAX_CONNECTIONS`) is refused with it too, with the message `The server is at its connection limit (<n>) and serves no further session.`
 
 To fix it, run the statement again when the load drops, or make it need less memory. Retryable. SQLSTATE `53000`.
 

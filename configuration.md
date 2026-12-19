@@ -168,6 +168,10 @@ Session environment (a duration is a whole number and ms, s, m, h or d, such as 
                              Close a session idle outside a transaction (default: none)
   MNEMIC_TRANSACTION_IDLE_TIMEOUT
                              Roll back a transaction idle this long (default: 5m)
+  MNEMIC_TRUSTED_SESSION_PLUGINS
+                             Plugin ids trusted to vouch for a session's user (comma-separated)
+  MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS=true
+                             Let them vouch for the server's administrator too
 
 Stop environment:
   MNEMIC_STOP_PREPARATION_TIMEOUT
@@ -347,6 +351,16 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 | `MNEMIC_STATEMENT_TIMEOUT` | None | A [duration](#durations) after which the server cancels a statement with [`CANCELLED`](MqlReference/errors.md#cancelled), at most `4294967294ms`. A session's `SET STATEMENT TIMEOUT` and a statement's `OPTION(TIMEOUT ...)` override it ([statement timeouts](MqlReference/cancellation.md)). |
 | `MNEMIC_IDLE_SESSION_TIMEOUT` | None | A duration after which the server closes a session that sent no statement and holds no transaction. Pings do not count as statements. |
 | `MNEMIC_TRANSACTION_IDLE_TIMEOUT` | `5m` | A duration after which the server rolls back a transaction that ran no statement. It is always on ([idle transactions](#idle-transactions)). |
+| `MNEMIC_TRUSTED_SESSION_PLUGINS` | None | Comma-separated ids of the server plugins trusted to vouch for a session's user, which then signs in with no password ([sessions a plugin vouches for](#sessions-a-plugin-vouches-for)). Unset, no plugin may. |
+| `MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS` | `false` | `true` lets those plugins vouch for `sa`, the one user who administers the server, too. Otherwise such a session fails with [`INSUFFICIENT_PRIVILEGE`](MqlReference/errors.md#insufficient_privilege). |
+
+### Sessions a plugin vouches for
+
+A plugin you list in `MNEMIC_TRUSTED_SESSION_PLUGINS` carries a session to the server over a connection of its own, and the session signs in as the user the plugin names, with no password. List only a plugin whose documentation asks for it.
+
+- The server's directory still checks the user: an unknown or disabled user fails to sign in.
+- The audit trail records each sign-in as the plugin's ([`LIST AUDIT`](MqlReference/auth-admin.md#list-audit)).
+- The session counts toward `MNEMIC_MAX_CONNECTIONS`, and the server's stop ends it as it ends every session.
 
 ### Stopping
 
