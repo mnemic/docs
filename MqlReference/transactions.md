@@ -99,7 +99,7 @@ ROLLBACK;
 | [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) | Another transaction changed or removed a row this one writes after `BEGIN`, or an open one wrote its data page first ([what a server transaction gets](#what-a-server-transaction-gets)). | `ROLLBACK`, then run the whole transaction again. |
 | [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable) | A `SERIALIZABLE` transaction's `COMMIT` found a collection it read changed ([SERIALIZABLE](#serializable)). | Run the whole transaction again. |
 | [`SNAPSHOT_TOO_OLD`](errors.md#snapshot_too_old) | The transaction held its snapshot while later commits needed its history ([the history budget](#the-history-budget)). | `ROLLBACK`, then run the whole transaction again, shorter. |
-| [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) | A migration changed a collection's schema after `BEGIN`, and the transaction read the collection. | `ROLLBACK`, then run the whole transaction again. |
+| [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) | A migration changed a collection's schema, or replaced a materialized view's rows, after `BEGIN`, and the transaction read it. | `ROLLBACK`, then run the whole transaction again. |
 | [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | A plugin set the database's role to `Fenced` while the transaction was open, and the `COMMIT` would keep changes (`COMMIT: Engine is fenced — <reason>`). Nothing of the transaction is kept and it ends, so a `ROLLBACK` after it fails with `INVALID_TRANSACTION_STATE`. | Run the whole transaction again against a writable database. |
 
 ### Details
@@ -124,7 +124,7 @@ Every transaction on a server reads at `SNAPSHOT` by default: one snapshot of th
 | A write to a data page that another open transaction has written | Fails with `TX_CONFLICT_FWW` at once, even for another row on that page. | The same. |
 | Two transactions that each read the same rows and write different ones | Both commit, which can break a rule that spans the rows (write skew). Foreign-key and `CREATEDBY` references are the exception: a reference and a concurrent removal of its target never both commit ([concurrent removal](ddl.md#pitfall-a-reference-and-a-concurrent-removal-cannot-both-commit)). | The second `COMMIT` fails with [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable). |
 | A snapshot held while later commits outgrow the history budget | The snapshot's next read fails with [`SNAPSHOT_TOO_OLD`](errors.md#snapshot_too_old). Writers are never refused for it. | The same. |
-| A migration that changed a collection's schema after `BEGIN` | The transaction's next read of that collection fails with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed). | The same. |
+| A migration that changed a collection's schema, or replaced a materialized view's rows, after `BEGIN` | The transaction's next read of that collection or view fails with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed). | The same. |
 
 Every code in the table is of class `Conflict`. Roll the transaction back and run all of it again from `BEGIN`: read again, decide again and write again. A new transaction reads a new snapshot. Each client has a function that runs a transaction again for you ([.NET](../Clients/DotNet/transactions.md), [TypeScript](../Clients/TypeScript/transactions.md), [Python](../Clients/Python/transactions.md), [Go](../Clients/Go/transactions.md), [Java](../Clients/Java/transactions.md), [Rust](../Clients/Rust/transactions.md), [PHP](../Clients/PHP/transactions.md)).
 
@@ -154,7 +154,7 @@ Keep transactions short, and read large results promptly. The history lives only
 
 ### Schema changes
 
-A snapshot holds data, not schema, so a transaction never reads its snapshot's rows under a schema a migration published after its `BEGIN`. That read fails with `SNAPSHOT_SCHEMA_CHANGED` instead, and the transaction runs again as for any conflict.
+A snapshot holds data, not schema, so a transaction never reads its snapshot's rows under a schema a migration published after its `BEGIN`. That read fails with `SNAPSHOT_SCHEMA_CHANGED` instead, and the transaction runs again as for any conflict. A migration that replaces a materialized view's rows, by `REFRESH`, `ALTER MATERIALIZED VIEW` or a change to a collection the view reads, fails a transaction's next read of the view the same way, since its snapshot holds none of the new rows ([REFRESH](materialized-views.md#refresh-materialized-view)).
 
 ## Isolation levels
 

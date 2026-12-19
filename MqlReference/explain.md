@@ -296,7 +296,7 @@ Returns:
 | `Measured` | `TRUE` on the statement's summary row, every stage row, every node of a join tree that ran and every input it read. `FALSE` on a row that ran no stage of its own, which keeps its place with zeros in the other eight: a produced relation's plan below its measured input (a CTE's, view's or derived table's `Virtual input`), a set operation's branches and a lateral body's plan. Read `Measured`, never a zero, to tell a measurement from a placeholder. |
 | `RowsProduced` | The rows the stage produced. |
 | `RowsIn` | The input rows the stage read, and `0` on the summary row and where `Measured` is `FALSE`. |
-| `ElapsedMicros` | The time the stage took, in microseconds. |
+| `ElapsedMicros` | The time the stage took, in microseconds. On the summary row it includes any wait of the statement, such as for a refreshed materialized view to become visible ([REFRESH](materialized-views.md#refresh-materialized-view)). |
 | `StreamingMode` | How the root result is delivered: `Streaming` or `Buffered`, and `n/a` on child rows. |
 | `SpilledBytes` | The bytes written to disk, across every operator of the statement, once its state passed the 64 MiB a statement keeps in memory ([limits](../configuration.md#limits-and-background-work)). `0` means everything fit in memory. |
 | `AdmissionDecisions` | The state of the server's query-admission budget during the statement ([`MNEMIC_ADMISSION_MAX_BYTES`](../configuration.md#memory-settings)), as `reserved=<n>/max=<n> warn=<n>%/spill=<n>%/reject=<n>% crossings=<n>`. NULL on stage rows. |

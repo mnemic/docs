@@ -1049,9 +1049,14 @@ A `Conflict` error means another transaction's commit, or the engine's budget fo
 
 ### `SNAPSHOT_SCHEMA_CHANGED`
 
-Message: `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.`
+Message, for example: `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.`
 
-A transaction reads a collection whose schema a migration published after the transaction began. A transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)) holds data, not schema, so the read fails rather than mix two schemas ([schema changes](transactions.md#schema-changes)).
+A transaction reads a collection or materialized view that a migration changed after the transaction began. A transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)) holds data, not schema, so the read fails rather than mix two schemas or answer without rows its snapshot cannot see ([schema changes](transactions.md#schema-changes)). The message names the cause:
+
+| Cause | Message |
+|---|---|
+| A migration published a new schema of the collection | `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.` |
+| A migration replaced the rows of the materialized view, by `REFRESH`, `ALTER MATERIALIZED VIEW` or a change to a collection the view reads ([REFRESH](materialized-views.md#refresh-materialized-view)) | `[Shop].[StockSnapshot] was replaced by a new generation of its rows after this transaction's snapshot was taken, so the transaction cannot read it. Retry the transaction; a new one reads the replacement.` |
 
 To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
 
@@ -1205,9 +1210,11 @@ To fix it, run `BEGIN MIGRATION` again with the same level once the other ends. 
 
 ### `SCHEMA_GENERATION_CHANGED`
 
-Message: `The query stream cannot start because its schema generation changed after the query was prepared; retry the statement so it reads the published generation.`
+Message, for example: `The query stream cannot start because its schema generation changed after the query was prepared; retry the statement so it reads the published generation.`
 
 A read prepared against a collection's schema started after a migration replaced that schema, so it failed rather than read rows under the wrong layout. Inside a migration, rows a statement returned lazily meet it when a later statement of the migration changes the collection they read.
+
+A statement that reads a materialized view while a migration that replaced its rows commits waits until the commit is visible, and then reads the new rows. That holds wherever it reads the view, in a subquery or a lateral apply too. The wait ends as the statement does, when it is cancelled, reaches its timeout or a migration drains it. Only a statement that cannot wait fails with this code, before it returns any row: one in work a commit is waiting for, such as a plugin's commit participant ([REFRESH](materialized-views.md#refresh-materialized-view)). Its message is then `[Shop].[StockSnapshot] was replaced by a new generation of its rows that this statement's snapshot does not cover; retry the statement so it reads the replacement.`
 
 To fix it, run the statement again. Retryable. SQLSTATE `40001`.
 

@@ -225,7 +225,7 @@ When the migration commits:
 - A result read before the migration changed a collection, but whose rows are read only after the commit, fails before its next row with the transient [`SCHEMA_GENERATION_CHANGED`](errors.md#schema_generation_changed). Run the statement again.
 - A cached plan that names a subtype's fields is built again once a migration changes the collection's subtypes.
 - A statement reads one schema of each collection throughout. Every reference to a collection in it reads the schema the statement found first, in a self-join, a CTE or view read twice, the branches of a set operation and nested queries, and the statement `EXPLAIN ANALYZE` runs.
-- A transaction that began before the commit fails its next read of the changed collection with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- A transaction that began before the commit fails its next read of the changed collection, or of a materialized view whose rows the migration replaced, with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 
 Within the migrating session:
 
