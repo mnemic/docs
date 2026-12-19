@@ -1233,6 +1233,14 @@ Only a client that asks for this code in its `Connect` reads it ([features](../P
 
 To fix it, open a new connection and send the request again. A transaction whose `BEGIN` failed with this code never began, so run the whole transaction again. Retryable. SQLSTATE `57P01`.
 
+### `SESSION_ROUTE_LOST`
+
+Message, for example: `The route to the server the session was routed to ended before that server answered its connect. Connect again.`
+
+A server plugin routed the session to another server, and that server neither accepted nor refused the connect before the route to it ended or the deadline to sign in passed ([routed sessions](../Protocol/connection.md#routed-sessions)). The connection stays open and holds the session it held before.
+
+To fix it, send the connect again. Retryable. No SQLSTATE analogue.
+
 ### `STATEMENT_DRAINED`
 
 Message, for example: `Statement drained: a migration of database 'shop' began; retry the statement.`
@@ -1418,6 +1426,8 @@ To fix it, find the cause in the message and the server's log, then open the dat
 Message, for example: `The session was terminated: database 'shop' was dropped.`
 
 The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, a server plugin reopened the server's own database or ended the session, or the client left more notifications unread than the server keeps. A client that asks for [`SESSION_ENDED`](#session_ended) reads that code instead when a server plugin ended the session gracefully. A plugin's end that did not come within the grace period the plugin gave stops the running statement and rolls back the open transaction. Every client reads this code for it, with a message such as `The session was terminated by the server: MAINTENANCE; it did not end within its grace period of 30s.` Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
+
+A session a server plugin carries ends when the plugin ends it. A session a server plugin routed to another server ends when that route ends or a new connect would bind its database on another server. It also ends when a request refused over the pending-request budget while a connect routed the session would leave a transaction or migration open there without it ([routed sessions](../Protocol/connection.md#routed-sessions)).
 
 To fix it, open a new connection. Not retryable on this session. SQLSTATE `57P01`.
 
@@ -1656,6 +1666,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="hook_policy_timeout_invalid"></a>`HOOK_POLICY_TIMEOUT_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
 | <a id="hook_postcommitcallback_failed"></a>`HOOK_POSTCOMMITCALLBACK_FAILED` | ContractViolation | A health row for one post-commit callback that failed. The transaction committed: do not run it again. Check the plugin or the subscription it served. | [Health](health.md#faults-the-engine-reports) |
 | <a id="hook_readgate_failed"></a>`HOOK_READGATE_FAILED` | PluginFault | A plugin's read gate failed, which counts as an objection, so the statement fails with `PLUGIN_VETO`. Check the plugin. | [`PLUGIN_VETO`](#plugin_veto) |
+| <a id="hook_sessionrouter_failed"></a>`HOOK_SESSIONROUTER_FAILED` | PluginFault | The plugin that routes sessions to other servers failed, so the connect was refused and the connection holds the session it held before. Check the plugin the message names. | [Routed sessions](../Protocol/connection.md#routed-sessions) |
 | <a id="hook_writeguard_failed"></a>`HOOK_WRITEGUARD_FAILED` | PluginFault | A plugin's write guard failed, which counts as an objection, so the statement fails with `PLUGIN_VETO`. Check the plugin. | [`PLUGIN_VETO`](#plugin_veto) |
 | <a id="implicit_lifecycle_duplicate"></a>`IMPLICIT_LIFECYCLE_DUPLICATE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="implicit_rollback_cleanup_failed"></a>`IMPLICIT_ROLLBACK_CLEANUP_FAILED` | ContractViolation | A failed write could not undo all its changes in memory, and the database is quarantined. Reopen the database. | [Recovery](health.md#faults-that-require-recovery) |
