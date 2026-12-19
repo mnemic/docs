@@ -235,6 +235,8 @@ Every request the client has not seen complete fails with the retryable [`SESSIO
 
 The plugin gives the end a grace period. When the session has not ended once it passed, the server ends it as a drop does. It stops the running statement, which fails with `CANCELLED` and the message `Statement cancelled: a server plugin ended the session.`, and rolls back the transaction or migration the session holds. Every client, whatever it asked for, reads `SESSION_TERMINATED`, with a message such as `The session was terminated by the server: MAINTENANCE; it did not end within its grace period of 30s.` A client that stopped reading has its connection closed after a short grace, as for a drop.
 
+A session a server plugin routed to another server may be ended by a plugin on either of the two servers ([routed sessions](../Protocol/connection.md#routed-sessions)). The server the client reached waits until the other server answered every statement it sent there, including a `COMMIT`, and until no transaction or migration is open there. A statement the client sends meanwhile outside a transaction waits on the server it reached and never runs. The client reads one final notice.
+
 The server's log has an `info` row for each plugin that asks to end a session, naming the plugin, the reason and the grace period, and one when a plugin withdraws its ask. The end itself is an `info` row under `SESSION_ENDED` that names the plugin and the reason, or, when the grace period forced it, a `warning` row under `SESSION_TERMINATED`.
 
 ## Common mistakes

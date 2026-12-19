@@ -1237,7 +1237,7 @@ To fix it, open a new connection and send the request again. A transaction whose
 
 Message, for example: `The route to the server the session was routed to ended before that server answered its connect. Connect again.`
 
-A server plugin routed the session to another server, and that server neither accepted nor refused the connect before the route to it ended or the deadline to sign in passed ([routed sessions](../Protocol/connection.md#routed-sessions)). The connection stays open and holds the session it held before.
+A server plugin routed the session to another server, and that server neither accepted nor refused the connect before the route to it ended or the deadline to sign in passed ([routed sessions](../Protocol/connection.md#routed-sessions)). A final notice that server sends in place of its answer ends the route too. The connection stays open and holds the session it held before.
 
 To fix it, send the connect again. Retryable. No SQLSTATE analogue.
 
