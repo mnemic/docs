@@ -362,6 +362,7 @@ A plugin you list in `MNEMIC_TRUSTED_SESSION_PLUGINS` carries a session to the s
 - The audit trail records each sign-in as the plugin's ([`LIST AUDIT`](MqlReference/auth-admin.md#list-audit)).
 - The session counts toward `MNEMIC_MAX_CONNECTIONS`, and the server's stop ends it as it ends every session.
 - Such a plugin may also route the sessions clients open on this server to another server, which then serves them. A client signs in here first, and its password never leaves this server ([routed sessions](Protocol/connection.md#routed-sessions)).
+- A plugin reads whether you list it and whether `MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS` is `true`. A plugin that needs either may refuse to start, and then names each setting to change.
 
 ### Stopping
 
