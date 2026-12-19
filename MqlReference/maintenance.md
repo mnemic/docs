@@ -635,7 +635,7 @@ It answers `Shrink complete.`
 - It first moves the collections' data pages that sit above a free page down into the free pages, lowest first, with the overflow pages of each row it moves, then cuts the free pages at the end of the file away.
 - It returns only the free pages above the highest page it cannot move. These pages stay in place: index pages, the catalog's pages, the pages that track free space, a collection's last data page, and an overflow page whose row sits below every free page. A free page below one of them stays in the file, and later writes use it.
 - Rebuilding a secondary index after `DEFRAGMENT`, by `DROP INDEX` and `CREATE INDEX` in a migration, writes the new index into the lowest free pages and frees the old one, after which `SHRINK` can return more.
-- It returns only pages that no running read still uses. A page a read holds waits for a later `SHRINK`.
+- It returns only pages that no running read or write still uses, and it leaves a data page that a running write holds where it is. A page a read or a write holds waits for a later `SHRINK`.
 
 ## RECLAIM ORPHAN PAGES
 
