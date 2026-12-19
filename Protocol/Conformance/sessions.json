@@ -3159,6 +3159,542 @@
       ]
     },
     {
+      "name": "session ended by a plugin",
+      "about": "A session whose Connect asked for SessionEnded, which a server plugin ends while it runs nothing, ends with SessionEnded naming the plugin's reason, its last frame before the end of the stream.",
+      "section": "connection.md#sessions-a-server-plugin-ends",
+      "kind": "server",
+      "requires": [
+        "SessionEnded"
+      ],
+      "gate": "A server plugin asked to end the session, which a run against a live server has no plugin to ask.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 3
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "receive": {
+            "opcode": 119,
+            "payload": "0b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "frame": "4f000000770b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "fields": {
+              "reason": "MAINTENANCE",
+              "message": "The session was ended by the server: MAINTENANCE.",
+              "errorClass": 1,
+              "code": "SESSION_ENDED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "terminated": true,
+            "errorClass": 1,
+            "code": "SESSION_ENDED",
+            "reason": "MAINTENANCE"
+          }
+        },
+        {
+          "close": "server"
+        }
+      ]
+    },
+    {
+      "name": "session ended by a plugin for a client of 1.0",
+      "about": "A session whose Connect did not ask for SessionEnded, as no client of 1.0 does, which a server plugin ends ends with SessionTerminated, whose message names the plugin's reason.",
+      "section": "connection.md#sessions-a-server-plugin-ends",
+      "kind": "server",
+      "gate": "A server plugin asked to end the session, which a run against a live server has no plugin to ask.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "receive": {
+            "opcode": 117,
+            "payload": "31005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e031253455353494f4e5f5445524d494e41544544",
+            "frame": "480000007531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e031253455353494f4e5f5445524d494e41544544",
+            "fields": {
+              "message": "The session was ended by the server: MAINTENANCE.",
+              "errorClass": 3,
+              "code": "SESSION_TERMINATED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "terminated": true,
+            "errorClass": 3,
+            "code": "SESSION_TERMINATED"
+          }
+        },
+        {
+          "close": "server"
+        }
+      ]
+    },
+    {
+      "name": "session ended by a plugin after its transaction",
+      "about": "A session a server plugin ends while it holds a transaction runs the transaction's statements to its COMMIT, and ends with SessionEnded once the COMMIT was answered.",
+      "section": "connection.md#sessions-a-server-plugin-ends",
+      "kind": "server",
+      "requires": [
+        "SessionEnded"
+      ],
+      "gate": "A server plugin asked to end the session, which a run against a live server has no plugin to ask.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel",
+        "/steps/4/receive/fields/txId",
+        "/steps/4/receive/fields/message",
+        "/steps/5/expect/txId"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 3
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "020000000011000000424547494e205452414e53414354494f4e0000",
+            "frame": "1d000000a0020000000011000000424547494e205452414e53414354494f4e0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "BEGIN TRANSACTION",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "020000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "frame": "5c000000a3020000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 1,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction started: 00000000-0000-4000-8000-000000000001",
+              "txId": "00000000-0000-4000-8000-000000000001",
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "ok",
+            "sessionState": 1,
+            "resultKind": 2,
+            "affectedCount": "0",
+            "txId": "00000000-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "03000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "frame": "4b000000a003000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "fields": {
+              "requestId": 3,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "INSERT INTO [Shop].[Orders] ([Id]: 3, [Item]: 'lamp', [Qty]: 4)",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "030000000101010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "frame": "2a000000a3030000000101010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "fields": {
+              "requestId": 3,
+              "sessionState": 1,
+              "resultKind": 1,
+              "affectedCount": "1",
+              "message": "1 document(s) affected.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "ok",
+            "sessionState": 1,
+            "resultKind": 1,
+            "affectedCount": "1"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "040000000006000000434f4d4d49540000",
+            "frame": "12000000a0040000000006000000434f4d4d49540000",
+            "fields": {
+              "requestId": 4,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "COMMIT",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "040000000002000000000000000016005472616e73616374696f6e20636f6d6d69747465642e0000",
+            "frame": "29000000a3040000000002000000000000000016005472616e73616374696f6e20636f6d6d69747465642e0000",
+            "fields": {
+              "requestId": 4,
+              "sessionState": 0,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction committed.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 4,
+            "result": "ok",
+            "sessionState": 0,
+            "resultKind": 2,
+            "affectedCount": "0"
+          }
+        },
+        {
+          "receive": {
+            "opcode": 119,
+            "payload": "0b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "frame": "4f000000770b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "fields": {
+              "reason": "MAINTENANCE",
+              "message": "The session was ended by the server: MAINTENANCE.",
+              "errorClass": 1,
+              "code": "SESSION_ENDED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "terminated": true,
+            "errorClass": 1,
+            "code": "SESSION_ENDED",
+            "reason": "MAINTENANCE"
+          }
+        },
+        {
+          "close": "server"
+        }
+      ]
+    },
+    {
+      "name": "session ended by a plugin with requests pending",
+      "about": "A session a server plugin ends while one request runs and another is queued answers the running one with its own outcome, leaves the queued one unanswered and ends with SessionEnded, which fails it as a request a new connection can run.",
+      "section": "connection.md#sessions-a-server-plugin-ends",
+      "kind": "server",
+      "requires": [
+        "SessionEnded"
+      ],
+      "gate": "The server held request 2 at the start of its execution until a server plugin had asked for the end.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 3
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "03000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a003000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 3,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d000000020000000100000006000000746561706f74",
+            "frame": "1c000000a402000000000d000000020000000100000006000000746561706f74",
+            "fields": {
+              "requestId": 2,
+              "row": "000d000000020000000100000006000000746561706f74"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000000ffffffffffffffff",
+            "frame": "0f000000a2020000000000ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": false,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Id": 1,
+                "Item": "kettle",
+                "Qty": 2
+              },
+              {
+                "Id": 2,
+                "Item": "teapot",
+                "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "receive": {
+            "opcode": 119,
+            "payload": "0b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "frame": "4f000000770b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "fields": {
+              "reason": "MAINTENANCE",
+              "message": "The session was ended by the server: MAINTENANCE.",
+              "errorClass": 1,
+              "code": "SESSION_ENDED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "terminated": true,
+            "errorClass": 1,
+            "code": "SESSION_ENDED",
+            "reason": "MAINTENANCE"
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "error",
+            "errorClass": 1,
+            "code": "SESSION_ENDED"
+          }
+        },
+        {
+          "close": "server"
+        }
+      ]
+    },
+    {
       "name": "cancelled queued request answered in its turn",
       "about": "A request cancelled while it is queued behind a running one is answered in its turn, after the running request's answer, with a Cancellation-class Error.",
       "section": "requests.md#cancellation",
@@ -5592,6 +6128,140 @@
         },
         {
           "close": "server"
+        }
+      ]
+    },
+    {
+      "name": "SessionEnded a Connect did not ask for",
+      "about": "A SessionEnded on a session whose Connect did not ask for it faults the connection, and the request awaiting its answer has an unknown outcome.",
+      "section": "push.md#sessionended",
+      "kind": "client",
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 119,
+            "payload": "0b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "frame": "4f000000770b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "fields": {
+              "reason": "MAINTENANCE",
+              "message": "The session was ended by the server: MAINTENANCE.",
+              "errorClass": 1,
+              "code": "SESSION_ENDED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "body"
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "SessionEnded before Connect-Ok",
+      "about": "A SessionEnded before the Connect-Ok of a Connect that asked for it faults the connection, and the Connect's outcome is unknown.",
+      "section": "push.md#sessionended",
+      "kind": "client",
+      "requires": [
+        "SessionEnded"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726403000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 3
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 119,
+            "payload": "0b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "frame": "4f000000770b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+            "fields": {
+              "reason": "MAINTENANCE",
+              "message": "The session was ended by the server: MAINTENANCE.",
+              "errorClass": 1,
+              "code": "SESSION_ENDED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "body"
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "unknown"
+          }
         }
       ]
     },

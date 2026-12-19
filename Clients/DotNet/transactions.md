@@ -164,7 +164,7 @@ When a `ROLLBACK` that was written fails, the session may still hold the transac
 
 A `TransactionCleanupException` is an `AggregateException`. Its first inner exception is the attempt's failure, followed by any settlement's failure and then the rollback's. It answers as the attempt's failure: its `Class` and `Code` are that failure's, a batch's first failure's for a batch, and null when the server did not answer that failure.
 
-After the connection closed, a database opened with `OpenRemoteAsync` opens a new session from its pool for its next call. The database and what it handed out go on working, unless the closed session held state a `ROLLBACK` leaves: settings changed with `SET`, a subscription, or a transaction it joined. Then every later call throws `SessionClosedException`, whose `LostState` names what the session held, and you open the database again.
+After the connection closed, a database opened with `OpenRemoteAsync` opens a new session from its pool for its next call. The database and what it handed out go on working, unless the closed session held state a `ROLLBACK` leaves: settings changed with `SET`, a subscription, or a transaction it joined. Then every later call throws `SessionClosedException`, whose `LostState` names what the session held, and you open the database again. A session a server plugin ended, which fails with `SESSION_ENDED` ([what to retry](errors.md#what-to-retry)), is replaced the same way.
 
 `database.Client` is the closed session's client until a call opens the new session. So raw work fetches its client from `GetClientAsync` each time.
 

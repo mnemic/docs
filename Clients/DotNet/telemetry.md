@@ -67,7 +67,7 @@ Each operation is a span of kind `Client`, the child of `Activity.Current` when 
 A call the client refuses is an operation too:
 
 - A statement the client refuses before sending it, such as one with a parameter that is not strict UTF-8, has a span and a duration with `error.type` `Refused`.
-- So does a call a database refuses with `SessionClosedException` after a [failed rollback](transactions.md#when-a-rollback-fails) closed its session.
+- So does a call a database refuses with `SessionClosedException` after a [failed rollback](transactions.md#when-a-rollback-fails) closed its session, or a server plugin ended it.
 - A call for which such a database failed to open a new session carries what the open failed with, such as `ConnectionFailed` or `PoolExhausted`, and begins when the call was made.
 - Fetching the client with `GetClientAsync` sends nothing and is no operation. The statement then sent through the client it returns is one.
 

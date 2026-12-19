@@ -44,6 +44,24 @@
       }
     },
     {
+      "name": "Connect asking for STATEMENT_DRAINED and SessionEnded",
+      "requires": [
+        "SessionEnded"
+      ],
+      "direction": "client",
+      "opcode": 96,
+      "payload": "010000000100040073686f700300617070060073336372657403000000",
+      "frame": "1e00000060010000000100040073686f700300617070060073336372657403000000",
+      "fields": {
+        "requestId": 1,
+        "protocolVersion": 1,
+        "dbName": "shop",
+        "user": "app",
+        "password": "s3cret",
+        "features": 3
+      }
+    },
+    {
       "name": "Connect with session parameters",
       "direction": "client",
       "opcode": 99,
@@ -525,6 +543,22 @@
         "errorClass": 3,
         "code": "SESSION_TERMINATED"
       }
+    },
+    {
+      "name": "SessionEnded",
+      "requires": [
+        "SessionEnded"
+      ],
+      "direction": "server",
+      "opcode": 119,
+      "payload": "0b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+      "frame": "4f000000770b4d41494e54454e414e434531005468652073657373696f6e2077617320656e64656420627920746865207365727665723a204d41494e54454e414e43452e010d53455353494f4e5f454e444544",
+      "fields": {
+        "reason": "MAINTENANCE",
+        "message": "The session was ended by the server: MAINTENANCE.",
+        "errorClass": 1,
+        "code": "SESSION_ENDED"
+      }
     }
   ],
   "malformed": [
@@ -801,6 +835,78 @@
       "name": "SessionTerminated with a trailing byte",
       "opcode": 117,
       "payload": "0300627965031253455353494f4e5f5445524d494e4154454400"
+    },
+    {
+      "name": "SessionEnded with an empty reason",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "000300627965010d53455353494f4e5f454e444544"
+    },
+    {
+      "name": "SessionEnded with a reason of 65 bytes",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "4152525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252525252520300627965010d53455353494f4e5f454e444544"
+    },
+    {
+      "name": "SessionEnded with a lower-case reason",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "056d4f5645440300627965010d53455353494f4e5f454e444544"
+    },
+    {
+      "name": "SessionEnded with a reason that starts with a digit",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "05324f5645440300627965010d53455353494f4e5f454e444544"
+    },
+    {
+      "name": "SessionEnded with a reason holding a hyphen",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "054d4f2d45440300627965010d53455353494f4e5f454e444544"
+    },
+    {
+      "name": "SessionEnded whose reason runs past the body",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "324d4f5645440300627965010d53455353494f4e5f454e444544"
+    },
+    {
+      "name": "SessionEnded with a class other than Transient",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "054d4f5645440300627965030d53455353494f4e5f454e444544"
+    },
+    {
+      "name": "SessionEnded with a code other than SESSION_ENDED",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "054d4f5645440300627965011253455353494f4e5f5445524d494e41544544"
+    },
+    {
+      "name": "SessionEnded with a trailing byte",
+      "requires": [
+        "SessionEnded"
+      ],
+      "opcode": 119,
+      "payload": "054d4f5645440300627965010d53455353494f4e5f454e44454400"
     }
   ]
 }
