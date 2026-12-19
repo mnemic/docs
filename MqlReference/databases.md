@@ -225,6 +225,18 @@ When a database is dropped or closed, the server ends every session bound to the
 - A statement that cannot stop, such as one blocked sending rows to a client that stopped reading, has its connection closed after a short grace, so a client cannot hold a drop open.
 - The wire form of the notice is [SessionTerminated](../Protocol/push.md#sessionterminated).
 
+A server plugin can also end a single session, for a reason of its own such as maintenance of the machine the server runs on. That end waits for what the session is doing instead of stopping it:
+
+- The statement the session runs is answered with its own result, so the client knows whether a `COMMIT` it sent committed.
+- A transaction or migration the session holds runs until its `COMMIT` or `ROLLBACK`. A transaction the server rolls back on its own, as idle ([idle transactions](../configuration.md#idle-transactions)) or because its database became fenced, still holds the session: its statements fail with [`TX_ABORTED`](errors.md#tx_aborted), as without the end, until the client sends `ROLLBACK`.
+- The requests queued behind them never run. The server then sends its final notice and closes the connection.
+
+Every request the client has not seen complete fails with the retryable [`SESSION_ENDED`](errors.md#session_ended), with a message such as `The session was ended by the server: MAINTENANCE.` The reason is a code the plugin documents. None of those requests ran, and none was sent inside a transaction, so the client sends them again on a new connection. A transaction whose `BEGIN` failed this way never began, and runs again whole. A client that does not ask for that code ([features](../Protocol/connection.md#features)), as no client of 1.0 does, reads `SESSION_TERMINATED` with the same message. The wire form of the notice is [SessionEnded](../Protocol/push.md#sessionended).
+
+The plugin gives the end a grace period. When the session has not ended once it passed, the server ends it as a drop does. It stops the running statement, which fails with `CANCELLED` and the message `Statement cancelled: a server plugin ended the session.`, and rolls back the transaction or migration the session holds. Every client, whatever it asked for, reads `SESSION_TERMINATED`, with a message such as `The session was terminated by the server: MAINTENANCE; it did not end within its grace period of 30s.` A client that stopped reading has its connection closed after a short grace, as for a drop.
+
+The server's log has an `info` row for each plugin that asks to end a session, naming the plugin, the reason and the grace period, and one when a plugin withdraws its ask. The end itself is an `info` row under `SESSION_ENDED` that names the plugin and the reason, or, when the grace period forced it, a `warning` row under `SESSION_TERMINATED`.
+
 ## Common mistakes
 
 - **Dropping or reopening the connection's own database.** Both are refused with [`OBJECT_IN_USE`](errors.md#object_in_use). Connect without a database, which leaves the URL's database segment empty, and run them there.

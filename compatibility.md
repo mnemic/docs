@@ -85,6 +85,8 @@ A statement can be stopped as the database drains its statements: at a migration
 
 An embedded session reads `STATEMENT_DRAINED` without asking, because an application that embeds the engine runs the engine of the release it was built with. This is a change from 1.0 for such an application. The result, and an `MqlException` built from it, read the class `Transient` and the code `STATEMENT_DRAINED` where 1.0 gave `Cancellation` and `CANCELLED`, so a transaction function reruns the statement.
 
+A server plugin can end a session gracefully, for a reason of its own. A client that asks for it reads the end as a `SessionEnded` frame with the retryable [`SESSION_ENDED`](MqlReference/errors.md#session_ended) and the plugin's reason. A client of 1.0 reads the `SessionTerminated` frame it knows, with [`SESSION_TERMINATED`](MqlReference/errors.md#session_terminated) and the reason in its message.
+
 A plugin declares API version `1` and implements the whole plugin interface. The server loads no plugin written against another version. A plugin also needs a server of the release it was built for or a later one. A server refuses a plugin built for a later release before it opens any database, and names the plugin's file, the assembly and both versions. It refuses a plugin of either kind with exit code `2`, the configuration status ([check a configuration](configuration.md#check-a-configuration)).
 
 ## Studio

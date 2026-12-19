@@ -54,8 +54,8 @@ Text and byte strings are written as a length followed by that many bytes. Four 
 
 | Prefix | Range | Used for |
 |---|---|---|
-| 1 byte, unsigned | 0 to 255 | A parameter name in [ExecuteMql](requests.md#parameters). An error code in [Error](requests.md#error), [SessionTerminated](push.md#sessionterminated) and [SubscriptionEnded](push.md#subscriptionended), which is never empty. |
-| 2 bytes, unsigned 16-bit | 0 to 65 535 | The database name, user name and password in [Connect](connection.md#connect). The server version in [Connect-Ok](connection.md#connect-ok). Every message (MqlOk, Error, SessionTerminated, SubscriptionEnded). The subscription identifier, collection names and change type in [change notifications](push.md#change-notifications). The subscription identifier and channel in [PluginNotification](push.md#pluginnotification). The subscription identifier in [SubscriptionEnded](push.md#subscriptionended) and in [MqlOk](requests.md#mqlok). A subscription identifier holds 1 to 255 bytes in every frame that carries one, and any other length is malformed. |
+| 1 byte, unsigned | 0 to 255 | A parameter name in [ExecuteMql](requests.md#parameters). An error code in [Error](requests.md#error), [SessionTerminated](push.md#sessionterminated), [SessionEnded](push.md#sessionended) and [SubscriptionEnded](push.md#subscriptionended), which is never empty. The reason in SessionEnded, of 1 to 64 bytes. |
+| 2 bytes, unsigned 16-bit | 0 to 65 535 | The database name, user name and password in [Connect](connection.md#connect). The server version in [Connect-Ok](connection.md#connect-ok). Every message (MqlOk, Error, SessionTerminated, SessionEnded, SubscriptionEnded). The subscription identifier, collection names and change type in [change notifications](push.md#change-notifications). The subscription identifier and channel in [PluginNotification](push.md#pluginnotification). The subscription identifier in [SubscriptionEnded](push.md#subscriptionended) and in [MqlOk](requests.md#mqlok). A subscription identifier holds 1 to 255 bytes in every frame that carries one, and any other length is malformed. |
 | 2 bytes, signed 16-bit | 0 to 32 767 | Every name and text inside a result schema, such as field names, discriminator names and values, default and expression text and check names ([result schema](result-schema.md#fields)). A negative length is malformed. |
 | 4 bytes, signed 32-bit | 0 to 2 147 483 647 | The MQL text in [ExecuteMql](requests.md#executemql). A `STRING` or `BYTES` value ([string](values.md#string), [bytes](values.md#bytes)), including a `STRING` or `BYTES` key in a change notification. The payload of a PluginNotification. A negative length is malformed. |
 
@@ -87,6 +87,7 @@ Where a page calls text blank or only white space, white space is exactly the ch
 | `0x74` | PluginNotification | Server to client | [Push frames](push.md#pluginnotification) |
 | `0x75` | SessionTerminated | Server to client | [Push frames](push.md#sessionterminated) |
 | `0x76` | SubscriptionEnded | Server to client | [Push frames](push.md#subscriptionended) |
+| `0x77` | SessionEnded | Server to client | [Push frames](push.md#sessionended), only to a session that asked for it ([features](connection.md#features)) |
 | `0x80` | Ok | Server to client | [Connect-Ok](connection.md#connect-ok) and [Reset-Ok](connection.md#reset-ok) |
 | `0x81` | Error | Server to client | [Requests](requests.md#error) |
 | `0xA2` | ResultEnd | Server to client | [Requests](requests.md#resultend) |
@@ -106,7 +107,7 @@ A client reads every frame the server sends in order and routes it by its opcode
 | ChangeNotification, PluginNotification, SubscriptionEnded | The subscription identifier in the body, to the subscription the `SUBSCRIBE` answer named ([push frames](push.md)). |
 | SchemaChanged | The connection's bound database. |
 | Pong | The oldest Ping that no Pong answered yet, whose payload it echoes ([heartbeat](connection.md#heartbeat)). |
-| SessionTerminated | The whole connection: every request still unanswered fails with it, and it is the last frame, so a frame after it is malformed ([session termination](connection.md#session-termination)). |
+| SessionTerminated, SessionEnded | The whole connection: every request still unanswered fails with it, and it is the last frame, so a frame after it is malformed ([session termination](connection.md#session-termination)). |
 
 Frames that belong to different requests and pushes interleave on the stream: a push, a Pong, or an Error refusing a later request over the [pending budget](requests.md#pending-request-budget) can arrive between the ResultSchema and Row frames of a request still answering. A client must not assume that one request's frames are contiguous. A correlated frame whose body is shorter than the four bytes of its request identifier is malformed, and so is one whose request identifier names no request awaiting its answer, never sent or already answered.
 
@@ -114,7 +115,7 @@ Frames that belong to different requests and pushes interleave on the stream: a 
 
 The stream may end only between frames. A stream that ends inside a frame, after some of its length bytes or before the last byte of its body, is malformed on either side.
 
-The end of the server's stream is the end of the connection: every request still awaiting its answer fails, with the [SessionTerminated](push.md#sessionterminated) error when that frame came before the end, and otherwise with an unknown outcome, since a write it carried may have committed. The end of the client's stream is the client leaving: the server never reads a half-closed connection as a request to finish its answers, so a client must not shut down its sending direction while it still expects an answer. What each side does at the end is described in [closing](connection.md#closing).
+The end of the server's stream is the end of the connection: every request still awaiting its answer fails, with the error of the [SessionTerminated](push.md#sessionterminated) or [SessionEnded](push.md#sessionended) frame when one came before the end, and otherwise with an unknown outcome, since a write it carried may have committed. The end of the client's stream is the client leaving: the server never reads a half-closed connection as a request to finish its answers, so a client must not shut down its sending direction while it still expects an answer. What each side does at the end is described in [closing](connection.md#closing).
 
 ## Malformed frames
 

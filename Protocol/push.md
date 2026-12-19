@@ -4,11 +4,11 @@ Most frames a server sends answer a request, but a few it sends on its own: a ch
 
 ## Delivery
 
-The push frames are ChangeNotification (`0x72`), SchemaChanged (`0x73`), PluginNotification (`0x74`), SubscriptionEnded (`0x76`) and SessionTerminated (`0x75`). They carry no request identifier, and a push can arrive between any two frames of the stream, including between the ResultSchema and Row frames of an answer still streaming. A client routes a push by its opcode and its subscription identifier, never by the request it happens to be reading ([routing incoming frames](framing.md#routing-incoming-frames)).
+The push frames are ChangeNotification (`0x72`), SchemaChanged (`0x73`), PluginNotification (`0x74`), SubscriptionEnded (`0x76`), SessionTerminated (`0x75`) and SessionEnded (`0x77`). They carry no request identifier, and a push can arrive between any two frames of the stream, including between the ResultSchema and Row frames of an answer still streaming. A client routes a push by its opcode and its subscription identifier, never by the request it happens to be reading ([routing incoming frames](framing.md#routing-incoming-frames)).
 
 - **Subscription identifiers.** The server assigns each subscription an identifier and names it, with the subscription's [kind](#subscription-kinds), in the [MqlOk](requests.md#mqlok) that answers its `SUBSCRIBE`: strict UTF-8, unique among the subscriptions the session holds. Every frame that carries an identifier, the MqlOk and each push, writes it behind a two-byte length and holds 1 to 255 bytes. An identifier of no bytes or of more than 255 is malformed in every one of them. A client treats it as opaque text and compares it byte for byte, and an MqlOk naming an identifier the client still routes is malformed.
 - **First push.** No push of a subscription precedes the MqlOk that answers its `SUBSCRIBE`, and the first can follow it at once. A client must start routing the subscription, with its kind, when it reads that MqlOk, before it reads the next frame.
-- **Last push.** No push of a subscription follows the MqlOk that answers its `UNSUBSCRIBE`, its [SubscriptionEnded](#subscriptionended) frame, the Reset-Ok of a [ResetSession](connection.md#resetsession), the Connect-Ok of a [rebinding](connection.md#rebinding) `Connect`, or [SessionTerminated](#sessionterminated).
+- **Last push.** No push of a subscription follows the MqlOk that answers its `UNSUBSCRIBE`, its [SubscriptionEnded](#subscriptionended) frame, the Reset-Ok of a [ResetSession](connection.md#resetsession), the Connect-Ok of a [rebinding](connection.md#rebinding) `Connect`, [SessionTerminated](#sessionterminated) or [SessionEnded](#sessionended).
 - **Unknown identifiers.** A push whose subscription identifier names no subscription the client routes, one it released, is ignored once it has been validated.
 - **Schema levels.** SchemaChanged pushes arrive only on a connection bound to a database, and only after the Connect-Ok that bound it: a SchemaChanged before the first Connect-Ok, or after a Connect-Ok answering a `Connect` that named no database ([server-level connections](connection.md#server-level-connections)), is malformed.
 - **Best effort.** A change notification is a live signal that something changed, not a durable log: it carries the document's key, not its contents, and a client that needs the document reads it. A client that reconnects reads again what it may have missed ([subscriptions](../MqlReference/subscriptions.md)).
@@ -141,3 +141,19 @@ A SessionTerminated frame (`0x75`) is the last frame of a connection whose sessi
 | n | `code` | The stable code, strict UTF-8: always [`SESSION_TERMINATED`](../MqlReference/errors.md#session_terminated). Any other code is malformed. |
 
 The body is an Error's body after its session-state byte, without a request identifier or session state, since it belongs to the session rather than to one request. Every subscription of the session ends with it, and no SubscriptionEnded frame precedes it for them. Nothing follows it but the end of the stream, and a frame after it is malformed. A client that stops reading at the notice never reads one.
+
+## SessionEnded
+
+A SessionEnded frame (`0x77`) is the last frame of a connection whose session a server plugin ended for a reason of its own, once the session ran no request and held no transaction or migration, a transaction the server rolled back on its own included ([sessions a server plugin ends](connection.md#sessions-a-server-plugin-ends)). An end the plugin's grace period forced is a SessionTerminated frame instead. The server sends it only to a session whose `Connect` asked for it ([features](connection.md#features)), after that `Connect`'s Connect-Ok. Every other session reads a [SessionTerminated](#sessionterminated) frame for the same end. So a SessionEnded on a connection before a Connect-Ok, or on a session whose `Connect` that succeeded last did not ask for it, is malformed, and faults the connection.
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| 1 | `reasonLen` | Unsigned 8-bit byte length of `reason`, `1` to `64`. Any other length is malformed. |
+| n | `reason` | The plugin's reason, a stable code such as `MAINTENANCE`: the ASCII capital letters `A` to `Z`, the digits `0` to `9` and `_`, starting with a letter. Any other byte is malformed. |
+| 2 | `messageLen` | Unsigned 16-bit byte length of `message`. |
+| n | `message` | Why, for people, strict UTF-8, such as `The session was ended by the server: MAINTENANCE.`, cut like an [Error](requests.md#error) message when longer than 65 535 bytes. |
+| 1 | `errorClass` | The [error class](requests.md#error-classes): always `1` (`Transient`). Any other class is malformed. |
+| 1 | `codeLen` | Unsigned 8-bit byte length of `code`, never `0`. |
+| n | `code` | The stable code, strict UTF-8: always [`SESSION_ENDED`](../MqlReference/errors.md#session_ended). Any other code is malformed. |
+
+The body after the reason is laid out as an Error's body after its session-state byte. A client handles the frame as it handles a SessionTerminated: every request still unanswered, and every later one, fails with the frame's class, code and message, every subscription of the session ends with it, and a frame after it is malformed. None of the requests it fails ran, and none was sent inside a transaction, so the client may send them again on a new connection.

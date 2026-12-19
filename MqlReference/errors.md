@@ -1221,6 +1221,18 @@ A statement that reads a collection while the migration that created, re-created
 
 To fix it, run the statement again. Retryable. SQLSTATE `40001`.
 
+### `SESSION_ENDED`
+
+Message, for example: `The session was ended by the server: MAINTENANCE.`
+
+A server plugin ended the session, for the reason the message names, and the server closed its connection ([ended sessions](databases.md#ended-sessions)). The reason is a code the plugin documents, such as `MAINTENANCE`. The end was graceful: the server answered the request the session was running, including a `COMMIT`, and let a transaction or migration the session held run to its `COMMIT` or `ROLLBACK` first. That includes a transaction the server had already rolled back, as idle or because its database became fenced: its statements fail with [`TX_ABORTED`](#tx_aborted) until the client's `ROLLBACK`, and the session ends after that. Every request of the session that had not been answered fails with this code, and so does every later one. None of them ran, and none was sent inside a transaction.
+
+An end that does not come within the grace period the plugin gave is forced, and fails the session with [`SESSION_TERMINATED`](#session_terminated) instead.
+
+Only a client that asks for this code in its `Connect` reads it ([features](../Protocol/connection.md#features)), as the .NET client does. A client that does not ask, as no client of 1.0 does, reads [`SESSION_TERMINATED`](#session_terminated) for the same end, with the same message.
+
+To fix it, open a new connection and send the request again. A transaction whose `BEGIN` failed with this code never began, so run the whole transaction again. Retryable. SQLSTATE `57P01`.
+
 ### `STATEMENT_DRAINED`
 
 Message, for example: `Statement drained: a migration of database 'shop' began; retry the statement.`
@@ -1405,7 +1417,7 @@ To fix it, find the cause in the message and the server's log, then open the dat
 
 Message, for example: `The session was terminated: database 'shop' was dropped.`
 
-The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, a server plugin reopened the server's own database, or the client left more notifications unread than the server keeps. Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
+The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, a server plugin reopened the server's own database or ended the session, or the client left more notifications unread than the server keeps. A client that asks for [`SESSION_ENDED`](#session_ended) reads that code instead when a server plugin ended the session gracefully. A plugin's end that did not come within the grace period the plugin gave stops the running statement and rolls back the open transaction. Every client reads this code for it, with a message such as `The session was terminated by the server: MAINTENANCE; it did not end within its grace period of 30s.` Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
 
 To fix it, open a new connection. Not retryable on this session. SQLSTATE `57P01`.
 
