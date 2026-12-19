@@ -521,6 +521,8 @@ A script reads how the shell ended from its exit code:
 
 `mnemic-shell --help` ends with the same list: `Exit codes: 0 success, 1 output that cannot be written or an unforeseen failure, 2 usage or configuration, 3 connection or authentication, 4 statement failure.`
 
+A server plugin can end a session, as one does before maintenance of its server ([sessions a server plugin ends](Protocol/connection.md#sessions-a-server-plugin-ends)). None of the statements the end refused ran, so the shell runs its next statement on a new session and goes on, sending it again when the end refused it. The shell exits with code `3` only when the ended session held what a new session would not have, such as a setting changed with `SET` or a subscription, and says that the server ended the session.
+
 A script stops at its first failure and exits with its code:
 
 ```bash
