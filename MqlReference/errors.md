@@ -170,6 +170,7 @@ A backup and its manifest are not a complete, consistent pair. `RESTORE … VERI
 - A server with an archive key refuses a backup written without one ([the archive key](../security.md#the-archive-key)).
 - A point-in-time base backup lacks its archive anchor, its database identity or its protection record.
 - An identity backup carries a server-identity mark of a version this server does not write.
+- The file is not a whole, undamaged database image.
 
 Nothing is staged. To fix it, restore another copy of the backup, with its own manifest ([RESTORE … VERIFY](maintenance.md#restore--verify)). Not retryable. No SQLSTATE analogue.
 
