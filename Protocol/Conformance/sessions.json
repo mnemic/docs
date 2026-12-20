@@ -3695,6 +3695,446 @@
       ]
     },
     {
+      "name": "lost transaction answering its refusal",
+      "about": "A transaction its database's fence rolled back, under the class and code a server plugin gave, answers each of its statements with that class and code in a session whose Connect asked for LostTransactionRefusal, with the session state Transaction, and its ROLLBACK succeeds.",
+      "section": "requests.md#pipelining-and-transactions",
+      "kind": "server",
+      "requires": [
+        "LostTransactionRefusal"
+      ],
+      "gate": "A server plugin fenced the database under a class and code of its own, which a run against a live server has no plugin to do.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel",
+        "/steps/4/receive/fields/txId",
+        "/steps/4/receive/fields/message",
+        "/steps/5/expect/txId"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726404000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726404000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 4
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "020000000011000000424547494e205452414e53414354494f4e0000",
+            "frame": "1d000000a0020000000011000000424547494e205452414e53414354494f4e0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "BEGIN TRANSACTION",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "020000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "frame": "5c000000a3020000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 1,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction started: 00000000-0000-4000-8000-000000000001",
+              "txId": "00000000-0000-4000-8000-000000000001",
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "ok",
+            "sessionState": 1,
+            "resultKind": 2,
+            "affectedCount": "0",
+            "txId": "00000000-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "03000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "frame": "4b000000a003000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "fields": {
+              "requestId": 3,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "INSERT INTO [Shop].[Orders] ([Id]: 3, [Item]: 'lamp', [Qty]: 4)",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "030000000101010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "frame": "2a000000a3030000000101010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "fields": {
+              "requestId": 3,
+              "sessionState": 1,
+              "resultKind": 1,
+              "affectedCount": "1",
+              "message": "1 document(s) affected.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "ok",
+            "sessionState": 1,
+            "resultKind": 1,
+            "affectedCount": "1"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "04000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a004000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 4,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "0400000001f40043757272656e74207472616e73616374696f6e2069732061626f7274656420e2809420636f6d6d616e64732069676e6f72656420756e74696c20524f4c4c4241434b20286f7220434f4d4d49542c20776869636820726f6c6c73206261636b292e204669727374206661696c7572653a205472616e73616374696f6e20726f6c6c6564206261636b207768656e2069747320656e67696e65207761732066656e63656420e28094204d41494e54454e414e43453b2069747320636f6d6d697420776f756c642068617665206265656e20726566757365642077697468204b49545f46454e43454420285472616e7369656e74292e010a4b49545f46454e434544",
+            "frame": "08010000810400000001f40043757272656e74207472616e73616374696f6e2069732061626f7274656420e2809420636f6d6d616e64732069676e6f72656420756e74696c20524f4c4c4241434b20286f7220434f4d4d49542c20776869636820726f6c6c73206261636b292e204669727374206661696c7572653a205472616e73616374696f6e20726f6c6c6564206261636b207768656e2069747320656e67696e65207761732066656e63656420e28094204d41494e54454e414e43453b2069747320636f6d6d697420776f756c642068617665206265656e20726566757365642077697468204b49545f46454e43454420285472616e7369656e74292e010a4b49545f46454e434544",
+            "fields": {
+              "requestId": 4,
+              "sessionState": 1,
+              "message": "Current transaction is aborted — commands ignored until ROLLBACK (or COMMIT, which rolls back). First failure: Transaction rolled back when its engine was fenced — MAINTENANCE; its commit would have been refused with KIT_FENCED (Transient).",
+              "errorClass": 1,
+              "code": "KIT_FENCED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 4,
+            "result": "error",
+            "sessionState": 1,
+            "errorClass": 1,
+            "code": "KIT_FENCED"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "050000000008000000524f4c4c4241434b0000",
+            "frame": "14000000a0050000000008000000524f4c4c4241434b0000",
+            "fields": {
+              "requestId": 5,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "ROLLBACK",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "050000000002000000000000000018005472616e73616374696f6e20726f6c6c6564206261636b2e0000",
+            "frame": "2b000000a3050000000002000000000000000018005472616e73616374696f6e20726f6c6c6564206261636b2e0000",
+            "fields": {
+              "requestId": 5,
+              "sessionState": 0,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction rolled back.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 5,
+            "result": "ok",
+            "sessionState": 0,
+            "resultKind": 2,
+            "affectedCount": "0"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "lost transaction for a client of 1.0",
+      "about": "A transaction its database's fence rolled back answers each of its statements with User / TX_ABORTED in a session whose Connect did not ask for LostTransactionRefusal, as no client of 1.0 does, with the session state Transaction, and its ROLLBACK succeeds.",
+      "section": "requests.md#pipelining-and-transactions",
+      "kind": "server",
+      "gate": "A server plugin fenced the database under a class and code of its own, which a run against a live server has no plugin to do.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel",
+        "/steps/4/receive/fields/txId",
+        "/steps/4/receive/fields/message",
+        "/steps/5/expect/txId"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "020000000011000000424547494e205452414e53414354494f4e0000",
+            "frame": "1d000000a0020000000011000000424547494e205452414e53414354494f4e0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "BEGIN TRANSACTION",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "020000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "frame": "5c000000a3020000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 1,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction started: 00000000-0000-4000-8000-000000000001",
+              "txId": "00000000-0000-4000-8000-000000000001",
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "ok",
+            "sessionState": 1,
+            "resultKind": 2,
+            "affectedCount": "0",
+            "txId": "00000000-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "03000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "frame": "4b000000a003000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "fields": {
+              "requestId": 3,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "INSERT INTO [Shop].[Orders] ([Id]: 3, [Item]: 'lamp', [Qty]: 4)",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "030000000101010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "frame": "2a000000a3030000000101010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "fields": {
+              "requestId": 3,
+              "sessionState": 1,
+              "resultKind": 1,
+              "affectedCount": "1",
+              "message": "1 document(s) affected.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "ok",
+            "sessionState": 1,
+            "resultKind": 1,
+            "affectedCount": "1"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "04000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a004000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 4,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "0400000001f40043757272656e74207472616e73616374696f6e2069732061626f7274656420e2809420636f6d6d616e64732069676e6f72656420756e74696c20524f4c4c4241434b20286f7220434f4d4d49542c20776869636820726f6c6c73206261636b292e204669727374206661696c7572653a205472616e73616374696f6e20726f6c6c6564206261636b207768656e2069747320656e67696e65207761732066656e63656420e28094204d41494e54454e414e43453b2069747320636f6d6d697420776f756c642068617665206265656e20726566757365642077697468204b49545f46454e43454420285472616e7369656e74292e000a54585f41424f52544544",
+            "frame": "08010000810400000001f40043757272656e74207472616e73616374696f6e2069732061626f7274656420e2809420636f6d6d616e64732069676e6f72656420756e74696c20524f4c4c4241434b20286f7220434f4d4d49542c20776869636820726f6c6c73206261636b292e204669727374206661696c7572653a205472616e73616374696f6e20726f6c6c6564206261636b207768656e2069747320656e67696e65207761732066656e63656420e28094204d41494e54454e414e43453b2069747320636f6d6d697420776f756c642068617665206265656e20726566757365642077697468204b49545f46454e43454420285472616e7369656e74292e000a54585f41424f52544544",
+            "fields": {
+              "requestId": 4,
+              "sessionState": 1,
+              "message": "Current transaction is aborted — commands ignored until ROLLBACK (or COMMIT, which rolls back). First failure: Transaction rolled back when its engine was fenced — MAINTENANCE; its commit would have been refused with KIT_FENCED (Transient).",
+              "errorClass": 0,
+              "code": "TX_ABORTED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 4,
+            "result": "error",
+            "sessionState": 1,
+            "errorClass": 0,
+            "code": "TX_ABORTED"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "050000000008000000524f4c4c4241434b0000",
+            "frame": "14000000a0050000000008000000524f4c4c4241434b0000",
+            "fields": {
+              "requestId": 5,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "ROLLBACK",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "050000000002000000000000000018005472616e73616374696f6e20726f6c6c6564206261636b2e0000",
+            "frame": "2b000000a3050000000002000000000000000018005472616e73616374696f6e20726f6c6c6564206261636b2e0000",
+            "fields": {
+              "requestId": 5,
+              "sessionState": 0,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction rolled back.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 5,
+            "result": "ok",
+            "sessionState": 0,
+            "resultKind": 2,
+            "affectedCount": "0"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
       "name": "cancelled queued request answered in its turn",
       "about": "A request cancelled while it is queued behind a running one is answered in its turn, after the running request's answer, with a Cancellation-class Error.",
       "section": "requests.md#cancellation",

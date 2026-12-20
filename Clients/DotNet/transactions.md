@@ -154,6 +154,7 @@ The first failure decides what happens next:
 ### Details
 
 - A statement that fails makes the transaction abort-only, so the client watches every statement the function sends. The first one that failed with an error the server answered decides, even when the function caught it. The `TX_ABORTED` of the statements after it decides nothing.
+- A transaction the server rolled back between two statements, because its database became fenced, fails the next statement with the fence's class and code. That statement decides, so a `Transient` fence runs the function again ([a transaction the session lost](../../MqlReference/connecting.md#a-transaction-the-session-lost)).
 - Where no statement failed, the failure that ended the attempt decides: its `BEGIN TRANSACTION`'s, the function's own or its `COMMIT`'s.
 - A statement the client refuses before sending it, such as one with a parameter that is not strict UTF-8, throws `ArgumentException` and aborts nothing. It decides only when the function lets it through.
 - An attempt that fails settles the rows of every statement it left unread, and only then sends `ROLLBACK`. A later read of those rows throws `InvalidOperationException`. Rows that cannot be settled stop the function with a `TransactionCleanupException`.
