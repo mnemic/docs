@@ -484,7 +484,7 @@ TO LATEST;
 | Target | Replays up to |
 |---|---|
 | `TO LATEST` | The last commit the archive has proved it holds, never a WAL tail that only the database's own disk holds. |
-| `TO CSN <n>` | The commit with that commit sequence number, exactly. |
+| `TO CSN <n>` | The commit with that commit sequence number, exactly. A commit applied inside a commit group is not a target on its own: recover to the group's last commit, or to the commit before its first. |
 | `TO TIMESTAMP '<instant>'` | The last commit at or before the instant, which must carry its UTC offset, such as `'2026-08-22T14:30:00+00:00'`. |
 | `TO RESTORE POINT '<restore point>'` | The mark whose id `CREATE RESTORE POINT` returned. |
 
