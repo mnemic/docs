@@ -1410,9 +1410,11 @@ To fix it, wait for answers before sending more. Outside a transaction, send the
 
 Message, for example: `Admission rejected for <kind> on <domain>: engine reservation <n>/<n> would exceed reject threshold <n> with <n> more bytes.`
 
-The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). A server plugin that asks the server to serve a session while every connection is taken (`MNEMIC_MAX_CONNECTIONS`) is refused with it too, with the message `The server is at its connection limit (<n>) and serves no further session.`
+The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). A server plugin that asks the server to serve a session while every connection is taken (`MNEMIC_MAX_CONNECTIONS`) is refused with it too. Its message is `The server is at its connection limit (<n>) and serves no further session.`
 
-To fix it, run the statement again when the load drops, or make it need less memory. Retryable. SQLSTATE `53000`.
+A server plugin's rehearsal of a snapshot install, or its preparation of an install from a backup, is refused with it too, before anything is written, when the database's volume has less free space than the copy and its open need. Its message is `<what> needs up to <n> bytes beside the database for its copy and the open of that copy, more than the <n> bytes free on the database's volume, so nothing was written. Free space on that volume and try again.`
+
+To fix it, run the statement again when the load drops, or make it need less memory. For a rehearsal or a preparation, free space on the database's volume first. Retryable. SQLSTATE `53000`.
 
 ## Cancellation
 
