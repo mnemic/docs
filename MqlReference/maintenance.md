@@ -15,14 +15,14 @@ Each statement needs the permission this table names:
 | Statements | Permission |
 |---|---|
 | `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `SET CREATEDBY` | `Ddl`, which `[Admin]` and `[Owner]` hold |
-| `RESTORE`, `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, `REOPEN DATABASE`, which promotes a restore, the server identity statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, and the write format ceiling statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` | `ServerAdmin`, which only `sa` holds |
+| `RESTORE`, `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, `REOPEN DATABASE`, which promotes a restore, `DISCARD RESTORE` and `DISCARD RESTORE DATABASE`, which withdraw one, the server identity statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, and the write format ceiling statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` | `ServerAdmin`, which only `sa` holds |
 | `SET`, `SHOW` and `RESET` | `Read` |
 
 The permissions are on [users and roles](auth-admin.md#roles-and-per-database-authorization).
 
 The statements that act on the bound database run outside a transaction or a migration, except `SET`, `SHOW` and `RESET`, which also run inside one, and `SET CREATEDBY`, which runs only inside a migration. Inside one the others fail with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state), such as `Cannot backup while a transaction is active. COMMIT or ROLLBACK first.`
 
-The [server identity](#server-identity) and [write format ceiling](#write-format-ceiling) statements and `REOPEN DATABASE` act on the server, apart from the session's transaction or migration. An open one neither refuses them nor holds their effect, so a `ROLLBACK` undoes nothing they did.
+The [server identity](#server-identity) and [write format ceiling](#write-format-ceiling) statements, `REOPEN DATABASE` and `DISCARD RESTORE DATABASE` act on the server, apart from the session's transaction or migration. An open one neither refuses them nor holds their effect, so a `ROLLBACK` undoes nothing they did.
 
 ## BACKUP
 
@@ -124,7 +124,7 @@ It answers `Backup verified (<n> pages, <n> bytes) and staged for restore. Reope
 A restore runs in two steps:
 
 1. `RESTORE … VERIFY` stages the backup in a private directory beside the database, `.mnemic-restore-staging-*`, and checks it. It copies a backup that is not sealed and checks the copy's exact length and every page's SHA-256 against the manifest. It opens a sealed backup from its source under the archive key the seal names, checks the manifest against those bytes and authenticates the whole file under the key. Only a backup that passes every check is staged as the database's pending restore.
-2. The database's next open promotes it: [`REOPEN DATABASE`](databases.md#reopening-a-database) on a server, a server restart, or any later open. The open checks a copy of the staged backup again, then removes the old database's WAL before it puts the restored file in place, so the old log can never be replayed over the restored data.
+2. The database's next open promotes it: [`REOPEN DATABASE`](databases.md#reopening-a-database) on a server, a server restart, or any later open. The open checks a copy of the staged backup again, then removes the old database's WAL before it puts the restored file in place, so the old log can never be replayed over the restored data. Until then, [`DISCARD RESTORE`](#discard-restore) withdraws the staged backup.
 
 [Restore a database](../backup-restore.md#restore-a-database) shows both steps on the container image.
 
@@ -248,6 +248,55 @@ It answers `Backup verified (<n> pages, <n> bytes) and staged for restore of dat
 ### Errors
 
 A name the catalog does not hold fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). An identity backup fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything is staged, here and in a database's own `RESTORE … VERIFY`. A database that is open, and that a server plugin takes part in each commit of, refuses the restore under every role with [`STRUCTURAL_CHANGE_REQUIRES_STATEMENT`](errors.md#structural_change_requires_statement), since it would replace the database underneath that plugin. One that is open and fenced, with no such plugin, refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), or the code its role's plugin gives, also when it becomes fenced while the backup is checked. Either way nothing is staged ([engine roles](health.md#read-only-draining-and-fenced-databases)). Every other refusal is as for `RESTORE … VERIFY`.
+
+## DISCARD RESTORE
+
+`DISCARD RESTORE` withdraws the restore staged for the database's next open, and `DISCARD RESTORE DATABASE` the one staged for a database the server's catalog holds, open or not. It withdraws a restore that a failed open left claimed too, so the database opens as it was.
+
+```
+DISCARD RESTORE
+DISCARD RESTORE DATABASE <database>
+```
+
+```sql
+RESTORE DATABASE [shop] FROM '/backups/shop.mnemic' VERIFY;
+DISCARD RESTORE DATABASE [shop];
+```
+
+Returns:
+
+| RestoreDiscarded |
+|---|
+| TRUE |
+
+`RestoreDiscarded` is `FALSE` when no restore was staged.
+
+### Rules
+
+- `DISCARD RESTORE` acts on the bound database, outside a transaction or a migration. `DISCARD RESTORE DATABASE` acts on the server, from any connection, including the database's own, since it ends no session. A database that is not open is not opened. Outside a server, `DISCARD RESTORE DATABASE` fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+- It withdraws the staged backup and what travels with it, such as a point-in-time restore's target. The database keeps serving as it was, and its next open promotes nothing.
+- An open that claimed a restore and failed may already have removed the database's WAL. The withdrawal is then refused, however the database was closed: that open had begun retiring what describes the old file, a database that needs its WAL would not open without it, and one that archives its WAL would go on under a new timeline that no earlier base backup reaches. Open the database again to finish the restore, then stage again what it should hold. A restore staged over the claimed one does not replace it.
+- A withdrawal that a crash cut short is finished, never undone, by the database's next open, restore or withdrawal.
+- A [point-in-time restore](#restore--using-archive) it withdraws leaves its child timeline in the archive, as a restore staged over it does.
+- A database whose file is gone still fails with [`DATABASE_FILE_MISSING`](errors.md#database_file_missing) once its restore is withdrawn.
+- A connection, `REOPEN DATABASE`, `DROP DATABASE` or `RESTORE DATABASE` of the same database that arrives during `DISCARD RESTORE DATABASE` waits for it.
+
+### Errors
+
+A refused withdrawal leaves the staged restore as it was.
+
+| Code | When it happens | What to do |
+|---|---|---|
+| [`UNKNOWN_OBJECT`](errors.md#unknown_object) | The server holds no database of that name. | Check the name with `LIST DATABASE`. |
+| [`RESERVED_NAME`](errors.md#reserved_name) | The name is `_master`, the server's own database. | Stage another identity backup with [`RESTORE SERVER`](#restore-server--verify) to replace a staged one. |
+| [`DATABASE_DROP_IN_PROGRESS`](errors.md#database_drop_in_progress) | A drop of the same name has not finished. | Retry once the drop has completed. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | The open that claimed the restore removed the database's WAL, or the database needs a WAL that is gone. | Run `REOPEN DATABASE` to finish the restore, then stage again what the database should hold. |
+| [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | A server plugin takes part in each commit of the database, and `DISCARD RESTORE` would withdraw a restore that plugin staged. | The plugin that staged it withdraws it. |
+| [`STRUCTURAL_CHANGE_REQUIRES_STATEMENT`](errors.md#structural_change_requires_statement) | The same for `DISCARD RESTORE DATABASE` of an open database. A database that is not open has no such plugin. | The plugin that staged it withdraws it. |
+| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | `DISCARD RESTORE DATABASE` while the server's own database takes no writes, as `RESTORE DATABASE` is refused. | Retry once it takes writes. |
+| [`DATABASE_FILE_IN_USE`](errors.md#database_file_in_use) | Another program holds the file of a database the server has not opened. | Stop that program. |
+| [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) | A restore is staged and the [write format ceiling](#write-format-ceiling) is held at level 1: a release of that level would ignore the withdrawal and install the restore. | Raise the ceiling to level 2 once no earlier release needs the data directory, or, for a restore no open has claimed, stage another restore over it. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | `DISCARD RESTORE` inside a transaction or a migration: `Cannot discard a restore while a transaction is active. COMMIT or ROLLBACK first.` | End the transaction or migration first. |
 
 ## ALTER SERVER ROTATE CERTIFICATE
 

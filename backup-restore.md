@@ -330,6 +330,42 @@ A database whose file was deleted stays in the server's catalog, and a connect t
    (1 row)
    ```
 
+## Withdraw a staged restore
+
+A restore staged by mistake, or one whose open keeps failing, is withdrawn before the database opens on it, and the database then opens as it was ([DISCARD RESTORE](MqlReference/maintenance.md#discard-restore)).
+
+1. Withdraw it. `DISCARD RESTORE DATABASE` runs on any connection, whether the database is open or not:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell -c "DISCARD RESTORE DATABASE [shop]"
+   ```
+
+   It prints:
+
+   ```text
+    RestoreDiscarded
+   ------------------
+    true
+   (1 row)
+   ```
+
+2. Check it worked. The database's next open promotes nothing:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell -c "REOPEN DATABASE [shop]"
+   ```
+
+   It prints:
+
+   ```text
+    TerminatedSessions | RestorePromoted
+   --------------------+-----------------
+                     0 | false
+   (1 row)
+   ```
+
+If the open that failed had already removed the database's WAL, the withdrawal fails with `OBJECT_NOT_IN_PREREQUISITE_STATE`: that open had begun installing the restore, so open the database again to finish it, then stage again what the database should hold. A restore staged over it does not replace it, since the next open finishes the one it claimed first.
+
 ## Run a restore drill
 
 A backup proves itself only when it restores. Restore the latest backup into a database of its own on the same server, read it, and drop it again. Do this regularly, such as after each change to the backups or the server.
@@ -465,6 +501,7 @@ These entries cover the refusals:
 - [A backup fails with `BACKUP_DIRECTORY_NOT_FOUND`](troubleshooting.md#a-backup-fails-with-backup_directory_not_found).
 - [A backup fails with `BACKUP_DIRECTORY_UNWRITABLE`](troubleshooting.md#a-backup-fails-with-backup_directory_unwritable).
 - [Restore is rejected](troubleshooting.md#restore-is-rejected), which covers `WAL_ARCHIVE_KEY_MISSING`.
+- A restore staged by mistake, or whose open keeps failing: [withdraw it](#withdraw-a-staged-restore).
 - [The server exits with `AUTH_AUDIT_CATALOG_SEMANTICS` on a new data volume](troubleshooting.md#the-server-exits-with-auth_audit_catalog_semantics-on-a-new-data-volume).
 
 ## See also

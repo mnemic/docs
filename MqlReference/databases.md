@@ -122,7 +122,7 @@ Returns:
 
 The open that `REOPEN DATABASE` runs does what a server restart's open of the database does:
 
-- it promotes a restore that [`RESTORE`](maintenance.md#restore--verify) or [`RESTORE DATABASE`](maintenance.md#restore-database--verify) staged for the database, and `RestorePromoted` reports it;
+- it promotes a restore that [`RESTORE`](maintenance.md#restore--verify) or [`RESTORE DATABASE`](maintenance.md#restore-database--verify) staged for the database, except one that [`DISCARD RESTORE`](maintenance.md#discard-restore) withdrew, and `RestorePromoted` reports it;
 - it runs recovery, and the reconstruction a fault that requires recovery waits for ([engine health](health.md#clearing-quarantine--alter-engine-resume));
 - it runs a requested [`RECLAIM ORPHAN PAGES`](maintenance.md#reclaim-orphan-pages).
 

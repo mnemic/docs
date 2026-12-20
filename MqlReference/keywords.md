@@ -84,14 +84,14 @@ Reserved: `BEGIN`, `COMMIT`, `ROLLBACK`, `ABORT`, `MIGRATION`, `TRANSACTION`, `I
 
 Reserved: `ARCHIVE`, `BACKUP`, `RESTORE`, `VERIFY`, `DEFRAGMENT`, `SHRINK`, `ANALYZE`, `SUBSCRIBE`, `UNSUBSCRIBE`, `PLUGIN`, `CHANNEL`, `DEPENDENCY`, `SHOW`
 
-Contextual: `RECLAIM`, `ORPHAN`, `PAGES`, `INCREMENTAL`, `BUDGET`, `WAL`, `REQUIRE`, `PITR`, `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT`, `REPLAY`, `PLAN`, `RETENTION`, `KEEP`, `BACKUPS`, `TIMELINES`, `SERVER`, `ROTATE`, `CERTIFICATE`, `HOLD`, `RELEASE`, `LEVEL`, `PLUGINS`, `REOPEN`, `DISPLAY`, `RESET`
+Contextual: `RECLAIM`, `ORPHAN`, `PAGES`, `INCREMENTAL`, `BUDGET`, `WAL`, `REQUIRE`, `PITR`, `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT`, `REPLAY`, `PLAN`, `RETENTION`, `KEEP`, `BACKUPS`, `TIMELINES`, `SERVER`, `ROTATE`, `CERTIFICATE`, `HOLD`, `RELEASE`, `LEVEL`, `PLUGINS`, `REOPEN`, `DISCARD`, `DISPLAY`, `RESET`
 
 - `SHOW` and `RESET`, with `SET`, read, change and take back a session parameter: `SET <name> = <value>`, `SHOW <name>`, `SHOW ALL`, `RESET <name>` and `RESET ALL` ([SET, SHOW and RESET](maintenance.md#set-show-and-reset)).
 - `RECLAIM`, `ORPHAN` and `PAGES` form [`RECLAIM ORPHAN PAGES`](maintenance.md#reclaim-orphan-pages). `INCREMENTAL` and `BUDGET` bound one pass of [`DEFRAGMENT INCREMENTAL … BUDGET <n>`](maintenance.md#defragment-incremental).
 - `WAL`, `REQUIRE` and `PITR` are words of `ARCHIVE WAL` and `BACKUP … REQUIRE PITR`. `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT` and `REPLAY` are words of a point-in-time restore and its rehearsal, whose `USING` is reserved ([WAL archiving and point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
 - `PLAN`, `RETENTION`, `KEEP`, `BACKUPS` and `TIMELINES` form [`PLAN WAL ARCHIVE RETENTION` and `APPLY WAL ARCHIVE RETENTION`](maintenance.md#wal-archive-retention), whose `APPLY`, `ARCHIVE` and `IN` keep their reserved roles.
 - `SERVER`, `ROTATE` and `CERTIFICATE` are words of the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, whose `DATABASE`, `FROM` and `VERIFY` keep their reserved roles. `HOLD`, `RELEASE` and `LEVEL`, with `FORMAT` and `AT`, are words of [`ALTER SERVER HOLD FORMAT LEVEL`](maintenance.md#alter-server-hold-format-level) and [`ALTER SERVER RELEASE FORMAT LEVEL`](maintenance.md#alter-server-release-format-level).
-- `PLUGINS` ends `LIST PLUGINS`, and `REOPEN` begins [`REOPEN DATABASE`](databases.md#reopening-a-database). `DISPLAY` says how the actors of [`SET CREATEDBY`](maintenance.md#createdby-display) read.
+- `PLUGINS` ends `LIST PLUGINS`, and `REOPEN` begins [`REOPEN DATABASE`](databases.md#reopening-a-database). `DISCARD` begins [`DISCARD RESTORE` and `DISCARD RESTORE DATABASE`](maintenance.md#discard-restore), whose `RESTORE` and `DATABASE` keep their reserved roles. `DISPLAY` says how the actors of [`SET CREATEDBY`](maintenance.md#createdby-display) read.
 
 ## Engine administration
 
