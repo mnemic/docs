@@ -573,7 +573,7 @@ One row of the database's counters since it opened. A count stops at the largest
 | `WalDurablePasses`, `WalDurableBarriers` | Passes that made commits durable, which concurrent commits share, and the device flushes they needed. `TransactionCommits / WalDurablePasses` is about the commits each pass carried. |
 | `WalPageImageBytes`, `WalCompressedPageImageBytes`, `WalPageDeltaBytes`, `WalPageOperationBytes` | The bytes commits logged as whole pages, compressed whole pages, changed ranges of pages, and index changes, which show how much of the WAL each takes. |
 | `Checkpoints`, `WalPageImageCoverageDrops` | Checkpoints that finished, after which a page's next change is logged whole again, and pages a write outside the WAL made the next change log whole. |
-| `AppliedChangeSets`, `AppliedChangeSetGroups` | Changes from another database that a plugin applied, and the commits that carried them: a change applied alone adds one to each, and a batch of changes applied as one commit adds its count to the first and one to the second. `AppliedChangeSets / AppliedChangeSetGroups` is about the changes each such commit carried. Both are `0` while no plugin applies changes. |
+| `AppliedChangeSets`, `AppliedChangeSetGroups` | Changes from another database that a plugin applied, and the commits that carried them: a change applied alone adds one to each, and a batch adds its count to the first and one to the second for each commit it was applied in, one unless a long batch was split. `AppliedChangeSets / AppliedChangeSetGroups` is about the changes each such commit carried. Both are `0` while no plugin applies changes. |
 
 <a id="retries"></a>
 
