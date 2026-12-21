@@ -171,7 +171,7 @@ One row for each online `CREATE INDEX` or `ALTER INDEX` build that is running ([
 
 | Column | Type | Meaning |
 |---|---|---|
-| `BuildId` | `GUID` | The build's id. |
+| `BuildId` | `GUID` | The build's id, which [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) names. A staged build shows its own id, as `[Mnemic].[StagedIndexBuilds]` does. |
 | `CollectionName`, `IndexName`, `KeyFields` | `STRING` | The index being built. |
 | `State` | `STRING` | `Registered`, `Backfilling`, `Publishing` or `Failed`. |
 | `RowsScanned` | `INT64` | The live rows the backfill has visited, before filtering. |
@@ -336,7 +336,7 @@ One row per [staged index build](indexes.md#staged-builds) between its first com
 
 | Column | Type | Meaning |
 |---|---|---|
-| `BuildId` | `GUID` | The build's id. |
+| `BuildId` | `GUID` | The build's id, which [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) names. |
 | `CollectionId` | `INT32` | The collection it indexes. |
 | `IndexName` | `STRING` | The index's name. |
 | `Kind` | `INT32` | `0` for `CREATE INDEX`, `1` for `ALTER INDEX ... INCLUDE`. |

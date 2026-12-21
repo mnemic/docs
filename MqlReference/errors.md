@@ -575,7 +575,7 @@ To fix it, add the field to `GROUP BY`, or aggregate it, as `SUM([Quantity])` ([
 
 ### `INDEX_BUILD_IN_PROGRESS`
 
-Message, for example: `A staged build of index 'secondary_Name' (build 6f1c…) is in progress on collection '[App].[Items]', which holds the collection's definition until the build ends. Run the statement again once it has ended.`
+Message, for example: `A staged build of index 'secondary_Name' (build 6f1c…) is in progress on collection '[App].[Items]', which holds the collection's definition until the build ends. Run the statement again once it has ended, or end the build with CANCEL INDEX BUILD '6f1c…'.`
 
 A plugin runs an online index build of the collection in steps, and the build is between its first commit and the commit that makes the index take effect or drops it ([staged builds](indexes.md#staged-builds)). Until then the collection's definition cannot change: a schema change, another index's build or change, `DROP INDEX` and `DROP COLLECTION` fail at once, before they hold up a read or a write. The statement changed nothing, and in a migration it ends the migration. Renaming the collection is allowed.
 
@@ -585,7 +585,20 @@ BEGIN MIGRATION 52;
 ALTER COLLECTION [App].[Items] ADD FIELD [Extra] STRING;
 ```
 
-To fix it, run the statement again once the build has ended. Not retryable while the build runs. SQLSTATE `55006`.
+To fix it, run the statement again once the build has ended, or end the build first with [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build). Not retryable while the build runs. SQLSTATE `55006`.
+
+### `INDEX_BUILD_NOT_FOUND`
+
+Message: `No online index build in progress has id '6f1c…'. It may have ended already; [Mnemic].[IndexBuilds] and [Mnemic].[StagedIndexBuilds] list the builds in progress.`
+
+`CANCEL INDEX BUILD` names an id that no online index build in progress has. The build may have ended already, by taking effect or not.
+
+```sql
+-- fails with INDEX_BUILD_NOT_FOUND
+CANCEL INDEX BUILD '00000000-0000-0000-0000-000000000000';
+```
+
+To fix it, take the id from `[Mnemic].[IndexBuilds]` or `[Mnemic].[StagedIndexBuilds]` ([system collections](system-collections.md)). Not retryable. SQLSTATE `42704`.
 
 ### `INSUFFICIENT_PRIVILEGE`
 
@@ -1438,7 +1451,7 @@ A `Cancellation` error means the statement stopped before it finished, because y
 
 Messages include `Statement cancelled: timeout exceeded after 30s (elapsed 30.04s).`, `Statement cancelled by user 'sa'.` and `Statement cancelled: client connection lost.`
 
-The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, or a drop of its database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)). A statement that a migration's start or a close of its database ended reports the retryable [`STATEMENT_DRAINED`](#statement_drained) instead, to a client that asks for it in its `Connect`. Any other client reads this code for it, as 1.0 answered it, with the message `Statement cancelled.`, `Statement cancelled: database closed.` or `Statement cancelled: the server's own database reopened.`
+The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, a drop of its database, or `CANCEL INDEX BUILD` of the online index build it ran or waited for, which then kept nothing of the index ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)). A statement that a migration's start or a close of its database ended reports the retryable [`STATEMENT_DRAINED`](#statement_drained) instead, to a client that asks for it in its `Connect`. Any other client reads this code for it, as 1.0 answered it, with the message `Statement cancelled.`, `Statement cancelled: database closed.` or `Statement cancelled: the server's own database reopened.`
 
 To fix it, run the statement again if you still want it, with a longer timeout if it ran out. Not retryable by class. SQLSTATE `57014`.
 

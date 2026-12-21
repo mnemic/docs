@@ -241,6 +241,33 @@ Statement cancelled by user 'sa'.
 - Cancelling a statement cancels the statements running inside it, such as a trigger's body.
 - An id that is not a GUID does not parse.
 
+## CANCEL INDEX BUILD
+
+`CANCEL INDEX BUILD` ends an online index build by its id, from any connection, and nothing of the index is kept.
+
+```
+CANCEL INDEX BUILD '<build id>'
+```
+
+```sql
+CANCEL INDEX BUILD '6f1c2a90-3b7d-4e1a-9c55-0a7d2e4b8f31';
+```
+
+The id is the `BuildId` that [`[Mnemic].[IndexBuilds]`](system-collections.md) shows while the build scans, or that `[Mnemic].[StagedIndexBuilds]` shows for a build a plugin runs in steps ([staged builds](indexes.md#staged-builds)). The statement that runs the build fails with [`CANCELLED`](errors.md#cancelled), and so does every statement waiting for a staged build:
+
+```text
+The online build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) was ended by CANCEL INDEX BUILD; nothing of the index was kept.
+```
+
+### Rules
+
+- A build of a whole statement ends as its statement is cancelled, and `CANCEL INDEX BUILD` returns at once.
+- A staged build is dropped by its last commit, and `CANCEL INDEX BUILD` returns once that commit is made. One whose index took effect before the cancel reached it is kept, and the cancel fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state): drop the index with `DROP INDEX` instead.
+- An id that no build in progress has fails with [`INDEX_BUILD_NOT_FOUND`](errors.md#index_build_not_found). An id that is not a GUID does not parse.
+- It writes, so a database that refuses writes refuses it, as [`ENGINE_READ_ONLY`](errors.md#engine_read_only) and a plugin's own refusals do ([engine roles](health.md#read-only-draining-and-fenced-databases)).
+- It needs `Ddl`, whoever started the build ([permissions](auth-admin.md)).
+- A build that applies a statement another database made, as a plugin applies changes, ends only where it was started: there `CANCEL INDEX BUILD` fails with `OBJECT_NOT_IN_PREREQUISITE_STATE`.
+
 ## Connection loss
 
 While a connection has a request queued or running, the server watches its socket and cancels its statements when the operating system reports that the client closed it or that it failed:
@@ -258,6 +285,7 @@ An idle connection is not watched this way: the server reads it, and the read en
 | Its deadline passed | `Statement cancelled: timeout exceeded after 30s (elapsed 30.04s).` |
 | Its connection was lost | `Statement cancelled: client connection lost.` |
 | `CANCEL QUERY` | `Statement cancelled by user 'sa'.` |
+| `CANCEL INDEX BUILD` of the index build it runs or waits for | `The online build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) was ended by CANCEL INDEX BUILD; nothing of the index was kept.` |
 | The server stopped | `Statement cancelled: server shutting down.` |
 | `DROP DATABASE` of its database | `Statement cancelled: database dropped.` |
 | The server ended a session whose client left more notifications unread than it keeps ([unread pushes](../Protocol/push.md#unread-pushes)) | `Statement cancelled: the client left its pushes unread.` |

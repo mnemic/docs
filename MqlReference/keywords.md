@@ -119,9 +119,9 @@ They begin `COMPLETE @text AT @position` and `VALIDATE @text`, whose `AT` is con
 
 ## Cancellation
 
-Contextual: `STATEMENT`, `TIMEOUT`, `QUERIES`, `QUERY`, `NONE`
+Contextual: `STATEMENT`, `TIMEOUT`, `QUERIES`, `QUERY`, `NONE`, `BUILD`
 
-They are words of `SET STATEMENT TIMEOUT`, `LIST QUERIES` and `CANCEL QUERY` ([timeouts and cancellation](cancellation.md)).
+They are words of `SET STATEMENT TIMEOUT`, `LIST QUERIES`, `CANCEL QUERY` and `CANCEL INDEX BUILD` ([timeouts and cancellation](cancellation.md)).
 
 ## Literals
 
