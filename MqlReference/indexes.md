@@ -427,9 +427,10 @@ CREATE INDEX ON [Shop].[Reviews] ([Stars]) WITH (ONLINE = ON);
 
 ### Staged builds
 
-A plugin that takes part in the database's commits may run an online build in steps. The statement then commits three times instead of once: a first commit once the build is registered with the collection's writers, the build itself beside the writes, and a last commit once the plugin lets the index take effect. Until that last commit the index is not used, and the statement waits for it. `[Mnemic].[StagedIndexBuilds]` holds one row per build in between ([system collections](system-collections.md#mnemicstagedindexbuilds)).
+A plugin that takes part in the database's commits may run an online build in steps. The statement then commits twice instead of once: a first commit once the build is registered with the collection's writers, and a last commit once the plugin lets the index take effect. The build runs beside the writes in between. Until that last commit the index is not used, and the statement waits for it. `[Mnemic].[StagedIndexBuilds]` holds one row per build in between ([system collections](system-collections.md#mnemicstagedindexbuilds)).
 
 - **A build that fails is tried again** after a pause of one second, doubling to one minute. A duplicate key in a unique build drops the build at once, and any other failure drops it after three in a row. The statement then fails with that failure.
+- **Writes are never refused for the build's bookkeeping.** Once its scan is done, the build waits as an index that writes keep current but no query uses, so the wait tracks no rows, however long it is. `[Mnemic].[IndexBuilds]` lists the build until then. Before that, writes past the 64 MiB bound fail the build's run, which runs again, instead of the write. An `ALTER INDEX ... INCLUDE` keeps tracking rows while it waits, and runs again when the writes pass the bound.
 - **The plugin can drop the build** instead of letting it take effect. The statement then fails with the plugin's own error code.
 - **A database without such a plugin** builds every online index in one commit, as above.
 
