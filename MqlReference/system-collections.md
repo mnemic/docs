@@ -34,6 +34,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[Types]`](#mnemictypes) | Each named composite type and its fields. |
 | [`[Mnemic].[Indexes]`](#mnemicindexes) | Each index of each collection. |
 | [`[Mnemic].[IndexBuilds]`](#mnemicindexbuilds) | The online index builds running. |
+| [`[Mnemic].[IndexBuildStates]`](#mnemicindexbuildstates) | The online index builds running, as plugins see them: staged or whole, their phase and their runs. |
 | [`[Mnemic].[StagedIndexBuilds]`](#mnemicstagedindexbuilds) | The [staged index builds](indexes.md#staged-builds) between their first and last commit, a real collection. |
 | [`[Mnemic].[Constraints]`](#mnemicconstraints) | Each primary key, `CHECK`, unique and foreign-key constraint. |
 | [`[Mnemic].[ForeignKeys]`](#mnemicforeignkeys) | Each foreign key. |
@@ -182,6 +183,24 @@ One row for each online `CREATE INDEX` or `ALTER INDEX` build that is running ([
 - A row leaves when its build ends, whatever the end. The view keeps no history of builds.
 - The counts are no completion percentage: writes during the build change what it scans.
 - A committed write gives its pages back before the backfill meets them, so a count of waits that grows means a transaction kept a page past its commit. Each wait lasts at most the lock wait, after which the build fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout).
+- A [staged build](indexes.md#staged-builds) whose index is ready shows as `Publishing` until its publish or abandon step ends it. It tracks no entries then, as writes maintain its hidden index.
+
+### `[Mnemic].[IndexBuildStates]`
+
+One row for each online index build that is running, staged or whole, as a plugin reads it through `IPluginContext.IndexBuilds`. A user without `UserAdmin` gets the columns with no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `BuildId` | `GUID` | The build's id, as in `[Mnemic].[IndexBuilds]`. |
+| `CollectionName`, `IndexName` | `STRING` | The collection's name now, and the index being built. |
+| `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change. |
+| `Staged` | `BOOL` | True for a staged build, false for one built whole. |
+| `Publisher` | `STRING` | `Local` when this database publishes or abandons the build, `Applied` when it applies the step that ends it from the database that began it. |
+| `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is complete and waits to publish), `Publishing` or `Failed`. |
+| `Attempts` | `INT32` | The runs the build began since the database opened. |
+| `ConsecutiveFailures` | `INT32` | The runs that failed since the last one that did not. A staged build runs again after a pause. |
+| `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run, and `NULL` while no run failed. |
+| `RowsScanned` | `INT64` | The rows the build's current or last scan read. |
 
 ### `[Mnemic].[Constraints]`
 
