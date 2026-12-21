@@ -425,6 +425,14 @@ CREATE INDEX ON [Shop].[Reviews] ([Stars]) WITH (ONLINE = ON);
 - **Once it takes effect, the new index stands.** A failure in freeing the old index's pages after that does not undo it, so do not run the statement again: check [`[Mnemic].[Health]`](health.md) for the fault.
 - An online build is slower than an offline one, which loads the index in bulk. The counter `mnemic.index.online_builds` counts the online builds that committed, and the server's `/metrics` shows it as `mnemic_index_online_builds_total` ([health and metrics](../operations.md#health-and-metrics)).
 
+### Staged builds
+
+A plugin that takes part in the database's commits may run an online build in steps. The statement then commits three times instead of once: a first commit once the build is registered with the collection's writers, the build itself beside the writes, and a last commit once the plugin lets the index take effect. Until that last commit the index is not used, and the statement waits for it. `[Mnemic].[StagedIndexBuilds]` holds one row per build in between ([system collections](system-collections.md#mnemicstagedindexbuilds)).
+
+- **A build that fails is tried again** after a pause of one second, doubling to one minute. A duplicate key in a unique build drops the build at once, and any other failure drops it after three in a row. The statement then fails with that failure.
+- **The plugin can drop the build** instead of letting it take effect. The statement then fails with the plugin's own error code.
+- **A database without such a plugin** builds every online index in one commit, as above.
+
 <a id="syntax-17-expiry-policies"></a>
 
 ## Expiry indexes

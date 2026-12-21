@@ -34,6 +34,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[Types]`](#mnemictypes) | Each named composite type and its fields. |
 | [`[Mnemic].[Indexes]`](#mnemicindexes) | Each index of each collection. |
 | [`[Mnemic].[IndexBuilds]`](#mnemicindexbuilds) | The online index builds running. |
+| [`[Mnemic].[StagedIndexBuilds]`](#mnemicstagedindexbuilds) | The [staged index builds](indexes.md#staged-builds) between their first and last commit, a real collection. |
 | [`[Mnemic].[Constraints]`](#mnemicconstraints) | Each primary key, `CHECK`, unique and foreign-key constraint. |
 | [`[Mnemic].[ForeignKeys]`](#mnemicforeignkeys) | Each foreign key. |
 | [`[Mnemic].[CollectionStats]`](#mnemiccollectionstats) | Each collection's counts and statistics summary. |
@@ -328,6 +329,26 @@ The [database diagrams](diagrams.md) `CREATE DIAGRAM` stores, a real collection 
 | `CreatedAt`, `LastAlteredAt` | `DATETIME` | When it was created and last changed. |
 
 The `DIAGRAM` statements and the drop of a diagrammed relation are the only writes. A row that is not exactly what they write is damage, reported with a `DDL_CATALOG_*` code ([engine faults](errors.md#engine-faults)), never a diagram drawn in part.
+
+### `[Mnemic].[StagedIndexBuilds]`
+
+One row per [staged index build](indexes.md#staged-builds) between its first commit and its last, a real collection the first staged build creates. Before it, a read returns no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `BuildId` | `GUID` | The build's id. |
+| `CollectionId` | `INT32` | The collection it indexes. |
+| `IndexName` | `STRING` | The index's name. |
+| `Kind` | `INT32` | `0` for `CREATE INDEX`, `1` for `ALTER INDEX ... INCLUDE`. |
+| `IndexKind` | `INT32` | The index's kind. |
+| `KeyFields`, `IncludeFields` | `STRING` | The key and include fields, as JSON arrays. |
+| `FilterText` | `STRING` | The partial index's filter, or empty. |
+| `IsUnique` | `BOOL` | Whether the index is unique. |
+| `ExpireAfter` | `INT64` | The expiry in ticks, or `0`. |
+| `StatementText` | `STRING` | The statement that began the build. |
+| `StatementInstant` | `INT64` | When that statement ran, in UTC ticks. |
+
+The build's first commit inserts the row and its last commit deletes it.
 
 ### `[Mnemic].[CreatedBy]`
 
