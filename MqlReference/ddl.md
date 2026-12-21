@@ -1708,6 +1708,7 @@ COMMIT MIGRATION;
 - Before committing the drop of a target, remove the fields or collections that reference it, so that no schema keeps the dropped collection's identity. Otherwise `COMMIT MIGRATION` fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist).
 - Dropping a collection that does not exist is [`COLLECTION_NOT_FOUND`](errors.md#collection_not_found), and dropping a system collection [`RESERVED_NAMESPACE`](errors.md#reserved_namespace) ([reserved names](#reserved-names)).
 - The collection's statistics, column-group statistics and CHECKs go with it ([statistics](analyze.md)).
+- While a staged online index build of the collection runs, the drop fails at once with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress), as does any `ALTER COLLECTION` of it but `RENAME TO` ([staged builds](indexes.md#staged-builds)).
 
 <a id="syntax-describe-collection"></a>
 

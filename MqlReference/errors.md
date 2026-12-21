@@ -573,6 +573,20 @@ FROM [Shop].[Lines] GROUP BY [Sku] SELECT [Sku], [Quantity];
 
 To fix it, add the field to `GROUP BY`, or aggregate it, as `SUM([Quantity])` ([GROUP BY](aggregation.md#group-by)). Not retryable. SQLSTATE `42803`.
 
+### `INDEX_BUILD_IN_PROGRESS`
+
+Message, for example: `A staged build of index 'secondary_Name' (build 6f1c…) is in progress on collection '[App].[Items]', which holds the collection's definition until the build ends. Run the statement again once it has ended.`
+
+A plugin runs an online index build of the collection in steps, and the build is between its first commit and the commit that makes the index take effect or drops it ([staged builds](indexes.md#staged-builds)). Until then the collection's definition cannot change: a schema change, another index's build or change, `DROP INDEX` and `DROP COLLECTION` fail at once, before they hold up a read or a write. The statement changed nothing, and in a migration it ends the migration. Renaming the collection is allowed.
+
+```sql
+-- fails with INDEX_BUILD_IN_PROGRESS while a staged build of [App].[Items] runs
+BEGIN MIGRATION 52;
+ALTER COLLECTION [App].[Items] ADD FIELD [Extra] STRING;
+```
+
+To fix it, run the statement again once the build has ended. Not retryable while the build runs. SQLSTATE `55006`.
+
 ### `INSUFFICIENT_PRIVILEGE`
 
 Message, for example: `Permission denied.`
