@@ -538,6 +538,10 @@ Price comes from [Shop].[Products], as stored, read Current
 - `entries` are the places in the rows, each a `ReadEntry` with its `path` of ordinals through the schema's fields, the first a column's. Its `kind` is `ReadEntryKind::Row` for values passed unchanged from one row or `ReadEntryKind::Computed` for values computed from several, and `reads` holds the indexes of its reads.
 - Asking for them changes no row. A statement that reads no rows, such as a write, is refused with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported) when it asks for them.
 
+## Statement answers
+
+This client does not report statement answers yet. The server sends them only to clients that ask.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT` in MQL
@@ -545,3 +549,4 @@ Price comes from [Shop].[Products], as stored, read Current
 - [Statements from templates](../conventions.md#statements-from-templates) — the rule every client's builder follows
 - [Values](values.md) — the PHP type of each MQL value
 - [Your own types](types.md) — rows decoded into classes you write
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows

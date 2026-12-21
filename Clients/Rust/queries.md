@@ -524,6 +524,10 @@ column [1] from read [0]
 - Its `entries` give each place in the rows by its `path` of column positions, with the `reads` its values came from and whether they were `computed` from several.
 - Asking for them changes no row. A statement that reads no rows, such as a write, refuses the request with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported).
 
+## Statement answers
+
+This client does not report statement answers yet. The server sends them only to clients that ask.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT`
@@ -531,3 +535,4 @@ column [1] from read [0]
 - [Client conventions](../conventions.md#statements-from-templates) — statements from templates in every client
 - [Values](values.md) — the Rust types of MQL's values
 - [Your own types](types.md) — rows read into structs
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows

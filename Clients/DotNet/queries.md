@@ -836,4 +836,4 @@ The sample server runs no plugin that sets values, so each answer carries none. 
 - [Joins and APPLY](../../MqlReference/joins.md), [array queries](../../MqlReference/arrays.md) and [vector search](../../MqlReference/vectors.md) in the MQL reference.
 - [Your own types](types.md): the classes a query reads into.
 - [Reading and writing](documents.md): a document by its key, and the writes.
-- [StatementAnnotations](../../Protocol/requests.md#statementannotations) in the protocol: the frame that carries the values.
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) in the protocol: the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows.

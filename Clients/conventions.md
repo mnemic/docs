@@ -202,6 +202,16 @@ An application may give the session parameters a session starts with, each a nam
 
 A value one operation needs is set with `SET` on the session that runs it, and a reset returns it to the value the connect gave. A session parameter is never a credential. Its value shows in `SHOW`, in a pool's identity and in the audit record of a `SET`, so an application puts no secret in one.
 
+## Statement answers
+
+A server's plugins can set values on the answer to a statement, which the server sends in a [StatementAnnotations](../Protocol/requests.md#statementannotations) frame to a session that asks for them. Only the .NET client reports statement answers today. The other clients do not ask for them yet, so their sessions are sent none. A client that reports them:
+
+- Asks for `StatementAnnotations` in every `Connect`, beside the other [features](../Protocol/connection.md#features) it asks for, and connects again without them when a server of 1.0 refuses them.
+- Hands each answer to the application: the .NET client raises `RemoteClient.StatementAnswered`, and a client that reports answers hands them to a callback given at connect. It reports each statement it sent whose answer arrived once, with the statement's text, whether the answer reports success, and the values by name. Its own statements count, a transaction's, a batch's and a subscription's among them. The values are empty when none came, never missing.
+- Reports the answer as it reads its terminal frame, before the caller sees the answer end, so a value the application's next statement needs is there when the call returns.
+- Reports nothing for a statement whose connection ended before its answer, and lets nothing a handler throws fail the answer.
+- Faults the connection on a StatementAnnotations it did not ask for, or one out of place, as on any frame that breaks its [answer](../Protocol/requests.md#answers).
+
 ## Connection pools
 
 A pool holds connections of one address, database, user, password, TLS settings and session parameters: a pool the application makes opens every connection with the settings it was made with, and a client that keeps its pools itself keeps one for each set of settings, so no lease ever gets a connection opened with settings other than its own. A client leases a pooled connection to one user at a time and gives every lease these guarantees:

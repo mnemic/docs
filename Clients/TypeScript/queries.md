@@ -388,6 +388,10 @@ The read sources arrive once, in the result schema's `readSources`, which is `nu
 - A read's `collectionId` names the collection it read, and its `validFrom` and `validTo` where its `Meta.ValidFrom` and `Meta.ValidTo` lie in each row, as column positions.
 - `entries` holds each place in the rows, by its `path` of column positions, with the `reads` its values came from.
 
+## Statement answers
+
+This client does not report statement answers yet. The server sends them only to clients that ask.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT` in MQL.
@@ -395,3 +399,4 @@ The read sources arrive once, in the result schema's `readSources`, which is `nu
 - [Statements from templates](../conventions.md#statements-from-templates) — the rule every client's templates follow.
 - [Values](values.md) — the JavaScript type of each value.
 - [Your own types](types.md) — rows read into types of your own.
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows.

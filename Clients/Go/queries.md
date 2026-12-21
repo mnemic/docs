@@ -749,9 +749,14 @@ A read source names the stored collection a read came from and how it chose its 
 - `Entries` are the places in the rows. Each holds a `Path` of ordinals through the schema's fields, the first a column's, and the indexes of its `Reads`. `Computed` says whether its values were computed from several rows rather than passed unchanged from one.
 - A statement that reads no rows, such as a write, is refused with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported) when it asks for them.
 
+## Statement answers
+
+This client does not report statement answers yet. The server sends them only to clients that ask.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT` in MQL
 - [Parameters](../../MqlReference/parameters.md) — what a parameter can stand for
 - [Your own types](types.md) — rows into structs of your own
 - [Values](values.md) — the Go type of each MQL value
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows

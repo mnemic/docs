@@ -450,6 +450,10 @@ Double COMPUTED (0,)
 - `entries` says, for each place in the rows, by its `path` of column positions, which reads its values came from, as positions in `reads`. Its `kind` says whether they passed unchanged (`ReadEntryKind.ROW`) or were computed from them (`COMPUTED`).
 - A statement that reads no rows, such as a write, refuses the option with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported). A request that did not ask for them carries none, and `read_sources` is then `None`.
 
+## Statement answers
+
+This client does not report statement answers yet. The server sends them only to clients that ask.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT` in MQL.
@@ -457,3 +461,4 @@ Double COMPUTED (0,)
 - [Statements from templates](../conventions.md#statements-from-templates) — the rule every client's templates follow.
 - [Values](values.md) — the Python type of each value.
 - [Your own types](types.md) — rows read into dataclasses.
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows.

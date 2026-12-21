@@ -559,6 +559,10 @@ read CURRENT
 
 Asking for them changes no row. A statement that reads no rows, such as a write, refuses the request with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported). Rows a query streams have them in their `schema()` too.
 
+## Statement answers
+
+This client does not report statement answers yet. The server sends them only to clients that ask.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md)
@@ -566,3 +570,4 @@ Asking for them changes no row. A statement that reads no rows, such as a write,
 - [Statements from templates](../conventions.md#statements-from-templates)
 - [Values](values.md)
 - [Your own types](types.md)
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) and [statement answers](../conventions.md#statement-answers)
