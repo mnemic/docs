@@ -701,6 +701,7 @@ It answers `Orphan-page reclamation requested. Reopen the database to run it (RE
 - An unclean shutdown can leave pages allocated that no collection, index or catalog structure reaches, when recovery cannot prove a page free. Such pages are orphans.
 - The statement writes a request beside the database file, `<file>.reclaim-orphans`, and returns. The repair runs at the next open, such as the one [`REOPEN DATABASE`](databases.md#reopening-a-database) runs, after recovery and before the database runs any statement or background work, since only then is nothing else allocating.
 - The repair walks every structure of the database and frees each allocated page none of them reaches. The server log reports how many pages it freed. A defect anywhere in those structures stops the repair before it changes a page.
+- The pages of a [staged build's](indexes.md#staged-builds) index that an open could not load, which only a damaged file leaves, are orphans too. The build itself starts again.
 - A database that opens quarantined, or whose deferred page frees or WAL cannot be settled first, keeps the request for a later open.
 - Run `SHRINK` afterwards to return the freed space to the file system.
 - A database kept in memory has no next open and fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported). `DROP DATABASE` removes a pending request.
