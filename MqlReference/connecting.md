@@ -52,6 +52,7 @@ A connection names its database in its URL, `tcps://app:<password>@localhost:515
 - Connecting as `sa` to a database the server does not hold creates it, as `CREATE DATABASE` does ([databases](databases.md)). `sa` holds the server-administration right no role grants, which `CREATE DATABASE` needs too.
 - Any other user's connect to a database that does not exist is refused with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) (`Permission denied.`), and nothing is created, so a database-scoped role cannot make a database by naming it.
 - A server whose master database is read-only refuses the creation with its role's error, while it still opens the databases that exist.
+- A server plugin may keep the server's databases a copy of another server's. Then a connect to a database the server does not hold first waits once, for at most 5 seconds, for the copy to catch up, so a database created at the source opens here too.
 
 ## Server-level connections
 
