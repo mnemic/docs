@@ -5389,7 +5389,7 @@
     },
     {
       "name": "statement annotations",
-      "about": "A session whose Connect asked for StatementAnnotations receives the values a server plugin set on each answer in one StatementAnnotations frame, just before the answer's terminal frame: after a query's rows and before its ResultEnd, before an MqlOk, and before an Error.",
+      "about": "A session whose Connect asked for StatementAnnotations receives the values a server plugin set on each answer in one StatementAnnotations frame, just before the answer's terminal frame: after a query's rows and before its ResultEnd, before an MqlOk, and before an Error. Each answer's outcome names the values.",
       "section": "requests.md#answers",
       "kind": "server",
       "requires": [
@@ -5543,7 +5543,21 @@
                 "Item": "teapot",
                 "Qty": 1
               }
-            ]
+            ],
+            "annotations": {
+              "kit.flag": {
+                "type": "BOOL",
+                "value": true
+              },
+              "kit.note": {
+                "type": "STRING",
+                "value": "annotated"
+              },
+              "kit.sequence": {
+                "type": "INT64",
+                "value": "42"
+              }
+            }
           }
         },
         {
@@ -5611,7 +5625,21 @@
             "result": "ok",
             "sessionState": 0,
             "resultKind": 1,
-            "affectedCount": "1"
+            "affectedCount": "1",
+            "annotations": {
+              "kit.flag": {
+                "type": "BOOL",
+                "value": true
+              },
+              "kit.note": {
+                "type": "STRING",
+                "value": "annotated"
+              },
+              "kit.sequence": {
+                "type": "INT64",
+                "value": "42"
+              }
+            }
           }
         },
         {
@@ -5676,7 +5704,21 @@
             "result": "error",
             "sessionState": 0,
             "errorClass": 0,
-            "code": "UNIQUE_VIOLATION"
+            "code": "UNIQUE_VIOLATION",
+            "annotations": {
+              "kit.flag": {
+                "type": "BOOL",
+                "value": true
+              },
+              "kit.note": {
+                "type": "STRING",
+                "value": "annotated"
+              },
+              "kit.sequence": {
+                "type": "INT64",
+                "value": "42"
+              }
+            }
           }
         },
         {
