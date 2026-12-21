@@ -5388,6 +5388,435 @@
       ]
     },
     {
+      "name": "statement annotations",
+      "about": "A session whose Connect asked for StatementAnnotations receives the values a server plugin set on each answer in one StatementAnnotations frame, just before the answer's terminal frame: after a query's rows and before its ResultEnd, before an MqlOk, and before an Error.",
+      "section": "requests.md#answers",
+      "kind": "server",
+      "requires": [
+        "StatementAnnotations"
+      ],
+      "gate": "A server plugin set values on each answer, which a run against a live server has no plugin to do.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 8
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d000000020000000100000006000000746561706f74",
+            "frame": "1c000000a402000000000d000000020000000100000006000000746561706f74",
+            "fields": {
+              "requestId": 2,
+              "row": "000d000000020000000100000006000000746561706f74"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 2,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000000ffffffffffffffff",
+            "frame": "0f000000a2020000000000ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": false,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Id": 1,
+                "Item": "kettle",
+                "Qty": 2
+              },
+              {
+                "Id": 2,
+                "Item": "teapot",
+                "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "03000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "frame": "4b000000a003000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "fields": {
+              "requestId": 3,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "INSERT INTO [Shop].[Orders] ([Id]: 3, [Item]: 'lamp', [Qty]: 4)",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0300000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60300000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 3,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "030000000001010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "frame": "2a000000a3030000000001010000000000000017003120646f63756d656e742873292061666665637465642e0000",
+            "fields": {
+              "requestId": 3,
+              "sessionState": 0,
+              "resultKind": 1,
+              "affectedCount": "1",
+              "message": "1 document(s) affected.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "ok",
+            "sessionState": 0,
+            "resultKind": 1,
+            "affectedCount": "1"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "04000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "frame": "4b000000a004000000003f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "fields": {
+              "requestId": 4,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "INSERT INTO [Shop].[Orders] ([Id]: 3, [Item]: 'lamp', [Qty]: 4)",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0400000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60400000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 4,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "040000000059004475706c6963617465207072696d617279206b65793a20646f63756d656e742077697468204944203320616c72656164792065786973747320696e20636f6c6c656374696f6e20275b53686f705d2e5b4f72646572735d272e0010554e495155455f56494f4c4154494f4e",
+            "frame": "7300000081040000000059004475706c6963617465207072696d617279206b65793a20646f63756d656e742077697468204944203320616c72656164792065786973747320696e20636f6c6c656374696f6e20275b53686f705d2e5b4f72646572735d272e0010554e495155455f56494f4c4154494f4e",
+            "fields": {
+              "requestId": 4,
+              "sessionState": 0,
+              "message": "Duplicate primary key: document with ID 3 already exists in collection '[Shop].[Orders]'.",
+              "errorClass": 0,
+              "code": "UNIQUE_VIOLATION"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 4,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 0,
+            "code": "UNIQUE_VIOLATION"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "statement annotations for a client that did not ask",
+      "about": "A session whose Connect did not ask for StatementAnnotations, as no client of 1.0 does, receives no StatementAnnotations frame, though a server plugin set values on its answer.",
+      "section": "requests.md#answers",
+      "kind": "server",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d000000020000000100000006000000746561706f74",
+            "frame": "1c000000a402000000000d000000020000000100000006000000746561706f74",
+            "fields": {
+              "requestId": 2,
+              "row": "000d000000020000000100000006000000746561706f74"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000000ffffffffffffffff",
+            "frame": "0f000000a2020000000000ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": false,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Id": 1,
+                "Item": "kettle",
+                "Qty": 2
+              },
+              {
+                "Id": 2,
+                "Item": "teapot",
+                "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
       "name": "answer to a request never sent",
       "about": "An MqlOk naming a request identifier the client never sent faults the connection.",
       "section": "requests.md#answers",
@@ -9584,6 +10013,499 @@
         {
           "expect": {
             "pong": "0102030405060708"
+          }
+        }
+      ]
+    },
+    {
+      "name": "StatementAnnotations a Connect did not ask for",
+      "about": "A StatementAnnotations on a session whose Connect did not ask for it faults the connection, and the request awaiting its answer has an unknown outcome.",
+      "section": "requests.md#answers",
+      "kind": "client",
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 2,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "body"
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "StatementAnnotations before Connect-Ok",
+      "about": "A StatementAnnotations before the Connect-Ok of a Connect that asked for it faults the connection, and the Connect's outcome is unknown.",
+      "section": "requests.md#answers",
+      "kind": "client",
+      "requires": [
+        "StatementAnnotations"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 8
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0100000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60100000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 1,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "body"
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "StatementAnnotations for a request never sent",
+      "about": "A StatementAnnotations naming a request identifier the client never sent faults the connection.",
+      "section": "requests.md#answers",
+      "kind": "client",
+      "requires": [
+        "StatementAnnotations"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 8
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0700000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60700000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 7,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "correlation"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a second StatementAnnotations",
+      "about": "A second StatementAnnotations for the same request faults the connection, and the request's outcome is unknown.",
+      "section": "requests.md#answers",
+      "kind": "client",
+      "requires": [
+        "StatementAnnotations"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 8
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 2,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 2,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "grammar"
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rows after StatementAnnotations",
+      "about": "A Row after the request's StatementAnnotations faults the connection, and the request's outcome is unknown.",
+      "section": "requests.md#answers",
+      "kind": "client",
+      "requires": [
+        "StatementAnnotations"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726408000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 8
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 166,
+            "payload": "0200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "frame": "3e000000a60200000003086b69742e6e6f74650109000000616e6e6f74617465640c6b69742e73657175656e6365032a00000000000000086b69742e666c61670501",
+            "fields": {
+              "requestId": 2,
+              "annotations": [
+                {
+                  "name": "kit.note",
+                  "type": "STRING",
+                  "value": "annotated"
+                },
+                {
+                  "name": "kit.sequence",
+                  "type": "INT64",
+                  "value": "42"
+                },
+                {
+                  "name": "kit.flag",
+                  "type": "BOOL",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "grammar"
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "unknown"
           }
         }
       ]

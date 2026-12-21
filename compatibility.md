@@ -89,6 +89,8 @@ A server plugin can end a session gracefully, for a reason of its own. A client 
 
 A transaction the server rolled back because its database became fenced fails each later statement with the class and code its `COMMIT` fails with, to a client that asks for it, as the .NET client does. A client of 1.0 reads [`TX_ABORTED`](MqlReference/errors.md#tx_aborted) for those statements, as 1.0 answered them.
 
+A server plugin can set values on each statement's answer. A client that asks for them reads them in a `StatementAnnotations` frame right before the answer's end ([StatementAnnotations](Protocol/requests.md#statementannotations)). A client of 1.0 reads its answers without them.
+
 A plugin declares API version `1` and implements the whole plugin interface. The server loads no plugin written against another version. A plugin also needs a server of the release it was built for or a later one. A server refuses a plugin built for a later release before it opens any database, and names the plugin's file, the assembly and both versions. It refuses a plugin of either kind with exit code `2`, the configuration status ([check a configuration](configuration.md#check-a-configuration)).
 
 ## Studio

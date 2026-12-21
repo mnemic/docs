@@ -94,6 +94,7 @@ Where a page calls text blank or only white space, white space is exactly the ch
 | `0xA3` | MqlOk | Server to client | [Requests](requests.md#mqlok) |
 | `0xA4` | Row | Server to client | [Requests](requests.md#row-frame) |
 | `0xA5` | ResultSchema | Server to client | [Requests](requests.md#result-schema-frame) |
+| `0xA6` | StatementAnnotations | Server to client | [Requests](requests.md#statementannotations), only to a session that asked for it ([features](connection.md#features)) |
 
 No other opcode is defined. The server sends no Ping and expects no Pong: it ignores a Pong a client sends, and it answers any other opcode it does not take from a client, including one of the server's own opcodes, with an Error classed [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode) whose request identifier is the frame's first four body bytes, or 0 when the body is shorter. A client must treat a frame with an opcode outside the server-to-client rows of this table as malformed.
 
@@ -103,7 +104,7 @@ A client reads every frame the server sends in order and routes it by its opcode
 
 | Opcodes | Routed by |
 |---|---|
-| Ok, Error, ResultSchema, Row, ResultEnd, MqlOk | The request identifier in the body's first four bytes, to the request still awaiting its terminal answer ([answers](requests.md#answers)). |
+| Ok, Error, ResultSchema, Row, ResultEnd, MqlOk, StatementAnnotations | The request identifier in the body's first four bytes, to the request still awaiting its terminal answer ([answers](requests.md#answers)). |
 | ChangeNotification, PluginNotification, SubscriptionEnded | The subscription identifier in the body, to the subscription the `SUBSCRIBE` answer named ([push frames](push.md)). |
 | SchemaChanged | The connection's bound database. |
 | Pong | The oldest Ping that no Pong answered yet, whose payload it echoes ([heartbeat](connection.md#heartbeat)). |

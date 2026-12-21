@@ -118,6 +118,8 @@ Each request is answered by frames that carry its request identifier, ending in 
 | ExecuteMql, answered with rows | One [ResultSchema](#result-schema-frame), zero or more [Row](#row-frame) frames, then one [ResultEnd](#resultend), or one [Error](#error) after any of them. |
 | ExecuteMql, answered without rows | One [MqlOk](#mqlok), or one Error. |
 
+In a session whose `Connect` asked for it, one [StatementAnnotations](#statementannotations) may come right before an ExecuteMql's terminal frame, after any rows. It carries values server plugins set on the answer and ends nothing.
+
 A query answers with rows, and so does a statement whose outcome is rows, such as a write with `RETURNING` or a `LIST`, and most other statements answer with MqlOk. A client does not predict which: it reads the first frame of the answer. An Error that follows a ResultSchema or rows ends the answer, and the rows before it are not a result. A client that holds an answer's rows until its terminal frame discards them and reports the Error. One that hands rows to the application as they arrive leaves those it handed over delivered and reports the Error at the application's next read of the rows.
 
 A client must treat as malformed, and so as a fault of the connection ([malformed frames](framing.md#malformed-frames)):
@@ -126,6 +128,8 @@ A client must treat as malformed, and so as a fault of the connection ([malforme
 - a frame of a request sent behind one that still awaits its terminal frame, except the Error refusing a request over the [pending-request budget](#pending-request-budget), [`ResourcePressure / REQUEST_QUEUE_FULL`](../MqlReference/errors.md#request_queue_full), as the request's first and only frame;
 - an Ok answering an ExecuteMql, or a ResultSchema, Row, ResultEnd or MqlOk answering a Connect or ResetSession;
 - a Row or ResultEnd before the ResultSchema, a second ResultSchema, or an MqlOk after the ResultSchema;
+- a StatementAnnotations on a session whose `Connect` did not ask for it, or before its Connect-Ok;
+- a StatementAnnotations answering a Connect or ResetSession, a second one for the same request, or a ResultSchema or Row after it;
 - any frame of a request after its terminal frame;
 - a frame of the answer whose body is malformed, a Row included that does not fit the schema the ResultSchema declared ([rows](rows.md)).
 
@@ -180,6 +184,29 @@ An MqlOk frame (`0xA3`) answers a statement that returns no rows:
 | 1 if `hasSubscriptionId` = 1 | `subscriptionKind` | The subscription's [kind](push.md#subscription-kinds), which decides the pushes the identifier carries: `1` change, `2` dependency, `3` plugin. No other value is defined. |
 
 A client must take a subscription's identifier and kind from these fields, never from the message or the statement, and must start routing that subscription's pushes before it reads the next frame: the server writes the answer before any push of the subscription, and the first push can follow it at once ([push frames](push.md#delivery)).
+
+## StatementAnnotations
+
+A StatementAnnotations frame (`0xA6`) carries the values server plugins set on the answer to an ExecuteMql. The server sends it only to a session whose `Connect` asked for it ([features](connection.md#features)), and only when a plugin set a value. It comes at most once for a request, after the answer's rows and right before its terminal frame: a ResultEnd, an MqlOk or an Error. It ends nothing, so a client that asked reads the answer as one that did not, with the values beside it.
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| 4 | `requestId` | The request answered. |
+| 1 | `count` | The number of values, `1` to `16`. |
+| per value | values | `count` values, each laid out as the next table shows. |
+
+Each value:
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| 1 | `nameLen` | Unsigned 8-bit byte length of `name`, `3` to `127`. |
+| n | `name` | `namespace.name` in ASCII: two parts joined by one dot, each a lower-case letter or `_` followed by lower-case letters, digits and `_`, at most 63 characters. The namespace is a session-parameter namespace of the plugin that set the value. |
+| 1 | `tag` | The value's type: `1` text, `3` integer, `5` flag. No other value is defined. |
+| 4 + n, 8 or 1 | `value` | Text: a signed 32-bit length from `0` to `256`, then that many bytes of strict UTF-8. Integer: a signed 64-bit integer. Flag: `0` for false or `1` for true. |
+
+The names of one frame are distinct, and its whole body, including `requestId`, is at most 4,096 bytes. The values come in the order each name was first set, and a value set again keeps its place and takes the later value. The protocol gives no name a meaning: each is the plugin's, and a client hands the values to the application beside the answer, as they came.
+
+The server runs its plugins' annotators for every ExecuteMql it answers itself, including one it refuses before the statement runs, such as text that does not parse. A request refused over the [pending-request budget](#pending-request-budget) carries no values, and neither does an answer on a session that did not ask, though the plugins still run for it.
 
 ## Error
 
