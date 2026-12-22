@@ -202,7 +202,7 @@ One row for each online index build that is running, staged or whole, and for ea
 | `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run, and `NULL` while no run failed. |
 | `RowsScanned` | `INT64` | The rows the build's current or last scan read. |
 
-A `Defective` row is a record of a staged build that the database could not continue when it opened, which only a defect or a damaged file leaves. Nothing runs for it, and it blocks no other change of its collection. The log says what is wrong with it. [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) with its `BuildId` clears it, and the index can be built again.
+A `Defective` row is a record of a staged build that the database could not continue when it opened, which only a defect or a damaged file leaves. Nothing runs for it, and the log says what is wrong with it. A statement that changes the collection's definition fails with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress) while the row is there. [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) with its `BuildId` clears it, and the index can be built again.
 
 ### `[Mnemic].[Constraints]`
 

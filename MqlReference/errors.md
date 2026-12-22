@@ -587,6 +587,8 @@ ALTER COLLECTION [App].[Items] ADD FIELD [Extra] STRING;
 
 To fix it, run the statement again once the build has ended, or end the build first with [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build). Not retryable while the build runs. SQLSTATE `55006`.
 
+A message that begins `The record of a staged build of index` names a build the database could not continue when it opened, which never ends on its own. Clear its [`Defective`](system-collections.md#mnemicindexbuildstates) record with the `CANCEL INDEX BUILD` the message gives, then run the statement again.
+
 ### `INDEX_BUILD_NOT_FOUND`
 
 Message: `No online index build in progress has id '6f1c…'. It may have ended already; [Mnemic].[IndexBuilds] and [Mnemic].[StagedIndexBuilds] list the builds in progress.`
