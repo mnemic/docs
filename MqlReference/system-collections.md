@@ -195,7 +195,7 @@ One row for each online index build that is running, staged or whole, as a plugi
 | `CollectionName`, `IndexName` | `STRING` | The collection's name now, and the index being built. |
 | `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change. |
 | `Staged` | `BOOL` | True for a staged build, false for one built whole. |
-| `Publisher` | `STRING` | `Local` when this database publishes or abandons the build, `Applied` when it applies the step that ends it from the database that began it. |
+| `Publisher` | `STRING` | `Local` when this database publishes or abandons the build. `Applied` when it applies the step that ends it from another database: one that began the build, or that takes writes while this one does not. |
 | `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is complete and waits to publish), `Publishing` or `Failed`. |
 | `Attempts` | `INT32` | The runs the build began since the database opened. |
 | `ConsecutiveFailures` | `INT32` | The runs that failed since the last one that did not. A staged build runs again after a pause. |
