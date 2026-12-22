@@ -300,11 +300,11 @@ Take the database out of service, keep its files, its WAL and the server log, an
 
 In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages naming pages that are in use. Later releases do not have this defect, and they correct the list of a database that has it.
 
-- **What you see:** the server restarts after a crash, a kill or a power loss, and reads work. The first write that needs a new page fails with [`FSM_PAGE_NOT_FREE`](MqlReference/errors.md#fsm_page_not_free), and every statement after it with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined). `ALTER ENGINE RESUME` and a reopen only lead to the next failure. `VERIFY DATABASE` reports `Healthy`.
-- **When it can have happened:** as the server stopped, writes were filling pages that a delete or a dropped collection had freed, or an index was being built.
+- **What you see:** the server restarts after a crash, a kill or a power loss, and reads usually work. The first write that needs a new page fails with [`FSM_PAGE_NOT_FREE`](MqlReference/errors.md#fsm_page_not_free), and every statement after it with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined). `ALTER ENGINE RESUME` and a reopen only lead to the next failure. `VERIFY DATABASE` reports `Healthy`.
+- **When it can have happened:** as the server stopped, or shortly before, writes were filling pages that a delete or a dropped collection had freed, or an index was built, changed or dropped.
 - **What is safe:** every row, as long as nobody runs `SHRINK`.
 
-**Do not run `SHRINK` on 1.0.0 or 1.0.1 after such a stop**, whether a write has failed yet or not. It can cut pages that hold rows off the file.
+**Do not run `SHRINK` on 1.0.0 or 1.0.1 after such a stop**, whether a write has failed yet or not. It can cut pages in use off the file, and the database may then never open again.
 
 1. Upgrade the server ([upgrade](upgrade.md#upgrade-the-server)). The database takes writes again with no further step.
 2. To get back the space the crash left in use, run [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages) in the database, then reopen it:
@@ -316,7 +316,12 @@ In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages n
 
 **Until you can upgrade:** stop the server cleanly, which alone rules this out, and build indexes in a migration, without `ONLINE = ON`. A crash during an online build leaves such pages far more often.
 
-If `SHRINK` ran before the upgrade and a query now fails with `Page ID must be in the logical range`, rows are gone. Restore a backup from before that `SHRINK` ([restore a database](backup-restore.md#restore-a-database)).
+**If `SHRINK` ran on 1.0.0 or 1.0.1 after such a stop,** it can have cut a page in use off the file. The upgrade does not bring that page back, and `VERIFY DATABASE` reports `Healthy` without it. What you see depends on what the page held:
+
+- **Rows:** a query that reads them fails with `Page ID must be in the logical range`. After the next restart, so also after the upgrade, the database does not open. The error is usually [`DATA_CHAIN_LINK_RANGE`](MqlReference/errors.md#data_chain_link_range), or [`DATA_CHAIN_STALE_REFERENCE`](MqlReference/errors.md#data_chain_stale_reference) or [`CATALOG_PAGE_OWNERSHIP`](MqlReference/errors.md#catalog_page_ownership) once the file has grown again. Restore a backup from before that `SHRINK` ([restore a database](backup-restore.md#restore-a-database)).
+- **A part of an index:** the database opens, and every row is there. A statement that looks for some of the values through the index never ends. Once the file has grown again, it can fail with [`BTREE_PAGE_TYPE_MISMATCH`](MqlReference/errors.md#btree_page_type_mismatch) or [`BTREE_PAGE_OWNER_MISMATCH`](MqlReference/errors.md#btree_page_owner_mismatch) instead. Upgrade, then drop the index and create it again, as steps 2 to 4 of [the next section](#a-query-misses-rows-after-a-crash-on-100-or-101) show. A primary key's index cannot be dropped, so restore a backup if the statement looks for primary keys.
+
+Only such a statement shows that an index lost a part. If the database still opens after a restart, drop each index and create it again once.
 
 ### A query misses rows after a crash on 1.0.0 or 1.0.1
 
