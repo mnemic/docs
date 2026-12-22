@@ -78,7 +78,7 @@ The server keeps its certificate across the upgrade, so its fingerprint stays an
 
 From 1.0.0 or 1.0.1, check two things more:
 
-- Did the server ever crash while an online `ALTER INDEX` ran, or after one that failed or was cancelled, with no clean stop in between? Then rebuild the index that statement was changing, since it can miss rows ([a query misses rows after a crash](troubleshooting.md#a-query-misses-rows-after-a-crash-on-100-or-101)).
+- Did the server ever crash, or was it killed? Then an index can miss rows. Run `VERIFY DATABASE` in each database, which finds such an index, and build it again ([a query misses rows after a crash](troubleshooting.md#a-query-misses-rows-after-a-crash-on-100-or-101)).
 - Did anyone run `SHRINK` after a crash? Then it can have cut a page in use off the file. The database may not open, or an index may have lost a part ([what to do](troubleshooting.md#every-write-fails-with-fsm_page_not_free-after-a-crash-on-100-or-101)).
 
 ## Keep going back possible

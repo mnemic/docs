@@ -14,7 +14,7 @@ Run one Mnemic server day to day: give it a volume of its own, create your appli
 | Applications | Each signs in as a user of its own, granted one role on its database. | [Create an application user](#create-an-application-user) |
 | Health | `/health/live`, `/health/ready`, `/metrics` and `/tls` on port `5151`, on loopback inside the container. | [Health and metrics](#health-and-metrics) |
 | Stopping | `SIGTERM` withdraws readiness, lets plugins that prepare finish (up to `MNEMIC_STOP_PREPARATION_TIMEOUT`), ends sessions and checkpoints. The compose file's 30-second grace covers a server whose plugins do not prepare. | [Start and stop](#start-and-stop) |
-| Integrity | A scrub rechecks 512 cold pages a minute, and `VERIFY DATABASE` checks every page. | [Check integrity](#check-integrity) |
+| Integrity | A scrub rechecks 512 cold pages a minute, and `VERIFY DATABASE` checks every page and every index. | [Check integrity](#check-integrity) |
 | Backups | `BACKUP TO` and `BACKUP SERVER TO`, while the server serves. | [Backups](#backups) |
 
 These steps run on a server started from the compose file in [installation](installation.md#run-the-server), in the folder that holds its `compose.yaml`. `mnemic-shell` inside the container runs each statement as `sa` ([the shell](shell.md)), and Studio runs the same statements from its query editor ([Studio](studio.md#run-a-statement)).
@@ -412,7 +412,7 @@ A readiness probe takes the server out of a Service while it is not ready, witho
 
 <a id="integrity-checks"></a>
 
-`VERIFY DATABASE` checks every allocated page of a database while it serves. Run it after an unusual storage or recovery event, and on a schedule:
+`VERIFY DATABASE` checks every allocated page of a database, and compares every index with its rows, while it serves. Run it after an unusual storage or recovery event, and on a schedule:
 
 ```sh
 docker compose exec mnemic mnemic-shell -d shop \

@@ -376,7 +376,7 @@ ALTER SERVER RELEASE FORMAT LEVEL;
 
 ## VERIFY DATABASE
 
-`VERIFY DATABASE` checks every allocated page of the database while it keeps serving.
+`VERIFY DATABASE` checks every allocated page of the database, and compares every index with the rows of its collection, while the database keeps serving.
 
 ```sql
 VERIFY DATABASE;
@@ -384,9 +384,9 @@ VERIFY DATABASE;
 
 Returns:
 
-| Status | PagesChecked | CorruptionCount | StartedAtUtc | CompletedAtUtc | ElapsedMicroseconds |
-|---|---|---|---|---|---|
-| 'Healthy' | <n> | 0 | <instant> | <instant> | <n> |
+| Status | PagesChecked | CorruptionCount | StartedAtUtc | CompletedAtUtc | ElapsedMicroseconds | IndexesChecked | DamagedIndexes | UnreachedRows |
+|---|---|---|---|---|---|---|---|---|
+| 'Healthy' | <n> | 0 | <instant> | <instant> | <n> | <n> | 0 | 0 |
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -395,11 +395,17 @@ Returns:
 | `CorruptionCount` | `INT64` | The damaged pages it found. |
 | `StartedAtUtc`, `CompletedAtUtc` | `DATETIME` | When it started and finished, in UTC. |
 | `ElapsedMicroseconds` | `INT64` | How long it took, in microseconds. |
+| `IndexesChecked` | `INT64` | The indexes it compared with the rows of their collections, including those of primary keys. |
+| `DamagedIndexes` | `INT64` | The indexes that disagree with the rows. |
+| `UnreachedRows` | `INT64` | The rows an index finds and reading the whole collection does not. |
 
 ### Rules
 
 - It checks each page's checksum and what its header says of the page: its identity, its owner, its item count, its free space and the pages it continues on.
-- It does not compare an index's entries with the rows of its collection, so it reports no index that misses a row. Dropping an index and creating it again builds it from the rows ([a query misses rows after a crash](../troubleshooting.md#a-query-misses-rows-after-a-crash-on-100-or-101)).
+- When every page is intact, it compares each index with the rows. An index is damaged when it misses the entry of a row, holds an entry no row has, or holds two rows under one key of a primary key or a `UNIQUE` index. The database keeps serving, and [`[Mnemic].[Health]`](health.md#mnemichealth) names each damaged index. Drop the index and create it again, which builds it from the rows ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)).
+- When `UnreachedRows` is not `0`, drop and create no index of the collection that `[Mnemic].[Health]` names. Its indexes are the only way left to those rows ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)).
+- Comparing the indexes reads each collection and each of its indexes once more, whatever their size, and its memory does not grow with them. On the machine it was measured on, a collection of a million rows with four indexes took about a second. Commits to a collection wait a few milliseconds at a time while it is compared, and the comparison waits for them, so it takes longer on a busy collection.
+- An index that is still being built is left out.
 - A damaged page does not stop the scan. Each one is reported in [`[Mnemic].[Health]`](health.md#mnemichealth), which quarantines the part of the database it belongs to.
 - It checks the pages that existed when it started, each at most once. A page added later waits for the next pass, and a `SHRINK` running at the same time can lower `PagesChecked`.
 - It reads only, and cancelling the statement stops it between pages.

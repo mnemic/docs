@@ -296,6 +296,63 @@ Do not resume writes merely because the storage device appears writable again.
 
 Take the database out of service, keep its files, its WAL and the server log, and restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). `VERIFY DATABASE` goes on to the end of its scan, and publishes each failure through `[Mnemic].[Health]`. Its count is evidence, not an instruction to edit the pages it names.
 
+### `VERIFY DATABASE` reports a damaged index
+
+`DamagedIndexes` counts the indexes that disagree with the rows of their collection. The rows are intact, and the database keeps serving. But a query that uses such an index can leave out rows or fail, and a damaged `UNIQUE` index can let a duplicate in. `[Mnemic].[Health]` names each one:
+
+```sql
+FROM [Mnemic].[Health]
+WHERE [Code] = 'INDEX_ENTRIES_DISAGREE'
+SELECT [Domain], [Message];
+```
+
+Build each one again from the rows:
+
+1. If `UnreachedRows` is not `0`, stop here. An index finds rows that reading the whole collection does not, and creating the index again would lose the way to them. Read those rows by primary key and save them, or [restore a backup](backup-restore.md#restore-a-database), and [ask for support](#requesting-support).
+2. Read the index's definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
+
+   ```sql
+   FROM [Mnemic].[Indexes] WHERE [CollectionName] = '[Shop].[Lines]';
+   ```
+
+3. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
+
+   ```sql
+   BEGIN MIGRATION 1;
+   DROP INDEX ON [Shop].[Lines] ([OrderId]);
+   CREATE INDEX ON [Shop].[Lines] ([OrderId]) INCLUDE ([Quantity]);
+   COMMIT MIGRATION;
+   ```
+
+   The primary key's index, and the ones a temporal collection keeps of its own, cannot be dropped. If one of them is damaged, restore a backup.
+
+4. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Find each value that more than one row holds, correct the rows by their primary key, and run the migration again:
+
+   ```sql
+   FROM [Shop].[Lines]
+   GROUP BY [Code]
+   HAVING [Count] > 1
+   SELECT [Code], COUNT(*) AS [Count], MIN([Id]) AS [First], MAX([Id]) AS [Last];
+   ```
+
+5. Run `VERIFY DATABASE` again. Once it answers `Healthy`, clear each index's row from `[Mnemic].[Health]` with the domain it shows:
+
+   ```sql
+   ALTER ENGINE RESUME 'Index{[Shop].[Lines]/secondary_OrderId}';
+   ```
+
+6. Look for rows that a write passed over. An `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` finds its rows through an index too. One that cascaded through the damaged index can have left rows whose parent is gone:
+
+   ```sql
+   FROM [Shop].[Lines]
+   WHERE [OrderId] IS NOT NULL
+     AND NOT EXISTS (FROM [Shop].[Orders] WHERE [Id] = [Shop].[Lines].[OrderId]);
+   ```
+
+   An `UPDATE` or a `DELETE` that searched by the index's fields while it was damaged can be run again.
+
+An online `ALTER INDEX … INCLUDE` that completes also builds the index again from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
+
 ### Every write fails with `FSM_PAGE_NOT_FREE` after a crash on 1.0.0 or 1.0.1
 
 In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages naming pages that are in use. Later releases do not have this defect, and they correct the list of a database that has it.
@@ -319,7 +376,7 @@ In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages n
 **If `SHRINK` ran on 1.0.0 or 1.0.1 after such a stop,** it can have cut a page in use off the file. The upgrade does not bring that page back, and `VERIFY DATABASE` reports `Healthy` without it. What you see depends on what the page held:
 
 - **Rows:** a query that reads them fails with `Page ID must be in the logical range`. After the next restart, so also after the upgrade, the database does not open. The error is usually [`DATA_CHAIN_LINK_RANGE`](MqlReference/errors.md#data_chain_link_range), or [`DATA_CHAIN_STALE_REFERENCE`](MqlReference/errors.md#data_chain_stale_reference) or [`CATALOG_PAGE_OWNERSHIP`](MqlReference/errors.md#catalog_page_ownership) once the file has grown again. Restore a backup from before that `SHRINK` ([restore a database](backup-restore.md#restore-a-database)).
-- **A part of an index:** the database opens, and every row is there. A statement that looks for some of the values through the index never ends. Once the file has grown again, it can fail with [`BTREE_PAGE_TYPE_MISMATCH`](MqlReference/errors.md#btree_page_type_mismatch) or [`BTREE_PAGE_OWNER_MISMATCH`](MqlReference/errors.md#btree_page_owner_mismatch) instead. Upgrade, then drop the index and create it again, as steps 2 to 4 of [the next section](#a-query-misses-rows-after-a-crash-on-100-or-101) show. A primary key's index cannot be dropped, so restore a backup if the statement looks for primary keys.
+- **A part of an index:** the database opens, and every row is there. A statement that looks for some of the values through the index never ends. Once the file has grown again, it can fail with [`BTREE_PAGE_TYPE_MISMATCH`](MqlReference/errors.md#btree_page_type_mismatch) or [`BTREE_PAGE_OWNER_MISMATCH`](MqlReference/errors.md#btree_page_owner_mismatch) instead. Upgrade, then drop the index and create it again ([how](#verify-database-reports-a-damaged-index)). A primary key's index cannot be dropped, so restore a backup if the statement looks for primary keys.
 
 Only such a statement shows that an index lost a part. If the database still opens after a restart, drop each index and create it again once.
 
@@ -333,50 +390,22 @@ In Mnemic 1.0.0 and 1.0.1, a crash can damage an index in two ways. Later releas
 - **What you see:** a query that uses the index leaves out rows the collection holds, with no error. A `UNIQUE` index can have let a duplicate in, or refuses a value that no row holds any more. A query that meets the old entry of a row that was deleted or changed fails with [`INDEX_POINTER_INVALID`](MqlReference/errors.md#index_pointer_invalid), and every statement after it with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined).
 - **What is safe:** no row is lost, and the primary key finds every row. But a write finds its rows through an index too, so an `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` can have passed over a row that the damaged index left out.
 
-No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every page is intact, and `[Mnemic].[Health]` shows nothing until a query fails. First make sure that [no row of the collection is missing from a query of all of it](#a-query-that-reads-a-whole-collection-misses-rows-on-100-or-101), since a rebuilt index leaves out what such a query misses. If a server may have stopped that way, then rebuild each index in danger:
+`VERIFY DATABASE` of 1.0.0 and 1.0.1 checks pages alone and reports `Healthy`. The one of later releases compares every index with its rows and finds each damaged index. First make sure that [no row of the collection is missing from a query of all of it](#a-query-that-reads-a-whole-collection-misses-rows-on-100-or-101), since a rebuilt index leaves out what such a query misses. Then:
 
-1. Upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)).
+1. Upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)). The first open of the database builds some of these indexes again by itself: those that are still empty, on fields that are `NOT NULL`, without a `WHERE`.
 2. If a statement answers `ENGINE_QUARANTINED`, resume the domain that [`[Mnemic].[Health]`](MqlReference/health.md) shows, or the next steps are refused too:
 
    ```sql
    ALTER ENGINE RESUME 'PageStore{[Shop].[Lines]}';
    ```
 
-3. Read the index's definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
+3. Check every database. The databases keep serving meanwhile:
 
    ```sql
-   FROM [Mnemic].[Indexes] WHERE [CollectionName] = '[Shop].[Lines]';
+   VERIFY DATABASE;
    ```
 
-4. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
-
-   ```sql
-   BEGIN MIGRATION 12;
-   DROP INDEX ON [Shop].[Lines] ([OrderId]);
-   CREATE INDEX ON [Shop].[Lines] ([OrderId]) INCLUDE ([Quantity]);
-   COMMIT MIGRATION;
-   ```
-
-5. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Find each value that more than one row holds, correct the rows by their primary key, and run the migration again:
-
-   ```sql
-   FROM [Shop].[Lines]
-   GROUP BY [Code]
-   HAVING [Count] > 1
-   SELECT [Code], COUNT(*) AS [Count], MIN([Id]) AS [First], MAX([Id]) AS [Last];
-   ```
-
-6. Once the index is rebuilt, look for rows that a write passed over. A delete that cascaded through the damaged index can have left rows whose parent is gone:
-
-   ```sql
-   FROM [Shop].[Lines]
-   WHERE [OrderId] IS NOT NULL
-     AND NOT EXISTS (FROM [Shop].[Orders] WHERE [Id] = [Shop].[Lines].[OrderId]);
-   ```
-
-   An `UPDATE` or a `DELETE` that searched by the index's fields since the crash can be run again.
-
-An online `ALTER INDEX … INCLUDE` that completes also rebuilds the index from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
+4. If `Status` is `Healthy`, no index is damaged. Otherwise build each damaged index again, and look for rows that a write passed over ([`VERIFY DATABASE` reports a damaged index](#verify-database-reports-a-damaged-index)).
 
 **Until you can upgrade:**
 

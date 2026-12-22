@@ -337,7 +337,7 @@ To restore to a point in time instead, choose **A point in time, replaying the W
 2. Choose **Verify**. Queries and writes go on meanwhile.
 3. Check it worked. The dialog says `No corruption found` and how many pages it checked ([verify a database](MqlReference/maintenance.md#verify-database)).
 
-A corrupt page is counted, and the server quarantines the part of the database it belongs to ([health](MqlReference/health.md)).
+A corrupt page is counted, and the server quarantines the part of the database it belongs to ([health](MqlReference/health.md)). A damaged index is counted too, and the database keeps serving ([build it again](troubleshooting.md#verify-database-reports-a-damaged-index)).
 
 ## Defragment and shrink a database
 
