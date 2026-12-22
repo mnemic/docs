@@ -296,6 +296,26 @@ Do not resume writes merely because the storage device appears writable again.
 
 Take the database out of service, keep its files, its WAL and the server log, and restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). `VERIFY DATABASE` goes on to the end of its scan, and publishes each failure through `[Mnemic].[Health]`. Its count is evidence, not an instruction to edit the pages it names.
 
+### Every write fails with `FSM_PAGE_NOT_FREE` after a crash on 1.0.0 or 1.0.1
+
+In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages naming pages that are in use. Later releases do not have this defect, and they correct the list of a database that has it.
+
+- **What you see:** the server restarts after a crash, a kill or a power loss, and reads work. The first write that needs a new page fails with [`FSM_PAGE_NOT_FREE`](MqlReference/errors.md#fsm_page_not_free), and every statement after it with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined). `ALTER ENGINE RESUME` and a reopen only lead to the next failure. `VERIFY DATABASE` reports `Healthy`.
+- **When it can have happened:** as the server stopped, writes were filling pages that a delete or a dropped collection had freed, or an index was being built.
+- **What is safe:** every row, as long as nobody runs `SHRINK`.
+
+**Do not run `SHRINK` on 1.0.0 or 1.0.1 after such a stop**, whether a write has failed yet or not. It can cut pages that hold rows off the file.
+
+1. Upgrade the server ([upgrade](upgrade.md#upgrade-the-server)). The database takes writes again with no further step.
+2. To get back the space the crash left in use, run [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages) in the database, then reopen it:
+
+   ```sql
+   RECLAIM ORPHAN PAGES;
+   REOPEN DATABASE [shop];
+   ```
+
+If `SHRINK` ran before the upgrade and a query now fails with `Page ID must be in the logical range`, rows are gone. Restore a backup from before that `SHRINK` ([restore a database](backup-restore.md#restore-a-database)).
+
 ### A query misses rows after a crash on 1.0.0 or 1.0.1
 
 In Mnemic 1.0.0 and 1.0.1, a crash while an online `ALTER INDEX` runs can damage the index it changes. Later releases do not have this defect, but a database keeps an index that was damaged before its upgrade.
