@@ -187,20 +187,22 @@ One row for each online `CREATE INDEX` or `ALTER INDEX` build that is running ([
 
 ### `[Mnemic].[IndexBuildStates]`
 
-One row for each online index build that is running, staged or whole, as a plugin reads it through `IPluginContext.IndexBuilds`. A user without `UserAdmin` gets the columns with no rows.
+One row for each online index build that is running, staged or whole, and for each defective record of a staged build, as a plugin reads them through `IPluginContext.IndexBuilds`. A user without `UserAdmin` gets the columns with no rows.
 
 | Column | Type | Meaning |
 |---|---|---|
 | `BuildId` | `GUID` | The build's id, as in `[Mnemic].[IndexBuilds]`. |
-| `CollectionName`, `IndexName` | `STRING` | The collection's name now, and the index being built. |
+| `CollectionName`, `IndexName` | `STRING` | The collection's name now, and the index being built. The collection's name is empty for a `Defective` record whose collection the database does not hold. |
 | `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change. |
 | `Staged` | `BOOL` | True for a staged build, false for one built whole. |
 | `Publisher` | `STRING` | `Local` when this database publishes or abandons the build. `Applied` when it applies the step that ends it from another database: one that began the build, or that takes writes while this one does not. |
-| `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is complete and waits to publish), `Publishing` or `Failed`. |
+| `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is complete and waits to publish), `Publishing`, `Failed` or `Defective`. |
 | `Attempts` | `INT32` | The runs the build began since the database opened. |
 | `ConsecutiveFailures` | `INT32` | The runs that failed since the last one that did not. A staged build runs again after a pause. |
 | `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run, and `NULL` while no run failed. |
 | `RowsScanned` | `INT64` | The rows the build's current or last scan read. |
+
+A `Defective` row is a record of a staged build that the database could not continue when it opened, which only a defect or a damaged file leaves. Nothing runs for it, and it blocks no other change of its collection. The log says what is wrong with it. [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) with its `BuildId` clears it, and the index can be built again.
 
 ### `[Mnemic].[Constraints]`
 
@@ -357,6 +359,7 @@ One row per [staged index build](indexes.md#staged-builds) between its first com
 |---|---|---|
 | `BuildId` | `GUID` | The build's id, which [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) names. |
 | `CollectionId` | `INT32` | The collection it indexes. |
+| `IndexId` | `GUID` | The identity the index takes. |
 | `IndexName` | `STRING` | The index's name. |
 | `Kind` | `INT32` | `0` for `CREATE INDEX`, `1` for `ALTER INDEX ... INCLUDE`. |
 | `IndexKind` | `INT32` | The index's kind. |
@@ -366,6 +369,7 @@ One row per [staged index build](indexes.md#staged-builds) between its first com
 | `ExpireAfter` | `INT64` | The expiry in ticks, or `0`. |
 | `StatementText` | `STRING` | The statement that began the build. |
 | `StatementInstant` | `INT64` | When that statement ran, in UTC ticks. |
+| `Defective` | `BOOL` | True for a row that stayed while another build of its collection began or ended. No open continues its build, and `[Mnemic].[IndexBuildStates]` shows it as `Defective`. |
 
 The build's first commit inserts the row and its last commit deletes it.
 

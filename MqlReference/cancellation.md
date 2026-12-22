@@ -263,7 +263,8 @@ The online build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) wa
 
 - A build of a whole statement ends as its statement is cancelled, and `CANCEL INDEX BUILD` returns at once.
 - A staged build is dropped by its last commit, and `CANCEL INDEX BUILD` returns once that commit is made. One whose index took effect before the cancel reached it is kept, and the cancel fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state): drop the index with `DROP INDEX` instead.
-- An id that no build in progress has fails with [`INDEX_BUILD_NOT_FOUND`](errors.md#index_build_not_found). An id that is not a GUID does not parse.
+- A staged build's record that `[Mnemic].[IndexBuildStates]` shows as [`Defective`](system-collections.md#mnemicindexbuildstates) is cleared at once.
+- An id that neither a build in progress nor such a record has fails with [`INDEX_BUILD_NOT_FOUND`](errors.md#index_build_not_found). An id that is not a GUID does not parse.
 - It writes, so a database that refuses writes refuses it, as [`ENGINE_READ_ONLY`](errors.md#engine_read_only) and a plugin's own refusals do ([engine roles](health.md#read-only-draining-and-fenced-databases)).
 - It needs `Ddl`, whoever started the build ([permissions](auth-admin.md)).
 - A build that applies a statement another database made, as a plugin applies changes, ends only where it was started: there `CANCEL INDEX BUILD` fails with `OBJECT_NOT_IN_PREREQUISITE_STATE`.
