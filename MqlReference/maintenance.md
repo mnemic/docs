@@ -638,7 +638,7 @@ DEFRAGMENT;
 SHRINK;
 ```
 
-It answers `Defragmentation complete.` Follow it with [`SHRINK`](#shrink) to return the freed pages to the file system.
+It answers `Defragmentation complete.` When [other sessions kept it out](#what-an-incomplete-answer-means) of a collection, it answers `Defragmentation incomplete.` instead and names what it left. Follow it with [`SHRINK`](#shrink) to return the freed pages to the file system.
 
 ### Rules
 
@@ -646,9 +646,22 @@ It answers `Defragmentation complete.` Follow it with [`SHRINK`](#shrink) to ret
 - It takes no lock on the whole database: queries and writes run beside it, and indexes stay in use.
 - Space that writes leave while it runs waits for the next `DEFRAGMENT` or `DEFRAGMENT INCREMENTAL`, so a steady stream of writes cannot keep it running.
 - Where sessions write a collection without a pause, it takes turns with them: it waits for the writes in flight, moves a page, and then leaves the collection alone for nine times as long as that took. It can then run for much longer than on a quiet database. A migration waits for it as for any running statement, for at most the [migration drain timeout](../configuration.md#limits-and-background-work).
-- An open transaction that has deleted or updated a row keeps the pages of that collection in place. `DEFRAGMENT` waits for it for at most the lock timeout, 30 seconds by default, and then goes on with the other collections.
+- An open transaction that has deleted or updated a row keeps the pages of that collection in place. `DEFRAGMENT` waits for it for at most the lock timeout, 30 seconds by default, then goes on with the other collections and says in its answer what it left.
 - A crash during `DEFRAGMENT` leaves a consistent database, and the next `DEFRAGMENT` goes on where it stopped. No repair is needed.
 - It always works on every collection. To work on one, use `DEFRAGMENT INCREMENTAL`.
+
+### What an incomplete answer means
+
+`DEFRAGMENT`, `DEFRAGMENT INCREMENTAL` and `SHRINK` wait for other sessions for at most the lock timeout for each collection. Where that was not enough, they leave the collection's pages in place, go on with the others and name it in their answer:
+
+```
+Defragmentation incomplete. Pages left in [Shop].[Orders] (120 page(s)), because open transactions, writes or reads kept it out. Run it again once they have ended.
+```
+
+- The number is how many pages with deleted rows it had still to work on in that collection. It is left out where the statement does not count them, as `SHRINK` never does.
+- The pages it moved stay moved, in that collection too. Nothing is lost, and running the statement again goes on from there.
+- An answer names at most 10 collections and says how many more there are.
+- When every commit of the database is refused, as while [WAL archiving](#wal-archiving-and-point-in-time-recovery) is too far behind, the statement fails with that error instead.
 
 ### DEFRAGMENT INCREMENTAL
 
@@ -665,7 +678,7 @@ DEFRAGMENT INCREMENTAL BUDGET 100;
 DEFRAGMENT INCREMENTAL [Shop].[Orders] BUDGET 5;
 ```
 
-It answers `Incremental defragmentation complete. <n> page(s) compacted.` One pass does two jobs:
+It answers `Incremental defragmentation complete. <n> page(s) compacted.`, or [`incomplete`](#what-an-incomplete-answer-means) with the same count and what it left. One pass does two jobs:
 
 - **Space.** In every collection, it moves the live rows off interior pages that hold mostly deleted ones, frees those pages, and frees pages at a collection's head and tail that hold only deleted rows.
 - **Versions.** In a temporal collection, it moves the scattered versions of one key onto pages next to each other, so reading a document's history with `AS OF` or `IN BETWEEN` reads fewer pages. Every version and every `AS OF` answer stays as it was. Histories already packed as tightly as appending allows are left alone.
@@ -680,7 +693,7 @@ It answers `Incremental defragmentation complete. <n> page(s) compacted.` One pa
 SHRINK;
 ```
 
-It answers `Shrink complete.`
+It answers `Shrink complete.`, or [`Shrink incomplete.`](#what-an-incomplete-answer-means) with the collections whose pages it left in place.
 
 ### Rules
 
@@ -688,7 +701,7 @@ It answers `Shrink complete.`
 - It returns only the free pages above the highest page it cannot move. These pages stay in place: index pages, the catalog's pages, the pages that track free space, a collection's last data page, and an overflow page whose row sits below every free page. A free page below one of them stays in the file, and later writes use it.
 - Rebuilding a secondary index after `DEFRAGMENT`, by `DROP INDEX` and `CREATE INDEX` in a migration, writes the new index into the lowest free pages and frees the old one, after which `SHRINK` can return more.
 - It returns only pages that no running read or write still uses, and it leaves a data page that a running write holds where it is. A page a read or a write holds waits for a later `SHRINK`.
-- It waits for an open transaction that has deleted or updated a row for at most the lock timeout for each collection, 30 seconds by default, and otherwise leaves the pages of that collection where they are. It does not fail for it.
+- It waits for an open transaction that has deleted or updated a row for at most the lock timeout for each collection, 30 seconds by default, and otherwise leaves the pages of that collection where they are. It does not fail for it, and names the collection in its answer.
 
 ## RECLAIM ORPHAN PAGES
 
