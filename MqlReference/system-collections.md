@@ -627,7 +627,8 @@ The four `Retried` counts each count one discarded attempt of work that the serv
 - a standalone `UPSERT` that lost its insert race ([UPSERT](dml.md#insert--on-conflict-upsert));
 - a `DIAGRAM` statement, and the server's own audit writes;
 - a relational subscription after a serializable conflict ([subscriptions](subscriptions.md));
-- a plugin's upsert.
+- a plugin's upsert;
+- compaction, of a [`DEFRAGMENT`](maintenance.md#defragment), a [`SHRINK`](maintenance.md#shrink) or in the background, that gave way to a read, a write or an index build of the collection.
 
 How they count:
 
