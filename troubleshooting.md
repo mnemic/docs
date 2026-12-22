@@ -314,26 +314,34 @@ In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages n
    REOPEN DATABASE [shop];
    ```
 
+**Until you can upgrade:** stop the server cleanly, which alone rules this out, and build indexes in a migration, without `ONLINE = ON`. A crash during an online build leaves such pages far more often.
+
 If `SHRINK` ran before the upgrade and a query now fails with `Page ID must be in the logical range`, rows are gone. Restore a backup from before that `SHRINK` ([restore a database](backup-restore.md#restore-a-database)).
 
 ### A query misses rows after a crash on 1.0.0 or 1.0.1
 
-In Mnemic 1.0.0 and 1.0.1, a crash while an online `ALTER INDEX` runs can damage the index it changes. Later releases do not have this defect, but a database keeps an index that was damaged before its upgrade.
+In Mnemic 1.0.0 and 1.0.1, a crash can damage an index that an online `ALTER INDEX` was changing. Later releases do not have this defect, but a database keeps an index that was damaged before its upgrade.
 
-- **What you see:** a query that uses the index leaves out rows the collection holds, with no error. A `UNIQUE` index can have let a duplicate in. A query that meets a deleted row's old entry fails with [`INDEX_POINTER_INVALID`](MqlReference/errors.md#index_pointer_invalid).
-- **When it can have happened:** rows were written while `ALTER INDEX … INCLUDE … WITH (ONLINE = ON)` ran, and a crash, a kill or a power loss ended the server during the statement. An end like that soon after such a statement failed or was cancelled does it too.
-- **What is safe:** the rows themselves. So are an index changed offline, one built by `CREATE INDEX`, and one whose online change completed.
+- **Who is affected:** a database where rows were written while `ALTER INDEX … INCLUDE … WITH (ONLINE = ON)` ran, if a crash, a kill or a power loss then ended the server. After a statement that completed, the index is safe. After one that failed or was cancelled it is not: the danger lasts until the server next stops cleanly, however long that takes.
+- **What you see:** a query that uses the index leaves out rows the collection holds, with no error. A `UNIQUE` index can have let a duplicate in, or refuses a value that no row holds any more. A query that meets the old entry of a row that was deleted or changed fails with [`INDEX_POINTER_INVALID`](MqlReference/errors.md#index_pointer_invalid), and every statement after it with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined).
+- **What is safe:** no row is lost. An index changed offline is safe, and so is one built by `CREATE INDEX`. But a write finds its rows through an index too, so an `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` can have passed over a row that the damaged index left out.
 
 No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every page is intact, and `[Mnemic].[Health]` shows nothing until a query fails. If a server may have stopped that way, rebuild each index such a statement was changing:
 
 1. Upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)).
-2. Read the index's definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
+2. If a statement answers `ENGINE_QUARANTINED`, resume the domain that [`[Mnemic].[Health]`](MqlReference/health.md) shows, or the next steps are refused too:
+
+   ```sql
+   ALTER ENGINE RESUME 'PageStore{[Shop].[Lines]}';
+   ```
+
+3. Read the index's definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
 
    ```sql
    FROM [Mnemic].[Indexes] WHERE [CollectionName] = '[Shop].[Lines]';
    ```
 
-3. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
+4. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
 
    ```sql
    BEGIN MIGRATION 12;
@@ -342,9 +350,28 @@ No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every
    COMMIT MIGRATION;
    ```
 
-A `CREATE UNIQUE INDEX` that fails with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation) found a duplicate the damaged index let in. The migration ends and changes nothing. Correct the row, then run the migration again.
+5. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Find each value that more than one row holds, correct the rows by their primary key, and run the migration again:
+
+   ```sql
+   FROM [Shop].[Lines]
+   GROUP BY [Code]
+   HAVING [Count] > 1
+   SELECT [Code], COUNT(*) AS [Count], MIN([Id]) AS [First], MAX([Id]) AS [Last];
+   ```
+
+6. Once the index is rebuilt, look for rows that a write passed over. A delete that cascaded through the damaged index can have left rows whose parent is gone:
+
+   ```sql
+   FROM [Shop].[Lines]
+   WHERE [OrderId] IS NOT NULL
+     AND NOT EXISTS (FROM [Shop].[Orders] WHERE [Id] = [Shop].[Lines].[OrderId]);
+   ```
+
+   An `UPDATE` or a `DELETE` that searched by the index's fields since the crash can be run again.
 
 An online `ALTER INDEX … INCLUDE` that completes also rebuilds the index from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
+
+**Until you can upgrade:** change an index's `INCLUDE` fields in a migration, without `ONLINE = ON`. An offline change loses no entry of the index, whenever the server stops.
 
 ### A read fails with `SNAPSHOT_TOO_OLD`
 
