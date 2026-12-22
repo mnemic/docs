@@ -76,6 +76,8 @@ These steps upgrade a server started from the compose file in [installation](ins
 
 The server keeps its certificate across the upgrade, so its fingerprint stays and clients trusted by it connect as before ([certificate fingerprints](security.md#certificate-fingerprints)).
 
+From 1.0.0 or 1.0.1, check one thing more. If the server ever crashed while an online `ALTER INDEX` ran, rebuild the index that statement was changing, since it can miss rows ([a query misses rows after a crash](troubleshooting.md#a-query-misses-rows-after-a-crash-on-100-or-101)).
+
 ## Keep going back possible
 
 A later release may write formats an earlier one cannot read, but never above the data directory's [write format ceiling](operations.md#the-write-format-ceiling). While the operator holds the ceiling at a level the earlier release writes, that release still starts on the same data directory, with every write made since the upgrade ([format levels](compatibility.md#format-levels)).

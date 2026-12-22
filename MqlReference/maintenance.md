@@ -399,6 +399,7 @@ Returns:
 ### Rules
 
 - It checks each page's checksum and what its header says of the page: its identity, its owner, its item count, its free space and the pages it continues on.
+- It does not compare an index's entries with the rows of its collection, so it reports no index that misses a row. Dropping an index and creating it again builds it from the rows ([a query misses rows after a crash](../troubleshooting.md#a-query-misses-rows-after-a-crash-on-100-or-101)).
 - A damaged page does not stop the scan. Each one is reported in [`[Mnemic].[Health]`](health.md#mnemichealth), which quarantines the part of the database it belongs to.
 - It checks the pages that existed when it started, each at most once. A page added later waits for the next pass, and a `SHRINK` running at the same time can lower `PagesChecked`.
 - It reads only, and cancelling the statement stops it between pages.

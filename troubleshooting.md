@@ -296,6 +296,36 @@ Do not resume writes merely because the storage device appears writable again.
 
 Take the database out of service, keep its files, its WAL and the server log, and restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). `VERIFY DATABASE` goes on to the end of its scan, and publishes each failure through `[Mnemic].[Health]`. Its count is evidence, not an instruction to edit the pages it names.
 
+### A query misses rows after a crash on 1.0.0 or 1.0.1
+
+In Mnemic 1.0.0 and 1.0.1, a crash while an online `ALTER INDEX` runs can damage the index it changes. Later releases do not have this defect, but a database keeps an index that was damaged before its upgrade.
+
+- **What you see:** a query that uses the index leaves out rows the collection holds, with no error. A `UNIQUE` index can have let a duplicate in. A query that meets a deleted row's old entry fails with [`INDEX_POINTER_INVALID`](MqlReference/errors.md#index_pointer_invalid).
+- **When it can have happened:** rows were written while `ALTER INDEX … INCLUDE … WITH (ONLINE = ON)` ran, and a crash, a kill or a power loss ended the server during the statement. An end like that soon after such a statement failed or was cancelled does it too.
+- **What is safe:** the rows themselves. So are an index changed offline, one built by `CREATE INDEX`, and one whose online change completed.
+
+No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every page is intact, and `[Mnemic].[Health]` shows nothing until a query fails. If a server may have stopped that way, rebuild each index such a statement was changing:
+
+1. Upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)).
+2. Read the index's definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
+
+   ```sql
+   FROM [Mnemic].[Indexes] WHERE [CollectionName] = '[Shop].[Lines]';
+   ```
+
+3. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
+
+   ```sql
+   BEGIN MIGRATION 12;
+   DROP INDEX ON [Shop].[Lines] ([OrderId]);
+   CREATE INDEX ON [Shop].[Lines] ([OrderId]) INCLUDE ([Quantity]);
+   COMMIT MIGRATION;
+   ```
+
+A `CREATE UNIQUE INDEX` that fails with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation) found a duplicate the damaged index let in. The migration ends and changes nothing. Correct the row, then run the migration again.
+
+An online `ALTER INDEX … INCLUDE` that completes also rebuilds the index from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
+
 ### A read fails with `SNAPSHOT_TOO_OLD`
 
 A transaction's read fails with [`SNAPSHOT_TOO_OLD`](MqlReference/errors.md#snapshot_too_old), class `Conflict`, when later commits needed the history its snapshot held. The shell prints a message that begins `ERROR SNAPSHOT_TOO_OLD (Conflict): The snapshot at commit sequence <n> is too old: a later commit needed the history it held`. It ends `Retry the transaction; a new one reads a new snapshot.`
