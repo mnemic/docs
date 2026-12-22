@@ -325,13 +325,15 @@ Only such a statement shows that an index lost a part. If the database still ope
 
 ### A query misses rows after a crash on 1.0.0 or 1.0.1
 
-In Mnemic 1.0.0 and 1.0.1, a crash can damage an index that an online `ALTER INDEX` was changing. Later releases do not have this defect, but a database keeps an index that was damaged before its upgrade.
+In Mnemic 1.0.0 and 1.0.1, a crash can damage an index in two ways. Later releases do not have these defects, but a database keeps an index that was damaged before its upgrade.
 
-- **Who is affected:** a database where rows were written while `ALTER INDEX … INCLUDE … WITH (ONLINE = ON)` ran, if a crash, a kill or a power loss then ended the server. After a statement that completed, the index is safe. After one that failed or was cancelled it is not: the danger lasts until the server next stops cleanly, however long that takes.
+- **Who is affected:** a database whose server was ended by a crash, a kill or a power loss, after one of these. The danger lasts until the server next stops cleanly, however long that takes:
+  - **The first writes to a new collection.** A transaction added its first rows and deleted one of them again, and its `COMMIT` failed with [`WRITE_CONTENTION`](MqlReference/errors.md#write_contention). That is common when several sessions write to new collections at once. Every index you created on the collection opens empty.
+  - **An online include change.** Rows were written while `ALTER INDEX … INCLUDE … WITH (ONLINE = ON)` ran. The index it changed can miss rows, or hold entries of rows that are gone. After a statement that completed, the index is safe.
 - **What you see:** a query that uses the index leaves out rows the collection holds, with no error. A `UNIQUE` index can have let a duplicate in, or refuses a value that no row holds any more. A query that meets the old entry of a row that was deleted or changed fails with [`INDEX_POINTER_INVALID`](MqlReference/errors.md#index_pointer_invalid), and every statement after it with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined).
-- **What is safe:** no row is lost. An index changed offline is safe, and so is one built by `CREATE INDEX`. But a write finds its rows through an index too, so an `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` can have passed over a row that the damaged index left out.
+- **What is safe:** no row is lost, and the primary key finds every row. But a write finds its rows through an index too, so an `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` can have passed over a row that the damaged index left out.
 
-No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every page is intact, and `[Mnemic].[Health]` shows nothing until a query fails. If a server may have stopped that way, rebuild each index such a statement was changing:
+No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every page is intact, and `[Mnemic].[Health]` shows nothing until a query fails. If a server may have stopped that way, rebuild each index in danger:
 
 1. Upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)).
 2. If a statement answers `ENGINE_QUARANTINED`, resume the domain that [`[Mnemic].[Health]`](MqlReference/health.md) shows, or the next steps are refused too:
@@ -376,7 +378,10 @@ No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every
 
 An online `ALTER INDEX … INCLUDE` that completes also rebuilds the index from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
 
-**Until you can upgrade:** change an index's `INCLUDE` fields in a migration, without `ONLINE = ON`. An offline change loses no entry of the index, whenever the server stops.
+**Until you can upgrade:**
+
+- Write the first row of each new collection from one session, in a statement of its own, before other sessions use it.
+- Change an index's `INCLUDE` fields in a migration, without `ONLINE = ON`. An offline change loses no entry of the index, whenever the server stops.
 
 ### A read fails with `SNAPSHOT_TOO_OLD`
 
