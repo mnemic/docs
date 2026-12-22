@@ -635,7 +635,7 @@ How they count:
 - By the failure that ended the attempt. `RetriedConflicts` counts [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww), [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable) and a lost insert race's [`UNIQUE_VIOLATION`](errors.md#unique_violation), `RetriedDeadlocks` a deadlock's victim and `RetriedLockTimeouts` an expired lock wait. `RetriedOtherTransients` counts every other transient code, such as [`WRITE_CONTENTION`](errors.md#write_contention) from a retry that gave up within one, [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) and [`WAL_ARCHIVE_UNAVAILABLE`](errors.md#wal_archive_unavailable).
 - The attempt that uses up the budget is not counted: its work fails, with [`WRITE_CONTENTION`](errors.md#write_contention) or the failure it met.
 - The engine never retries a transaction your client opened, so its conflicts and deadlocks reach your client and count in none of them.
-- The server's log records each retry as an information line naming where it ran, the collection, the code and the attempt. The engine's meter counts the same as `mnemic.retries`, tagged by `cause` and `collection`, and the detector's deadlocks as `mnemic.deadlocks`.
+- The server's log records each retry as an information line naming where it ran, the collection, the code and the attempt. The engine's meter counts the same as `mnemic.retries`, tagged by `cause` and `collection`, and the detector's deadlocks as `mnemic.deadlocks`. The `cause` is `stalled` for one retry of compaction, when reads or writes have kept it from every page of a collection for ten minutes, and the log then warns of it once.
 
 ### `[Mnemic].[SlowQueries]`
 

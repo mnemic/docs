@@ -645,6 +645,8 @@ It answers `Defragmentation complete.` Follow it with [`SHRINK`](#shrink) to ret
 - It moves the live rows off pages that hold deleted ones, in small units, and follows its own moves until none of the space it found at its start is left. On a database without concurrent writes, it leaves no reclaimable space behind.
 - It takes no lock on the whole database: queries and writes run beside it, and indexes stay in use.
 - Space that writes leave while it runs waits for the next `DEFRAGMENT` or `DEFRAGMENT INCREMENTAL`, so a steady stream of writes cannot keep it running.
+- Where sessions write a collection without a pause, it takes turns with them: it waits for the writes in flight, moves a page, and then leaves the collection alone for nine times as long as that took. It can then run for much longer than on a quiet database. A migration waits for it as for any running statement, for at most the [migration drain timeout](../configuration.md#limits-and-background-work).
+- An open transaction that has deleted or updated a row keeps the pages of that collection in place. `DEFRAGMENT` waits for it for at most the lock timeout, 30 seconds by default, and then goes on with the other collections.
 - A crash during `DEFRAGMENT` leaves a consistent database, and the next `DEFRAGMENT` goes on where it stopped. No repair is needed.
 - It always works on every collection. To work on one, use `DEFRAGMENT INCREMENTAL`.
 
@@ -686,6 +688,7 @@ It answers `Shrink complete.`
 - It returns only the free pages above the highest page it cannot move. These pages stay in place: index pages, the catalog's pages, the pages that track free space, a collection's last data page, and an overflow page whose row sits below every free page. A free page below one of them stays in the file, and later writes use it.
 - Rebuilding a secondary index after `DEFRAGMENT`, by `DROP INDEX` and `CREATE INDEX` in a migration, writes the new index into the lowest free pages and frees the old one, after which `SHRINK` can return more.
 - It returns only pages that no running read or write still uses, and it leaves a data page that a running write holds where it is. A page a read or a write holds waits for a later `SHRINK`.
+- It waits for an open transaction that has deleted or updated a row for at most the lock timeout for each collection, 30 seconds by default, and otherwise leaves the pages of that collection where they are. It does not fail for it.
 
 ## RECLAIM ORPHAN PAGES
 
