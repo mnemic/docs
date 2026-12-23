@@ -307,7 +307,7 @@ In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages n
 **Do not run `SHRINK` on 1.0.0 or 1.0.1 after such a stop**, whether a write has failed yet or not. It can cut pages in use off the file, and the database may then never open again.
 
 1. Upgrade the server ([upgrade](upgrade.md#upgrade-the-server)). The database takes writes again with no further step.
-2. To get back the space the crash left in use, run [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages) in the database, then reopen it:
+2. To get back the space the crash left in use, run [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages) in the database after the upgrade, never before it ([why](#a-query-that-reads-a-whole-collection-misses-rows-on-100-or-101)), then reopen it:
 
    ```sql
    RECLAIM ORPHAN PAGES;
@@ -333,7 +333,7 @@ In Mnemic 1.0.0 and 1.0.1, a crash can damage an index in two ways. Later releas
 - **What you see:** a query that uses the index leaves out rows the collection holds, with no error. A `UNIQUE` index can have let a duplicate in, or refuses a value that no row holds any more. A query that meets the old entry of a row that was deleted or changed fails with [`INDEX_POINTER_INVALID`](MqlReference/errors.md#index_pointer_invalid), and every statement after it with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined).
 - **What is safe:** no row is lost, and the primary key finds every row. But a write finds its rows through an index too, so an `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` can have passed over a row that the damaged index left out.
 
-No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every page is intact, and `[Mnemic].[Health]` shows nothing until a query fails. If a server may have stopped that way, rebuild each index in danger:
+No check finds a damaged index. `VERIFY DATABASE` reports `Healthy`, since every page is intact, and `[Mnemic].[Health]` shows nothing until a query fails. First make sure that [no row of the collection is missing from a query of all of it](#a-query-that-reads-a-whole-collection-misses-rows-on-100-or-101), since a rebuilt index leaves out what such a query misses. If a server may have stopped that way, then rebuild each index in danger:
 
 1. Upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)).
 2. If a statement answers `ENGINE_QUARANTINED`, resume the domain that [`[Mnemic].[Health]`](MqlReference/health.md) shows, or the next steps are refused too:
@@ -382,6 +382,40 @@ An online `ALTER INDEX … INCLUDE` that completes also rebuilds the index from 
 
 - Write the first row of each new collection from one session, in a statement of its own, before other sessions use it.
 - Change an index's `INCLUDE` fields in a migration, without `ONLINE = ON`. An offline change loses no entry of the index, whenever the server stops.
+
+### A query that reads a whole collection misses rows on 1.0.0 or 1.0.1
+
+In Mnemic 1.0.0 and 1.0.1, `DEFRAGMENT`, `SHRINK` and the server's own background compaction can leave rows of a collection where only its indexes find them. Later releases do not have this defect, but a database keeps such rows as they are after its upgrade.
+
+- **When it can have happened:** compaction moved the last page of a collection at the moment a transaction that had inserted rows into it committed, and that `COMMIT` failed. Compaction itself can make it fail, with [`TX_CONFLICT_FWW`](MqlReference/errors.md#tx_conflict_fww). It takes a moment that rarely comes, more often beside `SHRINK` or a plugin that observes commits. A temporal collection is not affected.
+- **What you see:** a query by the primary key or through another index finds the rows. A query that reads the whole collection leaves them out, and so does `COUNT(*)` once the server has restarted. Rows written after it until the next restart are missing in the same way.
+- **What is safe:** the rows are in the file, and `DEFRAGMENT`, `SHRINK`, a restart and a backup keep them.
+
+**Do none of these before the rows are back:**
+
+- `RECLAIM ORPHAN PAGES` frees their pages and loses them for good. Later releases refuse to free them.
+- A schema change that writes the rows again, such as `ALTER COLLECTION … ADD FIELD`, loses them for good.
+- `CREATE INDEX` and `REFRESH MATERIALIZED VIEW` read the whole collection, so what they build leaves the rows out.
+
+To find such rows, compare how many a query of the whole collection finds with how many the primary key finds. The condition is one that every row meets, so `[Id] >= 0` where every key is a positive number:
+
+```sql
+FROM [Shop].[Orders] SELECT COUNT(*) AS [N];
+FROM [Shop].[Orders] WHERE [Id] >= 0 SELECT COUNT(*) AS [N];
+```
+
+If the second number is higher, bring the rows back:
+
+1. Stop the server cleanly and back up the database's files.
+2. Upgrade the server ([upgrade](upgrade.md#upgrade-the-server)), and open the database.
+3. Write every row again through the primary key. The statement sets a field to the value it has, which gives each row a new revision and fires the collection's triggers:
+
+   ```sql
+   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= 0;
+   ```
+
+4. Reopen the database, and run the two counts again. They are equal now.
+5. Rebuild the indexes and refresh the materialized views that were built or refreshed since the rows went missing. Their pages can then be freed with [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages).
 
 ### A read fails with `SNAPSHOT_TOO_OLD`
 
