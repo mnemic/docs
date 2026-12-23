@@ -81,6 +81,7 @@ The client raises these itself:
 |---|---|
 | `ConnectionFailedError` | A connection could not be opened: the server could not be reached, the TLS handshake failed, the certificate was refused or a bound of the opening passed ([timeouts](connecting.md#timeouts-and-the-heartbeat)). |
 | `ConnectionLostError` | The connection ended while a statement awaited its answer, so whether a write it carried committed is unknown. |
+| `TransactionOutcomeUnknownError` | Whether a commit took effect cannot be known. `tx_id` names the transaction. It is an exception of the class the server answered too ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)). |
 | `ConnectionClosedError` | A statement on a connection that was closed or had ended, one the connection's end kept from being written, or one the connection's close cut short. Its `__cause__` is how the connection ended. |
 | `InterfaceError` | A call the client cannot make, such as a statement of a transaction that ended or on a lease given back ([the pool](pooling.md#leasing-a-connection)). `ConnectionClosedError` is one. |
 | `PoolExhaustedError` | No connection of a pool came free within its wait. `host`, `port`, `db_name`, `max_size` and `waited` say which pool and how long ([sizing and waiting](pooling.md#sizing-and-waiting)). |

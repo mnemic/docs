@@ -385,6 +385,12 @@ True JOINED_TRANSACTION
 
 A `mnemic.TransactionOutcomeUnknownError` says that a commit may have committed: running the work again may apply it twice. It has the class and the code the server answered, and is an exception of that class too, such as a `CancellationError`. Its `tx_id` names the transaction. The client raises it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), a batch's among them, and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with `RequestOptions(report_commit_outcome=True)`. No transaction function runs its work again after one ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
+A `COMMIT` written whose answer never came, as when the connection ended, raises `ConnectionLostError`. Pass `report_unknown_commit_outcomes=True` to `connect`, `AsyncConnection.connect` or a pool, and it raises a `TransactionOutcomeUnknownError` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `__cause__` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+
+On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
+
 ## See also
 
 - [Transactions](../../MqlReference/transactions.md) — `BEGIN`, `COMMIT`, isolation and distributed transactions in MQL.

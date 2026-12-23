@@ -147,7 +147,7 @@ A cancelled request whose answer says its commit's outcome is unknown is reporte
 
 On a server without a commit participant, the transaction id in an unknown outcome is for correlation and logs: no row carries it, and the server keeps no record of the ids ([a commit whose outcome is unknown](../MqlReference/transactions.md#a-commit-whose-outcome-is-unknown)). To learn whether the write took effect, check your data by an idempotency key of your own.
 
-In .NET, the error is `TransactionOutcomeUnknownException` and the application asks with `DatabaseOptions.ReportUnknownCommitOutcomes` ([.NET transactions](DotNet/transactions.md#unknown-commit-outcomes)). In Go, the error is `*mnemic.TxOutcomeUnknownError` and the application asks with the `Config`'s `ReportUnknownCommitOutcomes` ([Go transactions](Go/transactions.md#unknown-commit-outcomes)).
+In .NET, the error is `TransactionOutcomeUnknownException` and the application asks with `DatabaseOptions.ReportUnknownCommitOutcomes` ([.NET transactions](DotNet/transactions.md#unknown-commit-outcomes)). In Go, the error is `*mnemic.TxOutcomeUnknownError` and the application asks with the `Config`'s `ReportUnknownCommitOutcomes` ([Go transactions](Go/transactions.md#unknown-commit-outcomes)). In Python, the error is `mnemic.TransactionOutcomeUnknownError` and the application asks with `report_unknown_commit_outcomes` ([Python transactions](Python/transactions.md#unknown-commit-outcomes)).
 
 ## Statements from templates
 
