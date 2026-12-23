@@ -311,20 +311,16 @@ SELECT [Domain], [Message];
 **Until the rows are back, create and drop no index of the collection, change no schema of it, and do not run `RECLAIM ORPHAN PAGES`.** Each of them can lose the rows for good.
 
 1. Stop the server cleanly, back up the database's files, and start the server again.
-2. Read the rows by the primary key, with a condition every key meets. Check that all of them are there:
+2. Write every row again through the primary key, with the statement the message has. It sets a field to the value it has, which gives each row a new revision and fires the collection's triggers. Every key meets its condition:
 
    ```sql
-   FROM [Shop].[Orders] WHERE [Id] >= -2147483648;
+   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= -2147483648 FORCE WRITE;
    ```
 
-3. Write every row again by the primary key. The statement sets a field to the value it has, which gives each row a new revision and fires the collection's triggers:
+   `FORCE WRITE` matters: without it, a collection with [`SKIPUNCHANGEDUPDATES`](MqlReference/ddl.md#set-skipunchangedupdates-and-set-cachecurrentversion) writes nothing, and the statement still succeeds.
 
-   ```sql
-   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= -2147483648;
-   ```
-
-4. Run `VERIFY DATABASE` again. It answers `Healthy`, or names an index that was built while the rows were missing. Build that one again as the next section says.
-5. Reopen the database. `COUNT(*)` counts the rows from then on.
+3. Reopen the database, and run `VERIFY DATABASE` again. `UnreachedRows` is `0` now, and `COUNT(*)` counts the rows.
+4. Build again what was built while the rows were missing: each index `VERIFY DATABASE` names, as the next section says, and the materialized views that read the collection, with `REFRESH MATERIALIZED VIEW`. Then [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages) can free the pages that are left over.
 
 The statement writes the current row of each key. For a temporal collection, save the rows by the primary key and restore a backup.
 
@@ -488,20 +484,7 @@ ROLLBACK;
 - **The second** has a condition on the primary key that every row meets. `[Id] >= 0` is one where no key is negative.
 - **The transaction** makes both count the same rows, whatever other sessions write meanwhile.
 
-If the second number is higher, bring the rows back:
-
-1. Stop the server cleanly and back up the database's files.
-2. Upgrade the server ([upgrade](upgrade.md#upgrade-the-server)), and open the database.
-3. Write every row again through the primary key. The statement sets a field to the value it has, which gives each row a new revision and fires the collection's triggers:
-
-   ```sql
-   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= 0 FORCE WRITE;
-   ```
-
-   `FORCE WRITE` matters: without it, a collection with [`SKIPUNCHANGEDUPDATES`](MqlReference/ddl.md#set-skipunchangedupdates-and-set-cachecurrentversion) writes nothing, and the statement still succeeds.
-
-4. Reopen the database, and run the two counts again. They are equal now.
-5. Rebuild the indexes and refresh the materialized views that were built or refreshed since the rows went missing. Their pages can then be freed with [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages).
+If the second number is higher, upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)), which backs up the database's files, and open the database. `VERIFY DATABASE` then finds the same rows in every collection at once: it answers `Corrupt` with the number of them in `UnreachedRows`. Bring them back as [`VERIFY DATABASE` finds rows that only an index reaches](#verify-database-finds-rows-that-only-an-index-reaches) says. The two counts are equal then.
 
 ### A healthy database stops with `DOC_SPILL_CORRUPT` on 1.0.0 or 1.0.1
 
