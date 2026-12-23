@@ -526,7 +526,55 @@ column [1] from read [0]
 
 ## Statement answers
 
-This client does not report statement answers yet. The server sends them only to clients that ask.
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. The handler `Config::with_statement_answered` takes receives each answer, the values among them:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::{Config, Connection};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::parse(&env::var("MNEMIC_URL")?)?.with_statement_answered(|answer| {
+        println!(
+            "{}: {}, {} values",
+            answer.mql,
+            if answer.succeeded {
+                "succeeded"
+            } else {
+                "failed"
+            },
+            answer.annotations.len()
+        );
+    });
+    let shop = Connection::connect_with(&config).await?;
+
+    shop.execute("FROM [Shop].[Products]").await?;
+    if let Err(missing) = shop.execute("FROM [Shop].[Missing]").await {
+        println!("{}", missing.code().unwrap_or("no code"));
+    }
+    shop.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `annotations` maps each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to a `mnemic::AnnotationValue`: `Int`, `Bool` or `Text`.
+
+### Details
+
+- The handler is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- It is called before the call that sent the statement returns, or before its rows end. `succeeded` is false for an error the server answered.
+- It is called where the client reads the connection, which waits for it. So it returns quickly and never uses the connection. What it panics with is dropped.
+- A `PoolConfig`'s `Config` gives it to every connection of its pool, which call it side by side.
+- The client asks for the values when it connects ([features](../../Protocol/connection.md#features)). A server that sets none, or that predates them, answers with none, and `annotations` is empty.
 
 ## See also
 
