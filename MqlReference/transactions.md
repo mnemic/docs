@@ -215,7 +215,7 @@ No other session wrote `[Shop].[Products]` meanwhile, so the `COMMIT` succeeds. 
 At `SNAPSHOT`, session B's `COMMIT` succeeds too, and both products are out of stock, which neither session meant.
 
 - The check is per collection. A write by another transaction to any row of a collection the transaction read fails its `COMMIT`, also when the transaction never read that row. Keep serializable transactions short, and read hot collections only where the rule needs them.
-- A statement that finds no row has read the collection as well. An `UPDATE` or a `DELETE` of a row that is not there fails the `COMMIT` when another transaction inserted a row of the collection meanwhile. An `UPDATE` by primary key that finds its row reads only that row.
+- A statement that finds no row has read the collection as well. An `UPDATE` or a `DELETE` of a row that is not there fails the `COMMIT` when another transaction wrote any row of the collection meanwhile. So does an `UPDATE` by key that is followed by an `INSERT` when it found nothing. An `UPDATE` by primary key that finds its row reads only that row.
 - A write committed after the transaction's snapshot fails the `COMMIT` also when the transaction reads the collection after that write committed: the read still sees the snapshot, and a late read refreshes nothing.
 - Only serializable transactions pay for the check.
 
