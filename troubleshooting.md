@@ -388,7 +388,8 @@ An online `ALTER INDEX … INCLUDE` that completes also rebuilds the index from 
 In Mnemic 1.0.0 and 1.0.1, `DEFRAGMENT`, `SHRINK` and the server's own background compaction can leave rows of a collection where only its indexes find them. Later releases do not have this defect, but a database keeps such rows as they are after its upgrade.
 
 - **When it can have happened:** compaction moved the last page of a collection at the moment a transaction that had inserted rows into it committed, and that `COMMIT` failed. Compaction itself can make it fail, with [`TX_CONFLICT_FWW`](MqlReference/errors.md#tx_conflict_fww). It takes a moment that rarely comes, more often beside `SHRINK` or a plugin that observes commits. A temporal collection is not affected.
-- **What you see:** a query by the primary key or through another index finds the rows. A query that reads the whole collection leaves them out, and so does `COUNT(*)` once the server has restarted. Rows written after it until the next restart are missing in the same way.
+- **What you see:** a query by the primary key or through another index finds the rows. A query that reads the whole collection leaves them out. Rows written after it until the next restart are missing in the same way.
+- **What hides it:** until the server restarts, `SELECT COUNT(*)` without a condition still counts the missing rows. `VERIFY DATABASE` of 1.0.0 and 1.0.1 says `Healthy`. Use the check below instead of either.
 - **What is safe:** the rows are in the file, and `DEFRAGMENT`, `SHRINK`, a restart and a backup keep them.
 
 **Do none of these before the rows are back:**
@@ -397,12 +398,18 @@ In Mnemic 1.0.0 and 1.0.1, `DEFRAGMENT`, `SHRINK` and the server's own backgroun
 - A schema change that writes the rows again, such as `ALTER COLLECTION … ADD FIELD`, loses them for good.
 - `CREATE INDEX` and `REFRESH MATERIALIZED VIEW` read the whole collection, so what they build leaves the rows out.
 
-To find such rows, compare how many a query of the whole collection finds with how many the primary key finds. The condition is one that every row meets, so `[Id] >= 0` where every key is a positive number:
+To find such rows, compare how many a query of the whole collection finds with how many the primary key finds. Check every collection this way, on the running server or after a restart, and before you upgrade or change anything:
 
 ```sql
-FROM [Shop].[Orders] SELECT COUNT(*) AS [N];
+BEGIN TRANSACTION;
+FROM [Shop].[Orders] SELECT COUNT([Id]) AS [N];
 FROM [Shop].[Orders] WHERE [Id] >= 0 SELECT COUNT(*) AS [N];
+ROLLBACK;
 ```
+
+- **The first count** names the primary key, `COUNT([Id])` and not `COUNT(*)`, so that the server reads the collection itself.
+- **The second** has a condition on the primary key that every row meets. `[Id] >= 0` is one where no key is negative.
+- **The transaction** makes both count the same rows, whatever other sessions write meanwhile.
 
 If the second number is higher, bring the rows back:
 
@@ -411,8 +418,10 @@ If the second number is higher, bring the rows back:
 3. Write every row again through the primary key. The statement sets a field to the value it has, which gives each row a new revision and fires the collection's triggers:
 
    ```sql
-   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= 0;
+   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= 0 FORCE WRITE;
    ```
+
+   `FORCE WRITE` matters: without it, a collection with [`SKIPUNCHANGEDUPDATES`](MqlReference/ddl.md#set-skipunchangedupdates-and-set-cachecurrentversion) writes nothing, and the statement still succeeds.
 
 4. Reopen the database, and run the two counts again. They are equal now.
 5. Rebuild the indexes and refresh the materialized views that were built or refreshed since the rows went missing. Their pages can then be freed with [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages).
