@@ -645,7 +645,8 @@ It answers `Defragmentation complete.` When [other sessions kept it out](#what-a
 - It moves the live rows off pages that hold deleted ones, in small units, and follows its own moves until none of the space it found at its start is left. On a database without concurrent writes, it leaves no reclaimable space behind.
 - It takes no lock on the whole database: queries and writes run beside it, and indexes stay in use.
 - Space that writes leave while it runs waits for the next `DEFRAGMENT` or `DEFRAGMENT INCREMENTAL`, so a steady stream of writes cannot keep it running.
-- Where sessions write a collection without a pause, it takes turns with them: it waits for the writes in flight, moves a page, and then leaves the collection alone for nine times as long as that took. It can then run for much longer than on a quiet database. A migration waits for it as for any running statement, for at most the [migration drain timeout](../configuration.md#limits-and-background-work).
+- Where sessions write a collection without a pause, it takes turns with them: it waits for the writes in flight, moves a page, and then leaves the collection alone for nine times as long as that took. It can then run for much longer than on a quiet database.
+- A migration that begins while it runs ends it: it answers [`STATEMENT_DRAINED`](errors.md#statement_drained), as other running statements do. What it moved stays moved, so run it again.
 - An open transaction that has deleted or updated a row keeps the pages of that collection in place. `DEFRAGMENT` waits for it for at most the lock timeout, 30 seconds by default, then goes on with the other collections and says in its answer what it left.
 - A crash during `DEFRAGMENT` leaves a consistent database, and the next `DEFRAGMENT` goes on where it stopped. No repair is needed.
 - It always works on every collection. To work on one, use `DEFRAGMENT INCREMENTAL`.
