@@ -199,7 +199,8 @@ One row for each online index build that is running, staged or whole, and for ea
 | `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is built and waits to publish), `Publishing`, `Failed` or `Defective`. |
 | `Attempts` | `INT32` | The runs the build began since the database opened. |
 | `ConsecutiveFailures` | `INT32` | The runs that failed since the last one that did not. A staged build runs again after a pause. |
-| `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run, and `NULL` while no run failed. |
+| `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run or refused step, and `NULL` while nothing failed. |
+| `RefusedSince` | `DATETIME` (nullable) | Since when a staged build's next step is refused for a reason that passes by itself, such as a transaction or a cursor that stays open. The build keeps what it has built and tries again. `NULL` while nothing refuses it. |
 | `RowsScanned` | `INT64` | The rows the build's current or last scan read. |
 
 A build that is `Ready` stays so while its collection is written, with two exceptions, after which it is `Failed` until its next run has built the index again:
