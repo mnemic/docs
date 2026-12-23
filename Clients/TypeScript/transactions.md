@@ -166,6 +166,16 @@ Statement 1 failed, so nothing committed.
 
 The first statement that fails stops the batch: the client cancels the statements still unanswered, rolls the transaction back and throws `MnemicBatchError`. Its `index` names the failing statement, `-1` for `BEGIN TRANSACTION` and the number of statements for `COMMIT`. Its `results` hold the answers before it, and its `cause` is the failure. A batch does not run again on its own.
 
+## Unknown commit outcomes
+
+A `MnemicTransactionOutcomeUnknownError` says that a commit may have committed: running the work again may apply it twice. It is a `MnemicError` with the class and the code the server answered, so code that decides by the code goes on doing so. Its `txId` names the transaction. The client throws it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with the `reportCommitOutcome` option. A batch throws it in place of its `MnemicBatchError`, which says that nothing committed. `transaction` never runs its work again after one, and `isRetryableError` says no.
+
+A `COMMIT` written whose answer never came, as when the connection ended, throws a `MnemicConnectionError` whose `outcome` is `unknown`. Give `connect` or `createClient` the option `reportUnknownCommitOutcomes: true`, and it throws a `MnemicTransactionOutcomeUnknownError` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `cause` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+
+On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
+
 ## Distributed transactions
 
 A transaction can span several connections of one user. `BEGIN TRANSACTION` answers with the transaction's id, a GUID. Another connection names that id in `JOIN TRANSACTION` to run its statements in the same transaction, and only the connection that began the transaction commits it, once for all of them ([distributed transactions](../../MqlReference/transactions.md#distributed-cross-connection-transactions)). The id is also how the server names the transaction in `[Mnemic].[Transactions]` and `[Mnemic].[Locks]` and in the messages of its conflicts.

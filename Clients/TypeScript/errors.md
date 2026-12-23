@@ -65,6 +65,8 @@ The client's own failures are errors of their own classes, each with a `message`
 | Error | When | Members |
 |---|---|---|
 | `MnemicConnectionError` | A connection could not be opened or stopped working: the server could not be reached, the TLS handshake or the certificate's fingerprint refused it, a bound passed, the socket failed or the application closed it. | `reason`, such as `connect-failed`, `tls-failed`, `certificate-fingerprint-mismatch`, `timeout` or `closed`. `outcome`, `not-sent` or `unknown`, for a statement it failed. |
+| `MnemicTransactionOutcomeUnknownError`, a `MnemicError` | Whether a commit took effect cannot be known ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)). | `txId`, the transaction that may have committed. `cause`, the connection's failure when no answer came. |
+| `MnemicSessionEndedError`, a `MnemicError` | A server plugin ended the session for a reason of its own, between statements. None of the statements it failed ran. | `reason`, the plugin's code, such as `MAINTENANCE`. |
 | `MnemicProtocolError` | A server frame broke the protocol, which faults the connection. | `category`, the rule the frame broke, and `outcome` for a statement it failed. |
 | `MnemicPoolExhaustedError` | A client's lease waited longer than `acquireTimeout` ([the pool](pooling.md#sizing-and-waiting)). | `host`, `port`, `database`, `maxConnections` and `waited`. |
 | `MnemicBatchError` | A batch stopped at its first failure ([batches](transactions.md#batches)). | `index`, `results` and `cause`. |
