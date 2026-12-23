@@ -674,6 +674,8 @@ It prints:
 
 `TotalCount` is there once the rows ran out.
 
+Two more fields concern the statement's commit ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)). `ReportCommitOutcome` asks a failure to say whether it left a commit in doubt. `TxID` names the transaction a statement outside a transaction commits in. Servers of the 1.0 releases refuse both with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request).
+
 ## Read sources
 
 A query asked for its read sources reports, once for its whole result, the reads it made and which of them each column's values came from ([read sources](../../MqlReference/read-sources.md)). `mnemic.RequestOptions{ReadSources: true}` asks for them. They arrive in the result's schema, `rows.Schema().ReadSources`, a `*protocol.ReadSources` that is `nil` when the request did not ask:
@@ -751,7 +753,70 @@ A read source names the stored collection a read came from and how it chose its 
 
 ## Statement answers
 
-This client does not report statement answers yet. The server sends them only to clients that ask.
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. The `Config`'s `StatementAnswered` receives each answer, the values among them:
+
+```go title="main.go"
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+
+	mnemic "mnemic.io/go"
+)
+
+func main() {
+	cfg, err := mnemic.ParseConfig(os.Getenv("MNEMIC_URL"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg.StatementAnswered = func(answer mnemic.StatementAnswer) {
+		outcome := "failed"
+		if answer.Succeeded {
+			outcome = "succeeded"
+		}
+		fmt.Printf("%s: %s, %d values\n", answer.MQL, outcome, len(answer.Annotations))
+	}
+
+	ctx := context.Background()
+	shop, err := mnemic.ConnectConfig(ctx, cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer shop.Close()
+
+	if _, err := shop.Exec(ctx, "FROM [Shop].[Products]"); err != nil {
+		log.Fatal(err)
+	}
+	_, err = shop.Exec(ctx, "FROM [Shop].[Missing]")
+	var missing *mnemic.Error
+	if !errors.As(err, &missing) {
+		log.Fatal(err)
+	}
+	fmt.Println(missing.Code)
+}
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `Annotations` maps each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to an `int64`, a `bool` or a `string`.
+
+### Details
+
+- `StatementAnswered` is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- It is called before the call that sent the statement returns, or before its rows end. `Succeeded` is false for an error the server answered.
+- It is called on the goroutine that reads the connection, so it returns quickly and never waits on the connection. A panic in it is recovered, and the answer goes on to its caller.
+- A `PoolConfig`'s embedded `Config` gives it to every connection of its pool, which call it side by side.
+- The client asks for the values when it connects ([features](../../Protocol/connection.md#features)). A server that sets none, or that predates them, answers with none, and `Annotations` is empty.
 
 ## See also
 

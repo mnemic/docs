@@ -88,7 +88,7 @@ A batch of two or more statements is one span, named `BATCH` and the keyword the
 | `db.operation.batch.size` | The number of statements of a batch of two or more, and `0` for an empty batch. On the span only. |
 | `server.address`, `server.port` | The host as the URL writes it, an IPv6 address without its brackets, and the port of the URL. |
 | `error.type` | A failed statement's error class and code, such as `Conflict/TX_CONFLICT_FWW` or `Cancellation/CANCELLED`, or for a failure the server did not answer one of the values below. |
-| `db.response.status_code` | A failed statement's error code, when the server answered with one, and `SESSION_TERMINATED` for a statement a SessionTerminated notice failed, also one sent after it. |
+| `db.response.status_code` | A failed statement's error code, when the server answered with one, and `SESSION_TERMINATED` or `SESSION_ENDED` for a statement the notice that ended the session failed, also one sent after it. |
 | `db.query.text` | The statement's text, only with `WithQueryText`. It holds the parameters' names, never their values. A batch's is the text all its statements share, or their texts joined by `; `. |
 
 `db.operation.name` is absent for a statement that begins with no word, as one does that begins with a digit, or with other white space such as a no-break space, which the server refuses.
@@ -114,7 +114,7 @@ The client refuses these before sending them, and each is an operation all the s
 - a statement on a closed pool, a released lease or a transaction it began, or on a transaction that ended;
 - an isolation that is none.
 
-A `Rollback` after the transaction ended, as a deferred one after `Commit`, sends nothing and is no operation. A statement on a connection whose session the server ended, by a SessionTerminated notice, fails with that notice's `*mnemic.Error`, whatever ended the connection behind it, and is `Cancellation/SESSION_TERMINATED`. A span ends when the statement's answer ends, including the last row of a query, and a failed one has the status `Error`. `mnemic.ErrorType(err)` gives the `error.type` and the code of any failure, for your program's own records.
+A `Rollback` after the transaction ended, as a deferred one after `Commit`, sends nothing and is no operation. A statement on a connection whose session the server ended, by a SessionTerminated or SessionEnded notice, fails with that notice's `*mnemic.Error`, whatever ended the connection behind it, and is `Cancellation/SESSION_TERMINATED`. A span ends when the statement's answer ends, including the last row of a query, and a failed one has the status `Error`. `mnemic.ErrorType(err)` gives the `error.type` and the code of any failure, for your program's own records.
 
 ## Metrics
 

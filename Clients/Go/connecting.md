@@ -660,6 +660,17 @@ A connection's `Config` bounds each step of opening it:
 
 A bound that passes fails the connection with an error for which `errors.Is(err, mnemic.ErrTimeout)` holds. The context `Connect` was given bounds all of it too. `Ping(ctx)` sends a ping on demand, and `DialContext` replaces the dialer that opens the TCP connection, for a proxy or a test.
 
+## What the client asks of the server
+
+Each connection asks its server for every answer the client reads beyond those of the 1.0 releases ([features](../../Protocol/connection.md#features)):
+
+- [`STATEMENT_DRAINED`](../../MqlReference/errors.md#statement_drained) for a statement the database stopped as it drained its statements;
+- [`SESSION_ENDED`](../../MqlReference/errors.md#session_ended), with the `Reason`, when a server plugin ends the session;
+- the class and code that a lost transaction names, for each of its statements until its `Rollback`;
+- the values a server's plugins set on an answer ([statement answers](queries.md#statement-answers)).
+
+A server of the 1.0 releases refuses to be asked, and the client connects to it without asking.
+
 ## Closing
 
 `Close()` closes a connection. Closing fails the statements still awaiting their answers, and the server rolls back what the session left open, so read every answer you need first. `Done()` is closed and `Err()` says why once a connection has ended, by `Close` or by a failure.

@@ -95,9 +95,9 @@ Two transactions that write the same data at once cannot both commit. The second
 | The failure that decides | What `RunTx` does |
 |---|---|
 | An error of class `Conflict`, `Transient` or `ResourcePressure` | Runs the function again on the same connection, after a random wait. |
-| The connection's end before its `COMMIT` was written, or a [`SESSION_TERMINATED`](../../MqlReference/errors.md#session_terminated) notice that failed a statement or the `COMMIT` | On a pool, runs the function again on a new lease, within the same attempts. On a connection, returns the failure. |
+| The connection's end before its `COMMIT` was written, or a [`SESSION_TERMINATED`](../../MqlReference/errors.md#session_terminated) or [`SESSION_ENDED`](../../MqlReference/errors.md#session_ended) notice that failed a statement or the `COMMIT` | On a pool, runs the function again on a new lease, within the same attempts. On a connection, returns the failure. |
 | An error of any other class, such as `User` | Returns it, and runs nothing again. |
-| A `COMMIT` that was written and never answered | Returns the failure and runs nothing again, since the transaction may have committed. |
+| A `COMMIT` that was written and never answered, or answered with an [unknown outcome](#unknown-commit-outcomes) | Returns the failure and runs nothing again, since the transaction may have committed. |
 | A `ROLLBACK` that was written and then failed, or [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/errors.md#engine-faults) from any statement | Closes the connection, whose end rolls the transaction back, and returns the attempt's failure joined with the rollback's. |
 
 Test a returned failure with `errors.Is` and `errors.As`, which find each failure a joined one holds, such as `errors.Is(err, mnemic.ClassConflict)`. The classes are the retryable ones of [common errors](../../MqlReference/errors.md), and every client decides by the same rules ([retrying transactions](../conventions.md#retrying-transactions)).
@@ -335,6 +335,16 @@ Every statement is checked before anything is sent, its arguments and its length
 - `Err`, which the error wraps, is the failure.
 
 A batch does not run again on its own, and `BatchOptions` takes its `Isolation`. An empty batch returns an empty slice and sends nothing, not even its `BEGIN TRANSACTION`. A pool's empty batch leases no connection, so it succeeds at once, even on a pool that was closed or whose every connection is leased ([batches](../conventions.md#batches)).
+
+## Unknown commit outcomes
+
+A `*mnemic.TxOutcomeUnknownError` says that a commit may have committed: running the work again may apply it twice. It wraps a `*mnemic.Error` with the class and code the server answered, so a program that decides by the code goes on doing so. Its `TxID` names the transaction: the one `Begin`, `RunTx` or a batch began, or the one a write outside a transaction committed in. The client returns it for every error the server marked with the transaction it left in doubt, and for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), a cancelled call's too. A batch then returns it in place of its `*mnemic.BatchError`, which says that nothing committed.
+
+A `COMMIT` written whose answer never came, as when the connection ended, returns a `*mnemic.ConnectionError` whose `Outcome` is `mnemic.OutcomeUnknown`. Set the `Config`'s `ReportUnknownCommitOutcomes`, and it returns a `*mnemic.TxOutcomeUnknownError` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `Cause` the connection's failure, which it wraps too. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+
+On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
 ## Distributed transactions
 
