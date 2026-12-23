@@ -381,6 +381,10 @@ True JOINED_TRANSACTION
 - `reset()` frees the joiner's session at once, as the example does and as a pool's reset does when a lease comes back, and so does closing the connection. A joiner that closes its connection leaves the transaction as it was.
 - `run_transaction` begins its own transaction on the connection it runs on and joins none.
 
+## Unknown commit outcomes
+
+A `mnemic.TransactionOutcomeUnknownError` says that a commit may have committed: running the work again may apply it twice. It has the class and the code the server answered, and is an exception of that class too, such as a `CancellationError`. Its `tx_id` names the transaction. The client raises it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), a batch's among them, and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with `RequestOptions(report_commit_outcome=True)`. No transaction function runs its work again after one ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
+
 ## See also
 
 - [Transactions](../../MqlReference/transactions.md) — `BEGIN`, `COMMIT`, isolation and distributed transactions in MQL.

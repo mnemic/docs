@@ -212,7 +212,7 @@ A value one operation needs is set with `SET` on the session that runs it, and a
 
 ## Statement answers
 
-A server's plugins can set values on the answer to a statement, which the server sends in a [StatementAnnotations](../Protocol/requests.md#statementannotations) frame to a session that asks for them. The .NET and Go clients report statement answers today. The other clients do not ask for them yet, so their sessions are sent none. A client that reports them:
+A server's plugins can set values on the answer to a statement, which the server sends in a [StatementAnnotations](../Protocol/requests.md#statementannotations) frame to a session that asks for them. The .NET, Go and Python clients report statement answers today. The other clients do not ask for them yet, so their sessions are sent none. A client that reports them:
 
 - Asks for `StatementAnnotations` in every `Connect`, beside the other [features](../Protocol/connection.md#features) it asks for, and connects again without them when a server of 1.0 refuses them.
 - Hands each answer to the application: the .NET client raises `RemoteClient.StatementAnswered`, and a client that reports answers hands them to a callback given at connect. It reports each statement it sent whose answer arrived once, with the statement's text, whether the answer reports success, and the values by name. Its own statements count, a transaction's, a batch's and a subscription's among them. The values are empty when none came, never missing.

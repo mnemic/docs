@@ -452,7 +452,42 @@ Double COMPUTED (0,)
 
 ## Statement answers
 
-This client does not report statement answers yet. The server sends them only to clients that ask.
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. `on_statement_answered` receives each answer, the values among them:
+
+```python
+import os
+
+import mnemic
+
+
+def answered(answer: mnemic.StatementAnswer) -> None:
+    outcome = "succeeded" if answer.succeeded else "failed"
+    print(f"{answer.mql}: {outcome}, {len(answer.annotations)} values")
+
+
+with mnemic.connect(os.environ["MNEMIC_URL"], on_statement_answered=answered) as shop:
+    shop.execute("FROM [Shop].[Products]")
+    try:
+        shop.execute("FROM [Shop].[Missing]")
+    except mnemic.UserError as missing:
+        print(missing.code)
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `annotations` maps each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to an `int`, a `bool` or a `str`.
+
+### Details
+
+- It is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- It is called before the call that sent the statement returns, or before its rows end, while the client reads the connection. So it returns quickly and never uses the connection. An exception it raises is dropped.
+- The asyncio API and the pools take the same argument.
 
 ## See also
 
