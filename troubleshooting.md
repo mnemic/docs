@@ -370,7 +370,7 @@ An online `ALTER INDEX … INCLUDE` that completes also builds the index again f
 
 **The index of a primary key, and the `temporal` and `revision` indexes of a temporal collection,** cannot be dropped. What repairs one depends on what is wrong with it, and the message says which it is:
 
-- **It misses rows, or holds entries of no row.** Add a field to the collection and drop it in one migration, which builds every index of the collection again:
+- **It misses rows, holds entries of no row, or its pages do not form one index.** Add a field to the collection and drop it in one migration, which builds every index of the collection again from the rows:
 
   ```sql
   BEGIN MIGRATION 1;
@@ -387,8 +387,6 @@ An online `ALTER INDEX … INCLUDE` that completes also builds the index again f
   ```
 
   **Do not add a condition to that `DELETE` to pick one of them: it can remove the other.**
-
-- **No statement can build it again,** the message says. Its pages do not form one index, or an entry of no row stands beside a row's. Do not change the collection's schema: the change fails and stops the database until it is opened again. The rows are intact. Read them with `FROM [Shop].[Lines];`, which does not use the index, and insert them into a new collection. Or [restore a backup](backup-restore.md#restore-a-database).
 
 Afterwards:
 
