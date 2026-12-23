@@ -196,11 +196,16 @@ One row for each online index build that is running, staged or whole, and for ea
 | `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change. |
 | `Staged` | `BOOL` | True for a staged build, false for one built whole. |
 | `Publisher` | `STRING` | `Local` when this database publishes or abandons the build. `Applied` when it applies the step that ends it from another database: one that began the build, or that takes writes while this one does not. |
-| `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is complete and waits to publish), `Publishing`, `Failed` or `Defective`. |
+| `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is built and waits to publish), `Publishing`, `Failed` or `Defective`. |
 | `Attempts` | `INT32` | The runs the build began since the database opened. |
 | `ConsecutiveFailures` | `INT32` | The runs that failed since the last one that did not. A staged build runs again after a pause. |
 | `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run, and `NULL` while no run failed. |
 | `RowsScanned` | `INT64` | The rows the build's current or last scan read. |
+
+A build that is `Ready` stays so while its collection is written, with two exceptions, after which it is `Failed` until its next run has built the index again:
+
+- A build that changes an index's included fields tracks the rows written while it waits, and fails once there are more than an online build tracks.
+- A unique index built by a database that applies another one's writes fails when such a write meets another row's key in it.
 
 A `Defective` row is a record of a staged build that the database could not continue when it opened, which only a defect or a damaged file leaves. Nothing runs for it, and the log says what is wrong with it. A statement that changes the collection's definition fails with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress) while the row is there. [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) with its `BuildId` clears it, and the index can be built again.
 
