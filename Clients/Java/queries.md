@@ -561,7 +561,50 @@ Asking for them changes no row. A statement that reads no rows, such as a write,
 
 ## Statement answers
 
-This client does not report statement answers yet. The server sends them only to clients that ask.
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. `ConnectionOptions`' `onStatementAnswered` receives each answer, the values among them:
+
+```java title="src/main/java/Main.java"
+import io.mnemic.client.Connection;
+import io.mnemic.client.ConnectionOptions;
+import io.mnemic.client.Mnemic;
+import io.mnemic.client.ServerException;
+
+public class Main {
+    public static void main(String[] args) {
+        ConnectionOptions options = ConnectionOptions.builder()
+                .onStatementAnswered(answer -> System.out.println(answer.mql() + ": "
+                        + (answer.succeeded() ? "succeeded" : "failed") + ", "
+                        + answer.annotations().size() + " values"))
+                .build();
+        try (Connection shop = Mnemic.connect(System.getenv("MNEMIC_URL"), options)) {
+            shop.execute("FROM [Shop].[Products]");
+            try {
+                shop.execute("FROM [Shop].[Missing]");
+            } catch (ServerException missing) {
+                System.out.println(missing.code());
+            }
+        }
+    }
+}
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `annotations()` maps each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to a `Long`, a `Boolean` or a `String`.
+
+### Details
+
+- The handler is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- It is called before the call that sent the statement returns, or before its rows end. `succeeded()` is false for an error the server answered.
+- It is called on the thread that reads the connection, which waits for it. So it returns quickly and never waits on the connection. What it throws is dropped.
+- A pool's connections call the handler of the `ConnectionOptions` that `PoolOptions.connection` gives, side by side.
+- The client asks for the values when it connects ([features](../../Protocol/connection.md#features)). A server that sets none, or that predates them, answers with none, and `annotations()` is empty.
 
 ## See also
 
