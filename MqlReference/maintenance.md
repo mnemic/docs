@@ -384,28 +384,34 @@ VERIFY DATABASE;
 
 Returns:
 
-| Status | PagesChecked | CorruptionCount | StartedAtUtc | CompletedAtUtc | ElapsedMicroseconds | IndexesChecked | DamagedIndexes | UnreachedRows |
-|---|---|---|---|---|---|---|---|---|
-| 'Healthy' | <n> | 0 | <instant> | <instant> | <n> | <n> | 0 | 0 |
+| Status | PagesChecked | CorruptionCount | StartedAtUtc | CompletedAtUtc | ElapsedMicroseconds | IndexesChecked | DamagedIndexes | UnreachedRows | NotCompared |
+|---|---|---|---|---|---|---|---|---|---|
+| 'Healthy' | <n> | 0 | <instant> | <instant> | <n> | <n> | 0 | 0 | NULL |
 
 | Column | Type | Meaning |
 |---|---|---|
-| `Status` | `STRING` | `Healthy` when it found no damage, and `Corrupt` otherwise. |
+| `Status` | `STRING` | `Healthy` when it checked everything and found no damage. `Corrupt` when it found damage. `Incomplete` when it found none and `NotCompared` names what it could not check. |
 | `PagesChecked` | `INT64` | The distinct pages it checked, including damaged ones. |
-| `CorruptionCount` | `INT64` | The damaged pages it found. |
+| `CorruptionCount` | `INT64` | The damaged pages it found, and the collections whose pages do not fit together. |
 | `StartedAtUtc`, `CompletedAtUtc` | `DATETIME` | When it started and finished, in UTC. |
 | `ElapsedMicroseconds` | `INT64` | How long it took, in microseconds. |
 | `IndexesChecked` | `INT64` | The indexes it compared with the rows of their collections, including those of primary keys. |
 | `DamagedIndexes` | `INT64` | The indexes that disagree with the rows. |
 | `UnreachedRows` | `INT64` | The rows an index finds and reading the whole collection does not. |
+| `NotCompared` | `STRING NULLABLE` | Each collection whose indexes it could not compare, with the reason and what to do. `NULL` when there is none. |
 
 ### Rules
 
 - It checks each page's checksum and what its header says of the page: its identity, its owner, its item count, its free space and the pages it continues on.
-- When every page is intact, it compares each index with the rows. An index is damaged when it misses the entry of a row, holds an entry no row has, or holds two rows under one key of a primary key or a `UNIQUE` index. The database keeps serving, and [`[Mnemic].[Health]`](health.md#mnemichealth) names each damaged index. Drop the index and create it again, which builds it from the rows ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)).
-- When `UnreachedRows` is not `0`, drop and create no index of the collection that `[Mnemic].[Health]` names. Its indexes are the only way left to those rows ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)).
-- Comparing the indexes reads each collection and each of its indexes once more, whatever their size, and needs little memory for it. On the machine it was measured on, with four indexes and the pages in memory, a million rows took about a second and four million three to five. Commits to a collection wait a few milliseconds at a time while it is compared, and the comparison waits for them, so it takes longer on a busy collection.
-- An index that is still being built is left out.
+- When every page is intact, it compares each index with the rows. An index is damaged when it misses the entry of a row, holds an entry no row has, or holds two rows under one key of a primary key or a `UNIQUE` index. It is damaged too when its pages do not form one index, so a query can pass over a part of it.
+- The database keeps serving. [`[Mnemic].[Health]`](health.md#mnemichealth) names each damaged index, with the statements that repair it ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)). A later run that finds the index right clears its row.
+- When `UnreachedRows` is not `0`, an index finds rows that reading the whole collection does not. Bring them back before anything else, with the statement `[Mnemic].[Health]` has for them ([rows that only an index finds](../troubleshooting.md#verify-database-finds-rows-that-only-an-index-reaches)).
+- It reports only what it saw while nothing of the collection changed, so writes, index builds, `DEFRAGMENT` and `SHRINK` beside it are never taken for damage.
+- A collection that another session's open migration has changed cannot be compared. The statement waits as long as a query does for such a migration to end, once for all collections. After that it answers `Incomplete` and names the collection in `NotCompared`. Commit or abort the migration, and run the statement again.
+- A migration that commits ends a running `VERIFY DATABASE` with [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry), as it ends other maintenance. Run it again.
+- Comparing the indexes reads each collection and each of its indexes once more, whatever their size, and needs little memory for it. On the machine it was measured on, a million rows with three indexes took about a second, with the pages in memory. It reads without holding commits back. Where rows changed while it read, it looks again, and commits to that collection then wait a few milliseconds at a time.
+- An index that is still being built serves no query and is left out.
+- It does not compare the index behind `CREATEDBY`, nor whether two rows of a temporal collection share a `UNIQUE` key at the same time.
 - A damaged page does not stop the scan. Each one is reported in [`[Mnemic].[Health]`](health.md#mnemichealth), which quarantines the part of the database it belongs to.
 - It checks the pages that existed when it started, each at most once. A page added later waits for the next pass, and a `SHRINK` running at the same time can lower `PagesChecked`.
 - It reads only, and cancelling the statement stops it between pages.

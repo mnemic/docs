@@ -296,9 +296,41 @@ Do not resume writes merely because the storage device appears writable again.
 
 Take the database out of service, keep its files, its WAL and the server log, and restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). `VERIFY DATABASE` goes on to the end of its scan, and publishes each failure through `[Mnemic].[Health]`. Its count is evidence, not an instruction to edit the pages it names.
 
+A row with the code [`COLLECTION_PAGES_DAMAGED`](MqlReference/errors.md#collection_pages_damaged) is another case: each page is intact, and pages of one collection do not fit together. **Save the rows of that collection before you stop the server, since the database may not open again.** The row's message has the query that reads them.
+
+### `VERIFY DATABASE` finds rows that only an index reaches
+
+`UnreachedRows` counts rows that an index finds and reading the whole collection does not. A query that reads the whole collection leaves them out, and so does `COUNT(*)`. The rows are in the file, and one statement brings them back. `[Mnemic].[Health]` names the collection and has the statement:
+
+```sql
+FROM [Mnemic].[Health]
+WHERE [Code] = 'COLLECTION_ROWS_UNREACHED'
+SELECT [Domain], [Message];
+```
+
+**Until the rows are back, create and drop no index of the collection, change no schema of it, and do not run `RECLAIM ORPHAN PAGES`.** Each of them can lose the rows for good.
+
+1. Stop the server cleanly, back up the database's files, and start the server again.
+2. Read the rows by the primary key, with a condition every key meets. Check that all of them are there:
+
+   ```sql
+   FROM [Shop].[Orders] WHERE [Id] >= -2147483648;
+   ```
+
+3. Write every row again by the primary key. The statement sets a field to the value it has, which gives each row a new revision and fires the collection's triggers:
+
+   ```sql
+   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= -2147483648;
+   ```
+
+4. Run `VERIFY DATABASE` again. It answers `Healthy`, or names an index that was built while the rows were missing. Build that one again as the next section says.
+5. Reopen the database. `COUNT(*)` counts the rows from then on.
+
+The statement writes the current row of each key. For a temporal collection, save the rows by the primary key and restore a backup.
+
 ### `VERIFY DATABASE` reports a damaged index
 
-`DamagedIndexes` counts the indexes that disagree with the rows of their collection. The rows are intact, and the database keeps serving. But a query that uses such an index can leave out rows or fail, and a damaged `UNIQUE` index can let a duplicate in. `[Mnemic].[Health]` names each one:
+`DamagedIndexes` counts the indexes that disagree with the rows of their collection. The rows are intact, and the database keeps serving. But a query that uses such an index can leave out rows or fail, and a damaged `UNIQUE` index can let a duplicate in. `[Mnemic].[Health]` names each one and says what repairs it:
 
 ```sql
 FROM [Mnemic].[Health]
@@ -306,16 +338,17 @@ WHERE [Code] = 'INDEX_ENTRIES_DISAGREE'
 SELECT [Domain], [Message];
 ```
 
-Build each one again from the rows:
+If `UnreachedRows` is not `0`, [bring those rows back](#verify-database-finds-rows-that-only-an-index-reaches) first.
 
-1. If `UnreachedRows` is not `0`, stop here. An index finds rows that reading the whole collection does not, and creating the index again would lose the way to them. Read those rows by primary key and save them, or [restore a backup](backup-restore.md#restore-a-database), and [ask for support](#requesting-support).
-2. Read the index's definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
+**An index you created** is built again from the rows:
+
+1. Read its definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
 
    ```sql
    FROM [Mnemic].[Indexes] WHERE [CollectionName] = '[Shop].[Lines]';
    ```
 
-3. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
+2. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. `BEGIN MIGRATION` takes the database's schema level. When the number is another one, it fails with [`SCHEMA_LEVEL_MISMATCH`](MqlReference/errors.md#schema_level_mismatch) and names the right one. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
 
    ```sql
    BEGIN MIGRATION 1;
@@ -324,9 +357,7 @@ Build each one again from the rows:
    COMMIT MIGRATION;
    ```
 
-   The primary key's index, and the ones a temporal collection keeps of its own, cannot be dropped. If one of them is damaged, restore a backup.
-
-4. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Find each value that more than one row holds, correct the rows by their primary key, and run the migration again:
+3. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Find each value that more than one row holds, correct the rows by their primary key, and run the migration again:
 
    ```sql
    FROM [Shop].[Lines]
@@ -335,13 +366,34 @@ Build each one again from the rows:
    SELECT [Code], COUNT(*) AS [Count], MIN([Id]) AS [First], MAX([Id]) AS [Last];
    ```
 
-5. Run `VERIFY DATABASE` again. Once it answers `Healthy`, clear each index's row from `[Mnemic].[Health]` with the domain it shows:
+An online `ALTER INDEX … INCLUDE` that completes also builds the index again from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
 
-   ```sql
-   ALTER ENGINE RESUME 'Index{[Shop].[Lines]/secondary_OrderId}';
-   ```
+**The index of a primary key, and the `temporal` and `revision` indexes of a temporal collection,** cannot be dropped. What repairs one depends on what is wrong with it, and the message says which it is:
 
-6. Look for rows that a write passed over. An `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` finds its rows through an index too. One that cascaded through the damaged index can have left rows whose parent is gone:
+- **It misses rows, or holds entries of no row.** Add a field to the collection and drop it in one migration, which builds every index of the collection again:
+
+  ```sql
+  BEGIN MIGRATION 1;
+  ALTER COLLECTION [Shop].[Lines] ADD FIELD [Rebuilt] INT32 NULLABLE;
+  ALTER COLLECTION [Shop].[Lines] DROP FIELD [Rebuilt];
+  COMMIT MIGRATION;
+  ```
+
+- **Two rows have one primary key.** Read both with a filter no index serves. Then delete by the key, which removes both, and insert the one to keep:
+
+  ```sql
+  FROM [Shop].[Lines] WHERE [Id] + 0 = 17;
+  DELETE FROM [Shop].[Lines] WHERE [Id] = 17;
+  ```
+
+  **Do not add a condition to that `DELETE` to pick one of them: it can remove the other.**
+
+- **No statement can build it again,** the message says. Its pages do not form one index, or an entry of no row stands beside a row's. Do not change the collection's schema: the change fails and stops the database until it is opened again. The rows are intact. Read them with `FROM [Shop].[Lines];`, which does not use the index, and insert them into a new collection. Or [restore a backup](backup-restore.md#restore-a-database).
+
+Afterwards:
+
+1. Run `VERIFY DATABASE` again. Once it answers `Healthy`, the rows of `[Mnemic].[Health]` for what it had found are gone.
+2. Look for rows that a write passed over. An `UPDATE`, a `DELETE` or an `ON REMOVE Cascade` finds its rows through an index too. One that cascaded through the damaged index can have left rows whose parent is gone:
 
    ```sql
    FROM [Shop].[Lines]
@@ -350,8 +402,6 @@ Build each one again from the rows:
    ```
 
    An `UPDATE` or a `DELETE` that searched by the index's fields while it was damaged can be run again.
-
-An online `ALTER INDEX … INCLUDE` that completes also builds the index again from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
 
 ### Every write fails with `FSM_PAGE_NOT_FREE` after a crash on 1.0.0 or 1.0.1
 
