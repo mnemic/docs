@@ -426,6 +426,25 @@ If the second number is higher, bring the rows back:
 4. Reopen the database, and run the two counts again. They are equal now.
 5. Rebuild the indexes and refresh the materialized views that were built or refreshed since the rows went missing. Their pages can then be freed with [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages).
 
+### A healthy database stops with `DOC_SPILL_CORRUPT` on 1.0.0 or 1.0.1
+
+In Mnemic 1.0.0 and 1.0.1, a statement can fail with [`DOC_SPILL_CORRUPT`](MqlReference/errors.md#doc_spill_corrupt) although nothing is damaged, and the database then refuses every statement with [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined). Later releases do not have this defect.
+
+- **When it happens:** a statement inside `BEGIN TRANSACTION`, or an online `CREATE INDEX` or `ALTER INDEX`, reads a row too long for one page while another session updates or deletes that row. The more sessions write long rows, the sooner it comes.
+- **What it leaves behind:** nothing. No row is lost, and the database runs again once it is reopened.
+
+Find out whether the damage is real before you restore a backup:
+
+1. Restart the server, which reopens the database.
+2. Read every row of the collection the message names, outside a transaction, and check the database:
+
+   ```sql
+   FROM [Shop].[Orders];
+   VERIFY DATABASE;
+   ```
+
+3. If both succeed, the database is healthy. [Upgrade the server](upgrade.md#upgrade-the-server). If the read fails with `DOC_SPILL_CORRUPT` again, the damage is real, and you need the [backup](backup-restore.md#restore-a-database).
+
 ### A read fails with `SNAPSHOT_TOO_OLD`
 
 A transaction's read fails with [`SNAPSHOT_TOO_OLD`](MqlReference/errors.md#snapshot_too_old), class `Conflict`, when later commits needed the history its snapshot held. The shell prints a message that begins `ERROR SNAPSHOT_TOO_OLD (Conflict): The snapshot at commit sequence <n> is too old: a later commit needed the history it held`. It ends `Retry the transaction; a new one reads a new snapshot.`
