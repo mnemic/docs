@@ -398,7 +398,7 @@ Returns:
 | `IndexesChecked` | `INT64` | The indexes it compared with the rows of their collections, including those of primary keys. |
 | `DamagedIndexes` | `INT64` | The indexes that disagree with the rows. |
 | `UnreachedRows` | `INT64` | The rows an index finds and reading the whole collection does not. |
-| `NotCompared` | `STRING NULLABLE` | Each collection whose indexes it could not compare, with the reason and what to do. `NULL` when there is none. |
+| `NotCompared` | `STRING NULLABLE` | Each collection whose indexes it could not compare and each index that is out of use, with the reason and what to do. `NULL` when there is none. |
 
 ### Rules
 
@@ -407,6 +407,7 @@ Returns:
 - The database keeps serving. [`[Mnemic].[Health]`](health.md#mnemichealth) names each damaged index, with the statements that repair it ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)). A later run that finds the index right clears its row.
 - When `UnreachedRows` is not `0`, an index finds rows that reading the whole collection does not. Bring them back before anything else, with the statement `[Mnemic].[Health]` has for them ([rows that only an index finds](../troubleshooting.md#verify-database-finds-rows-that-only-an-index-reaches)).
 - It reports only what it saw while nothing of the collection changed, so writes, index builds, `DEFRAGMENT` and `SHRINK` beside it are never taken for damage.
+- An index that was damaged when the database opened is out of use while the database builds it again in the background. Queries read the rows meanwhile, and nothing keeps the values of a `UNIQUE` index unique. The statement answers `Incomplete` and names the index in `NotCompared`. Run it again later. If the index is still named after a restart, drop it and create it again in a migration.
 - A collection that another session's open migration has changed cannot be compared. The statement waits as long as a query does for such a migration to end, once for all collections. After that it answers `Incomplete` and names the collection in `NotCompared`. Commit or abort the migration, and run the statement again.
 - A migration of another session that begins or commits ends a running `VERIFY DATABASE`, as it ends other statements, with [`STATEMENT_DRAINED`](errors.md#statement_drained) or [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). Run it again.
 - Comparing the indexes reads each collection and each of its indexes once more, whatever their size, and needs little memory for it. On the machine it was measured on, a million rows with three indexes took about a second, with the pages in memory. It reads without holding commits back. Where rows changed while it read, it looks again, and commits to that collection then wait a few milliseconds at a time.
