@@ -486,7 +486,7 @@ The sample server runs no plugin that sets values, so each answer carries none. 
 ### Details
 
 - It is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
-- It is called before the call that sent the statement returns, or before its rows end, while the client reads the connection. So it returns quickly and never uses the connection. An exception it raises is dropped.
+- It is called before the call that sent the statement returns, or before its rows end, while the client reads the connection. So it returns quickly. An exception it raises is dropped. In the blocking API a call it makes on the connection that calls it raises an `InterfaceError`, and a call of another thread whose timeout passes stops waiting for it.
 - The asyncio API and the pools take the same argument.
 
 ## See also

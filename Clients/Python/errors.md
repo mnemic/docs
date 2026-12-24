@@ -85,7 +85,7 @@ The client raises these itself:
 | `ConnectionClosedError` | A statement on a connection that was closed or had ended, one the connection's end kept from being written, or one the connection's close cut short. Its `__cause__` is how the connection ended. |
 | `InterfaceError` | A call the client cannot make, such as a statement of a transaction that ended or on a lease given back ([the pool](pooling.md#leasing-a-connection)). `ConnectionClosedError` is one. |
 | `PoolExhaustedError` | No connection of a pool came free within its wait. `host`, `port`, `db_name`, `max_size` and `waited` say which pool and how long ([sizing and waiting](pooling.md#sizing-and-waiting)). |
-| `BatchError` | A statement of a batch failed, so nothing committed. `index`, `outcomes` and `error` say which, what came before it and how it failed ([batches](transactions.md#batches)). |
+| `BatchError` | A statement of a batch failed, so nothing committed. A batch whose `COMMIT` failed raises that failure itself. `index`, `outcomes` and `error` say which, what came before it and how it failed ([batches](transactions.md#batches)). |
 | `RollbackFailedError` | The `ROLLBACK` after a transaction's failure failed too, so the connection was closed: an `ExceptionGroup` of the failure and the rollback's ([when transactions collide](transactions.md#when-transactions-collide)). |
 | `ProtocolError` | The server sent bytes the protocol does not allow, and the connection is closed. |
 
