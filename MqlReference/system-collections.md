@@ -33,6 +33,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[Enums]`](#mnemicenums) | Each enum and its values. |
 | [`[Mnemic].[Types]`](#mnemictypes) | Each named composite type and its fields. |
 | [`[Mnemic].[Indexes]`](#mnemicindexes) | Each index of each collection. |
+| [`[Mnemic].[IndexesOutOfUse]`](#mnemicindexesoutofuse) | The indexes that queries do not read, with why and what to do. |
 | [`[Mnemic].[IndexBuilds]`](#mnemicindexbuilds) | The online index builds running. |
 | [`[Mnemic].[IndexBuildStates]`](#mnemicindexbuildstates) | The online index builds running, as plugins see them: staged or whole, their phase and their runs. |
 | [`[Mnemic].[StagedIndexBuilds]`](#mnemicstagedindexbuilds) | The [staged index builds](indexes.md#staged-builds) between their first and last commit, a real collection. |
@@ -165,6 +166,21 @@ One row for each index of each collection, as PostgreSQL's `pg_indexes` has.
 | `FilterText` | `STRING` (nullable) | A partial index's `WHERE` predicate. |
 | `ExpireAfterTicks` | `INT64` (nullable) | An expiry index's lifetime in 100-nanosecond ticks, `0` for an absolute deadline, and `NULL` without expiry ([expiry indexes](indexes.md#expiry-indexes)). |
 | `RootPageId` | `INT64` (nullable) | The page the index starts at, and `NULL` while the index has no page. An index takes its first page with its first entry. |
+
+An index that is out of use has a row too, with `NULL` for `RootPageId`. The next section lists those alone.
+
+### `[Mnemic].[IndexesOutOfUse]`
+
+One row for each index that writes do not keep and queries do not read. It is empty in a database whose indexes are all in use.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `CollectionName`, `IndexName`, `KeyFields` | `STRING` | The index, as `[Mnemic].[Indexes]` names it. |
+| `State` | `STRING` | `BuiltAgain` when its pages were damaged as the database opened, and the engine builds it from the rows in the background. `DoesNotFit` when its definition does not fit the collection, which stays so until a statement changes it. |
+| `Advice` | `STRING` | Why it is out of use and what to do, with the statement that drops it. |
+
+- A `UNIQUE` index out of use keeps no value unique, so `[Mnemic].[Constraints]` does not list it.
+- [Index details](indexes.md#indexes-out-of-use) says how an index gets out of use.
 
 ### `[Mnemic].[IndexBuilds]`
 

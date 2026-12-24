@@ -120,10 +120,10 @@ Returns:
 
 ### Details
 
-<a id="offline-index-statements-hold-writes"></a>
+<a id="offline-index-statements-hold-writes"></a><a id="indexes-out-of-use"></a>
 
 - An offline index statement holds other sessions' writes to the collection until its migration commits or aborts. A held write then fails with the transient [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) or [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable), so run it again. It also fails with [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable) once it has waited 30 seconds, the engine's lock timeout ([limits and background work](../configuration.md#limits-and-background-work)). Reads go on. Build a large index [online](#online-index-build--with-online--on) to let writes go on.
-- When the database opens, every index is checked against its collection's schema. An index that does not fit it, because the catalog was changed outside MQL, is taken out of use: writes stop updating it, and queries read the collection instead. `CREATE INDEX` on the same fields replaces it, and `DROP INDEX` removes it.
+- When the database opens, every index is checked against its collection's schema. An index that does not fit it, because the catalog was changed outside MQL, is taken out of use: writes stop updating it, and queries read the collection instead. [`[Mnemic].[IndexesOutOfUse]`](system-collections.md#mnemicindexesoutofuse) lists it with what to do. `CREATE INDEX` on the same fields replaces it, `DROP INDEX` removes it, and `ALTER INDEX` builds it from the rows with the `INCLUDE` fields it then has. An index whose `WHERE` filter does not fit needs the first two, since `ALTER INDEX` keeps the filter.
 - An array-element index of a key format the engine does not read refuses the database's open with [`ARRAY_INDEX_FORMAT_UNSUPPORTED`](errors.md#engine-faults), keeping its constraints. Build the database again in the current format.
 
 <a id="pitfall-index-pointers-never-override-where-truth"></a>
