@@ -476,7 +476,7 @@ In Mnemic 1.0.0 and 1.0.1, a crash soon after a restore can leave a database tha
    VERIFY DATABASE;
    ```
 
-3. If `Status` is `Healthy`, no index is damaged. Otherwise build each damaged index again ([`VERIFY DATABASE` reports a damaged index](#verify-database-reports-a-damaged-index)).
+3. If `Status` is `Healthy`, no index is damaged. Otherwise do what `[Mnemic].[Health]` says of each damaged index ([`VERIFY DATABASE` reports a damaged index](#verify-database-reports-a-damaged-index)).
 
 **Until you can upgrade:** after every restore, close the database in order once before anything writes to it. Run `REOPEN DATABASE` a second time, right after the one that installs the restore:
 
