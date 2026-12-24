@@ -113,7 +113,7 @@ The deciding failure says what follows:
 
 - an error of a retryable class runs the attempt again, on the same connection, or on another where the connection ended after it;
 - the connection's end before the `COMMIT` was written runs it again on another connection;
-- any other failure runs nothing again, also when the connection ended after it.
+- any other failure runs nothing again, also when the connection ended after it. The caller's [cancellation](#cancellation) of a statement is one, whatever answered the statement.
 
 So a pool, or any client that can open another connection, reruns an attempt on another connection only as its deciding failure says, and a client that has no other connection to run it on reports the failure instead.
 
