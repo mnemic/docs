@@ -379,12 +379,18 @@ Returns:
 
 ### How credentials are masked
 
-The server masks every credential as `'***'` in the statements it prints: in the audit trail, in its log of a statement that does not parse, and in `[Mnemic].[ActiveQueries]`, `[Mnemic].[SlowQueries]`, the slow-query log and `[Mnemic].[StatementStats]` ([system collections](system-collections.md)).
+The server masks every credential as `'***'` in the statements it prints: in the audit trail, and in `LIST QUERIES`, `[Mnemic].[ActiveQueries]`, `[Mnemic].[SlowQueries]`, the slow-query log and `[Mnemic].[StatementStats]` ([system collections](system-collections.md)).
 
 - The mask follows the statement's shape rather than its literal, so it covers a password the parser refuses: one unquoted or in brackets, one followed by more words, one after a misspelt `PASSWORD` or a missing `WITH`, and one inside text that [`COMPLETE` or `VALIDATE`](editor-assistance.md) reads.
 - Comments before or after the password cannot move it out of the mask.
 - A statement that carries a credential but does not parse fails with [`SYNTAX_ERROR`](errors.md#syntax_error) and a withheld message, since the parser's message could quote the credential: `The statement does not parse. Its parser diagnostic is withheld because the statement text carries a credential.`
 - A password bound as a parameter is no text to mask: the parameter stays as written.
+- A server plugin says which literals of its own statements are credentials, such as a one-time token, and the server masks them in the same places. When a plugin fails to say, the server masks every string and number of the statement.
+- The log never holds the text of a statement that does not parse, since a password after a misspelt word looks like any other word. It says where the text fails and the MQL words it begins with. The client that sent it gets the parser's message:
+
+  ```text
+  MQL text sent to database 'shop' does not parse: SYNTAX_ERROR at line 1, column 8. It has 41 characters and begins with CREATE.
+  ```
 
 ## Sign-in
 

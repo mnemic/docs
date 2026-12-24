@@ -558,7 +558,7 @@ Each row is one line:
 
 A row never spans lines: line breaks and other control characters are written as escapes, and an over-long message or stack is cut with a count of what was left out. The parts keep their names and their order, and a row shows a part only when it has a value for it.
 
-The level says whose failure a row reports. An error a client is answered with, such as a constraint violation or a syntax error, is one `info` row under its code without a stack, and the engine's own row for it is `dbug`. `warn` and above mean the server needs attention: `fail` is a failure of the server or an engine with its stack. `crit` means an engine entered quarantine or the server process ended on a failure. Alert on `warn` and above, on a `[CODE]`, or on an `event=` number a plugin documents.
+The level says whose failure a row reports. An error a client is answered with, such as a constraint violation or a syntax error, is one `info` row under its code without a stack, and the engine's own row for it is `dbug`. Text that does not parse is never logged, only [where it fails](MqlReference/auth-admin.md#how-credentials-are-masked). `warn` and above mean the server needs attention: `fail` is a failure of the server or an engine with its stack. `crit` means an engine entered quarantine or the server process ended on a failure. Alert on `warn` and above, on a `[CODE]`, or on an `event=` number a plugin documents.
 
 With audit on, `crit` also means the audit trail lost its proof of what came before, for one of these reasons ([audit](security.md#audit)):
 
