@@ -152,6 +152,7 @@ A parameter marked optional that the server cannot take is skipped, and the sess
 
 | A parameter that | Required: the connect is refused with | Optional |
 |---|---|---|
+| Only `SET` gives, as `read_past_damage` | [`User / OBJECT_NOT_IN_PREREQUISITE_STATE`](../MqlReference/errors.md#object_not_in_prerequisite_state), `Session parameter '<name>' is given with SET, not when the session connects.` | Skipped. |
 | The database does not have | [`User / UNKNOWN_OBJECT`](../MqlReference/errors.md#unknown_object), `Unknown session parameter '<name>' given at connect.` | Skipped. |
 | Does not take the value | [`User / INVALID_VALUE`](../MqlReference/errors.md#invalid_value), with the parameter's reason | Skipped: the parameter keeps its default. |
 | Belongs to a plugin that fails while it checks the value | [`PluginFault / SESSION_PARAMETER_PLUGIN_FAILED`](../MqlReference/errors.md#session_parameter_plugin_failed). No health fault is recorded. | Skipped. |

@@ -773,8 +773,15 @@ The connection keeps the setting until it closes, sets it again or resets it, an
 
 | Parameter | Values | What it does |
 |---|---|---|
-| `read_past_damage` | `'ON'` or `'OFF'` | With `'ON'`, a query of a collection returns every row that can still be read, from every page the file has for the collection, and passes over what it cannot read, where it would fail otherwise. Each row comes in the newest state the file has. It is for [saving the rows of a damaged collection](../troubleshooting.md#save-the-rows-of-a-damaged-collection), which says how to tell a row that is older than it should be, or deleted. When other sessions write the collection meanwhile, it ends with [`READ_PAST_DAMAGE_WRITES`](errors.md#read_past_damage_writes). A collection in a `JOIN` or a subquery is read as always. |
+| `read_past_damage` | `'ON'` or `'OFF'` | With `'ON'`, a query of a collection returns every row that can still be read, from every page the file has for the collection, and passes over what it cannot read, where it would fail otherwise. Each row comes in the newest state the file has. It is for [saving the rows of a damaged collection](../troubleshooting.md#save-the-rows-of-a-damaged-collection), which says how to tell a row that is older than it should be, or deleted. When other sessions write the collection meanwhile, it ends with [`READ_PAST_DAMAGE_WRITES`](errors.md#read_past_damage_writes). See the rules below. |
 | `slow_query_threshold` | A duration such as `'500ms'`, `'30s'` or `'2m'`, a whole number of seconds, or `NONE` | Records every statement of this connection that runs longer than the threshold as a slow query ([slow queries](health.md#alter-engine-set-slowquery)). `0` records every statement, `NONE` records none, and `DEFAULT` goes back to the database's default. |
+
+Rules for `read_past_damage`:
+
+- `SET read_past_damage = 'ON'` needs the `Ddl` permission, as `VERIFY DATABASE` does, since a row that was deleted can come back. A server that keeps an audit trail of every statement has it there ([audit](../security.md#audit)). A connection string cannot give it: a required `set.read_past_damage` fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
+- The connection only reads until it is `'OFF'` again. A statement that writes, `BEGIN TRANSACTION` and `BEGIN MIGRATION` fail with [`READ_PAST_DAMAGE_ACTIVE`](errors.md#read_past_damage_active), so nothing that is older or was deleted gets into a view or another collection. A query in a transaction or a migration that is open already fails the same way.
+- It opens no collection that a query without it does not.
+- A collection in a `JOIN` is read as always.
 
 After `DEFAULT`, the setting is the database's default again. On the standalone server that default records no statement until [`ALTER ENGINE SET SLOWQUERY`](health.md#alter-engine-set-slowquery) sets a threshold:
 

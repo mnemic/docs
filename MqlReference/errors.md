@@ -802,6 +802,17 @@ FROM [Shop].[Products] WHERE [Stock] > 3000000000;
 
 To fix it, compare with a number in the field's range, or store the value in a wider integer type ([comparison value notes](queries.md#comparison-value-notes)). Not retryable. SQLSTATE `22003`.
 
+### `READ_PAST_DAMAGE_ACTIVE`
+
+Messages include:
+
+- `<statement> cannot run while the session reads past damage. Run RESET read_past_damage first.`
+- `<collection> cannot be read in a transaction while the session reads past damage. Run RESET read_past_damage first.`, or `in a migration`.
+
+The connection has [`read_past_damage`](maintenance.md#set-show-and-reset) `'ON'`, and with it only reads. A statement that writes could store rows that are older than they should be or were deleted. A query in a transaction or a migration would pass over what the session itself has written there.
+
+To fix it, run `RESET read_past_damage`, and then the statement again. To [save the rows of a damaged collection](../troubleshooting.md#save-the-rows-of-a-damaged-collection), query it outside a transaction. Not retryable. No SQLSTATE analogue.
+
 ### `RESERVED_NAME`
 
 Messages include `Field name 'Meta' is reserved for internal use.` and `Invalid database name: '_master'. The name '_master' is reserved for the internal catalog.`
