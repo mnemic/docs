@@ -241,7 +241,9 @@ The options of `WITH`:
 | [`INVALID_VALUE`](errors.md#invalid_value) | An option out of its range, repeated or not finite. | Pass each option once, in range. |
 | [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) | A schema change converts a field the index reads, or a view's replacement stops giving the index its rows. | Drop the index, change the schema, and create it again. |
 | [`MIGRATION_CONFLICT`](errors.md#migration_conflict) | `CREATE` or `DROP VECTOR INDEX` on a materialized view that another session's migration is replacing. | Retry once that migration commits or rolls back. |
-| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | `CREATE VECTOR INDEX` after the plugin's change capture passed its bound. | Reopen the database. |
+| [`DUPLICATE_NAME`](errors.md#duplicate_name) | `CREATE VECTOR INDEX` with the name of an index of the collection, or of one that another statement is creating. | Use another name, or drop the index first. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | `CREATE VECTOR INDEX` after the plugin lost track of the database's changes. | Reopen the database. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | `DROP VECTOR INDEX` of an index that another statement is creating. | Cancel that statement, which leaves nothing of the index. |
 | [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | `CREATE VECTOR INDEX` whose `WHERE` reads a parameter, while a server plugin takes part in the database's commits. | Write the value into the condition. |
 
 ```sql
@@ -268,9 +270,19 @@ CREATE VECTOR INDEX [in_migration] ON [Shop].[Products] ([Embedding]) USING VAMA
 - A `BOOL` label takes exactly `'true'`, `'false'`, `'1'` and `'0'`, in any case, and a number only when it is exactly 0 or 1. A `BYTES` label takes Base64 text and byte-array parameters, and an empty value is apart from NULL.
 - A time label follows the ordinary conversions: an offset-less timestamp is UTC for a `DATETIME`, an offset compares by its UTC instant, and a `DATEONLY` or `TIMEONLY` reads the timestamp's written date or clock. A date-only or time-only parameter keeps its own type.
 - A schema change that converts a field an index reads, its vectors, labels or the fields its `WHERE` reads, including `ALTER FIELD ... SET TYPE` of the vector's dimension, making it virtual computed and `SET PRIMARY KEY` while an index labels points by their key, fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist), naming the index.
-- A vector index on a materialized view follows the view. A `REFRESH MATERIALIZED VIEW`, an `ALTER MATERIALIZED VIEW` or a source change that rebuilds the view rebuilds each of its vector indexes with it, so `LIST VECTOR INDEXES` names the view and `NEAREST APPROXIMATE` uses the index before and after, also after a reopen or a crash.
+- A vector index on a materialized view follows the view. A `REFRESH MATERIALIZED VIEW`, an `ALTER MATERIALIZED VIEW` or a source change that rebuilds the view takes each of its vector indexes with it, and `LIST VECTOR INDEXES` names the view before and after. The migration does not wait for the index: its points are built in the background once the migration has committed, and `NEAREST APPROXIMATE` on the view answers exactly until they are.
 - A replacement whose rows do not meet an index, such as an `ALTER` that stops selecting its vector, fails with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist): drop the index first and create it again afterwards.
 - Once `DROP VECTOR INDEX` removes the definition, a failure to reclaim its pages shows as degraded health, never as an unfinished `DROP`, and the cleanup runs again at the next open or at a `CREATE` of the same name on the same collection ([health](health.md)).
+
+### Building beside writes
+
+- `CREATE VECTOR INDEX` returns once the index answers. Until then other sessions read and write every collection as always, and `NEAREST APPROXIMATE` answers exactly. The index holds every change committed meanwhile.
+- The statement first waits for the transactions that had written the collection before it began, and it waits for as long as they stay open. An idle transaction can hold it up, so commit or roll back such a transaction, or cancel the statement.
+- Until the index exists, `LIST VECTOR INDEXES` does not show it, a second `CREATE VECTOR INDEX` of its name fails with [`DUPLICATE_NAME`](errors.md#duplicate_name), and `DROP VECTOR INDEX` fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state). A schema change that converts a field the index reads fails as it does for a finished index.
+- A statement that is cancelled, fails or loses its server leaves nothing of the index. Run it again.
+- A migration that begins or commits ends the statement, as it ends other statements, with [`STATEMENT_DRAINED`](errors.md#statement_drained) or [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). A refresh of a materialized view is a migration too. Run the statement again, at a time without one for a large collection. A rebuild in the background goes on.
+- A schema change of the collection waits for one part of a background rebuild's read, at most 4,096 rows. Where the primary key is a `GUID` or `BYTES`, it waits for the whole read.
+- A single transaction that changes more than 65,536 rows of the collection makes the statement start over. After eight such transactions it fails with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded).
 
 ### Memory and recovery
 
