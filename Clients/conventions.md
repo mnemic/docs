@@ -224,7 +224,9 @@ A server's plugins can set values on the answer to a statement, which the server
 - Asks for `StatementAnnotations` in every `Connect`, beside the other [features](../Protocol/connection.md#features) it asks for, and connects again without them when a server of 1.0 refuses them.
 - Hands each answer to the application: the .NET client raises `RemoteClient.StatementAnswered`, and every other client hands them to a callback given at connect. It reports each statement it sent whose answer arrived once, with the statement's text, whether the answer reports success, and the values by name. Its own statements count, a transaction's, a batch's and a subscription's among them. The values are empty when none came, never missing.
 - Reports the answer as it reads its terminal frame, before the caller sees the answer end, so a value the application's next statement needs is there when the call returns.
-- Reports nothing for a statement whose connection ended before its answer, and lets nothing a handler throws fail the answer.
+- Reports nothing for a statement whose connection ended before its answer, and lets nothing a handler throws fail the answer, whatever its language lets a handler throw.
+- Holds no lock of the connection while the handler runs, and lets a handler that does not return hold up nobody past a timeout or a cancellation of their own, beyond the thread, the fiber or the event loop the handler runs on. An answer that arrived then goes to the caller that stopped waiting for the handler.
+- Refuses a request the handler makes on the connection that calls it, where the handler would wait for its answer and nobody reads the connection until the handler returns, and the client can tell who asks. The handler notes what the answer says and returns.
 - Faults the connection on a StatementAnnotations it did not ask for, or one out of place, as on any frame that breaks its [answer](../Protocol/requests.md#answers).
 
 ## Connection pools
