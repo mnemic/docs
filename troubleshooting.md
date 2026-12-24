@@ -365,10 +365,10 @@ SELECT [Domain], [Message];
 
 The message says one of two things:
 
-- **The index alone is damaged.** The check has then found the rest of the collection sound: its pages, each row, their number and the primary key's index. No row is lost, and the steps below repair it.
-- **Repair nothing in place.** Something else of the collection is damaged too, or the index is the primary key's, which leads to each row. [Save the rows](#save-the-rows-of-a-damaged-collection).
+- **Drop the index and create it again.** The check has then found the rest of the collection sound: its pages, each row, their number and the primary key's index. Where the index differs from rows, it was last written before them, so it is the older side. Nothing shows that a row is older or lost.
+- **Repair nothing in place.** Something else of the collection is damaged too, the index is the primary key's, which leads to each row, or the index can be the side that is right. A disk that lost what one checkpoint wrote leaves several pages as they were before it. Rows that were deleted are back then, others are older or lost, and the index is all that says so. Built again from those rows, it would say so no longer. [Save the rows](#save-the-rows-of-a-damaged-collection).
 
-**An index that alone is damaged** is built again from the rows:
+**An index that the message has you create again** is built from the rows:
 
 1. [Back up the database](backup-restore.md#back-up-a-database).
 2. Read its definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
@@ -386,7 +386,9 @@ The message says one of two things:
    COMMIT MIGRATION;
    ```
 
-4. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Do it again, and between the `DROP INDEX` and the `CREATE UNIQUE INDEX` give each row a value of its own, by its primary key. When the message says that the index let rows have a value another row has, do that the first time. This finds each value that more than one row holds, once the index is dropped:
+4. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the migration ends and changes nothing. Two rows have one value then: the old index let the second in, or one of them is older or was deleted since. [Save the rows](#save-the-rows-of-a-damaged-collection), and compare the two with the backup.
+
+   If you find that both are right, do the migration again, and between the `DROP INDEX` and the `CREATE UNIQUE INDEX` give each row a value of its own, by its primary key. This finds each value that more than one row holds, once the index is dropped:
 
    ```sql
    FROM [Shop].[Lines]
