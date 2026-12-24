@@ -587,7 +587,7 @@ The sample server runs no plugin that sets values, so each answer carries none. 
 ### Details
 
 - The function is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
-- It is called before the call that sent the statement returns, or before its rows end, while the client reads the connection. So it returns quickly and never uses the connection. What it throws is dropped.
+- It is called before the call that sent the statement returns, or before its rows end, while the client reads the connection. So it returns quickly. What it throws is dropped. A statement it sends on the connection that calls it throws an `InvalidOperationException`.
 - The connections of a pool call the one of the `ConnectionOptions` its `PoolOptions` hold.
 
 ## See also
