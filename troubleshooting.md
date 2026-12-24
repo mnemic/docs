@@ -296,11 +296,11 @@ Do not resume writes merely because the storage device appears writable again.
 
 Take the database out of service, keep its files, its WAL and the server log, and restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). `VERIFY DATABASE` goes on to the end of its scan, and publishes each failure through `[Mnemic].[Health]`. Its count is evidence, not an instruction to edit the pages it names.
 
-A row with the code [`COLLECTION_PAGES_DAMAGED`](MqlReference/errors.md#collection_pages_damaged) is another case: each page is intact, and pages of one collection do not fit together. **Save the rows of that collection before you stop the server, since the database may not open again.** The row's message has the query that reads them.
+A row with the code [`COLLECTION_PAGES_DAMAGED`](MqlReference/errors.md#collection_pages_damaged) is another case: each page is intact, and pages of one collection do not fit together. [Save the rows of that collection](#save-the-rows-of-a-damaged-collection) before you stop the server, since the database may not open again. When the collection's row says that it is quarantined instead, a statement met the damage before the check did. [Resume its domain](MqlReference/health.md#alter-engine-resume) and run `VERIFY DATABASE` again.
 
 ### `VERIFY DATABASE` finds rows that only an index reaches
 
-`UnreachedRows` counts rows that an index finds and reading the whole collection does not. A query that reads the whole collection leaves them out, and so does `COUNT(*)`. The rows are in the file, and one statement brings them back. `[Mnemic].[Health]` names the collection and has the statement:
+`UnreachedRows` counts rows that an index finds and reading the whole collection does not. A query that reads the whole collection leaves them out, and so does `COUNT(*)`. The rows are in the file. `[Mnemic].[Health]` names the collection:
 
 ```sql
 FROM [Mnemic].[Health]
@@ -308,25 +308,47 @@ WHERE [Code] = 'COLLECTION_ROWS_UNREACHED'
 SELECT [Domain], [Message];
 ```
 
-**Until the rows are back, create and drop no index of the collection, change no schema of it, and do not run `RECLAIM ORPHAN PAGES`.** Each of them can lose the rows for good.
+**Create and drop no index of the collection, change no schema of it, and do not run `RECLAIM ORPHAN PAGES`.** Each of them can lose the rows for good. [Save the rows](#save-the-rows-of-a-damaged-collection) instead.
 
-1. Stop the server cleanly, back up the database's files, and start the server again.
-2. Write every row again through the primary key, with the statement the message has. It sets a field to the value it has, which gives each row a new revision and fires the collection's triggers. Every key meets its condition:
+### Save the rows of a damaged collection
+
+This is what to do whatever is damaged, unless `VERIFY DATABASE` says that an index alone is. The messages in `[Mnemic].[Health]` have the same steps. Nothing here writes to the database, so none of it loses a row that can still be read.
+
+**Repair nothing in place.** An index built again from rows that are older, lost or out of reach makes that final. So does a schema change.
+
+1. **Stop writing to the database, and do not restart it yet, since it may not open again.** An open reads each collection's pages in their order, and fails when they do not fit together.
+2. **Copy its files:** the database's file, the one that ends in `.wal`, and the directory that ends in `.wal.d` ([restore a database](backup-restore.md#restore-a-database)). The server can go on running.
+3. **Read the rows, past whatever is damaged, and save them:**
 
    ```sql
-   UPDATE [Shop].[Orders] SET ([Total]: [Total]) WHERE [Id] >= -2147483648 FORCE WRITE;
+   SET read_past_damage = 'ON';
+   FROM [Shop].[Orders];
    ```
 
-   `FORCE WRITE` matters: without it, a collection with [`SKIPUNCHANGEDUPDATES`](MqlReference/ddl.md#set-skipunchangedupdates-and-set-cachecurrentversion) writes nothing, and the statement still succeeds.
+   With [the setting](MqlReference/maintenance.md#set-show-and-reset), the query takes the rows from every page the file has for the collection, whatever the links between the pages and the indexes say, and passes over what it cannot read. The [shell](shell.md) writes them to a file:
 
-3. Reopen the database, and run `VERIFY DATABASE` again. `UnreachedRows` is `0` now, and `COUNT(*)` counts the rows.
-4. Build again what was built while the rows were missing: each index `VERIFY DATABASE` names, as the next section says, and the materialized views that read the collection, with `REFRESH MATERIALIZED VIEW`. Then [`RECLAIM ORPHAN PAGES`](MqlReference/maintenance.md#reclaim-orphan-pages) can free the pages that are left over.
+   ```sh
+   mnemic-shell \
+     -d shop \
+     --format ndjson \
+     -c "SET read_past_damage = 'ON'" \
+     -c "FROM [Shop].[Orders]" \
+     > orders.ndjson
+   ```
 
-The statement writes the current row of each key. For a temporal collection, save the rows by the primary key and restore a backup.
+   If a statement answers [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined), resume the domain that [`[Mnemic].[Health]`](MqlReference/health.md) shows, and run it again.
+
+4. **Then restore a backup, or load the saved rows into a new database.** A backup from before the damage is whole, and the saved rows have what was written since.
+
+Look at the saved rows before you use them:
+
+- A disk that lost a write has the page as it was before it. A row on it can be an older state, and a row that was deleted since can be back.
+- Of two rows with one key, the one with the higher `[Meta].[Revision]` is newer.
+- A temporal collection gives its current rows. Their earlier versions are in the backup.
 
 ### `VERIFY DATABASE` reports a damaged index
 
-`DamagedIndexes` counts the indexes that disagree with the rows of their collection. The rows are intact, and the database keeps serving. But a query that uses such an index can leave out rows or fail, and a damaged `UNIQUE` index can let a duplicate in. `[Mnemic].[Health]` names each one and says what repairs it:
+`DamagedIndexes` counts the indexes that disagree with the rows of their collection. The database keeps serving. But a query that uses such an index can leave out rows or fail, and a damaged `UNIQUE` index can let a duplicate in. `[Mnemic].[Health]` names each one and says what to do:
 
 ```sql
 FROM [Mnemic].[Health]
@@ -334,17 +356,21 @@ WHERE [Code] = 'INDEX_ENTRIES_DISAGREE'
 SELECT [Domain], [Message];
 ```
 
-If `UnreachedRows` is not `0`, [bring those rows back](#verify-database-finds-rows-that-only-an-index-reaches) first.
+The message says one of two things:
 
-**An index you created** is built again from the rows:
+- **The index alone is damaged.** The check has then found the rest of the collection sound: its pages, each row, their number and the primary key's index. No row is lost, and the steps below repair it.
+- **Repair nothing in place.** Something else of the collection is damaged too, or the index is the primary key's, which leads to each row. [Save the rows](#save-the-rows-of-a-damaged-collection).
 
-1. Read its definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
+**An index that alone is damaged** is built again from the rows:
+
+1. [Back up the database](backup-restore.md#back-up-a-database).
+2. Read its definition from [`[Mnemic].[Indexes]`](MqlReference/system-collections.md#mnemicindexes):
 
    ```sql
    FROM [Mnemic].[Indexes] WHERE [CollectionName] = '[Shop].[Lines]';
    ```
 
-2. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. `BEGIN MIGRATION` takes the database's schema level. When the number is another one, it fails with [`SCHEMA_LEVEL_MISMATCH`](MqlReference/errors.md#schema_level_mismatch) and names the right one. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
+3. Drop the index and create it again in one migration, with the same `UNIQUE`, `INCLUDE`, `WHERE` and expiry. `BEGIN MIGRATION` takes the database's schema level. When the number is another one, it fails with [`SCHEMA_LEVEL_MISMATCH`](MqlReference/errors.md#schema_level_mismatch) and names the right one. Other sessions' writes to the collection wait until the migration commits, and reads go on ([offline index statements](MqlReference/indexes.md#offline-index-statements-hold-writes)):
 
    ```sql
    BEGIN MIGRATION 1;
@@ -353,7 +379,7 @@ If `UnreachedRows` is not `0`, [bring those rows back](#verify-database-finds-ro
    COMMIT MIGRATION;
    ```
 
-3. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Find each value that more than one row holds, correct the rows by their primary key, and run the migration again:
+4. If a `CREATE UNIQUE INDEX` fails there with [`UNIQUE_VIOLATION`](MqlReference/errors.md#unique_violation), the old index let a duplicate in. The migration ends and changes nothing. Do it again, and between the `DROP INDEX` and the `CREATE UNIQUE INDEX` give each row a value of its own, by its primary key. When the message says that the index let rows have a value another row has, do that the first time. This finds each value that more than one row holds, once the index is dropped:
 
    ```sql
    FROM [Shop].[Lines]
@@ -362,27 +388,9 @@ If `UnreachedRows` is not `0`, [bring those rows back](#verify-database-finds-ro
    SELECT [Code], COUNT(*) AS [Count], MIN([Id]) AS [First], MAX([Id]) AS [Last];
    ```
 
+   On a temporal collection earlier versions of the rows hold the value too, and no update changes those. Create the index without `UNIQUE` there.
+
 An online `ALTER INDEX … INCLUDE` that completes also builds the index again from the rows. An offline `DROP INCLUDE` copies the entries of the old index, so it does not.
-
-**The index of a primary key, and the `temporal` and `revision` indexes of a temporal collection,** cannot be dropped. What repairs one depends on what is wrong with it, and the message says which it is:
-
-- **It misses rows, holds entries of no row, or its pages do not form one index.** Add a field to the collection and drop it in one migration, which builds every index of the collection again from the rows:
-
-  ```sql
-  BEGIN MIGRATION 1;
-  ALTER COLLECTION [Shop].[Lines] ADD FIELD [Rebuilt] INT32 NULLABLE;
-  ALTER COLLECTION [Shop].[Lines] DROP FIELD [Rebuilt];
-  COMMIT MIGRATION;
-  ```
-
-- **Two rows have one primary key.** Read both with a filter no index serves. Then delete by the key, which removes both, and insert the one to keep:
-
-  ```sql
-  FROM [Shop].[Lines] WHERE [Id] + 0 = 17;
-  DELETE FROM [Shop].[Lines] WHERE [Id] = 17;
-  ```
-
-  **Do not add a condition to that `DELETE` to pick one of them: it can remove the other.**
 
 Afterwards:
 
@@ -420,7 +428,7 @@ In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages n
 **If `SHRINK` ran on 1.0.0 or 1.0.1 after such a stop,** it can have cut a page in use off the file. The upgrade does not bring that page back, and `VERIFY DATABASE` reports `Healthy` without it. What you see depends on what the page held:
 
 - **Rows:** a query that reads them fails with `Page ID must be in the logical range`. After the next restart, so also after the upgrade, the database does not open. The error is usually [`DATA_CHAIN_LINK_RANGE`](MqlReference/errors.md#data_chain_link_range), or [`DATA_CHAIN_STALE_REFERENCE`](MqlReference/errors.md#data_chain_stale_reference) or [`CATALOG_PAGE_OWNERSHIP`](MqlReference/errors.md#catalog_page_ownership) once the file has grown again. Restore a backup from before that `SHRINK` ([restore a database](backup-restore.md#restore-a-database)).
-- **A part of an index:** the database opens, and every row is there. A statement that looks for some of the values through the index never ends on 1.0.0 and 1.0.1. After the upgrade it fails with [`BTREE_PAGE_PAST_END`](MqlReference/errors.md#btree_page_past_end), and `VERIFY DATABASE` finds the index. Once the file has grown again, a statement can fail with [`BTREE_PAGE_TYPE_MISMATCH`](MqlReference/errors.md#btree_page_type_mismatch) or [`BTREE_PAGE_OWNER_MISMATCH`](MqlReference/errors.md#btree_page_owner_mismatch) instead. Upgrade, then drop the index and create it again ([how](#verify-database-reports-a-damaged-index)). A primary key's index cannot be dropped, so restore a backup if the statement looks for primary keys.
+- **A part of an index:** the database opens, and every row is there. A statement that looks for some of the values through the index never ends on 1.0.0 and 1.0.1. After the upgrade it fails with [`BTREE_PAGE_PAST_END`](MqlReference/errors.md#btree_page_past_end), and `VERIFY DATABASE` finds the index. Once the file has grown again, a statement can fail with [`BTREE_PAGE_TYPE_MISMATCH`](MqlReference/errors.md#btree_page_type_mismatch) or [`BTREE_PAGE_OWNER_MISMATCH`](MqlReference/errors.md#btree_page_owner_mismatch) instead. Upgrade, run `VERIFY DATABASE`, and do what [its message says](#verify-database-reports-a-damaged-index): drop the index and create it again, or, for the primary key's, save the rows.
 
 Only such a statement shows that an index lost a part. If the database still opens after a restart, drop each index and create it again once.
 
@@ -484,7 +492,7 @@ ROLLBACK;
 - **The second** has a condition on the primary key that every row meets. `[Id] >= 0` is one where no key is negative.
 - **The transaction** makes both count the same rows, whatever other sessions write meanwhile.
 
-If the second number is higher, upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)), which backs up the database's files, and open the database. `VERIFY DATABASE` then finds the same rows in every collection at once: it answers `Corrupt` with the number of them in `UnreachedRows`. Bring them back as [`VERIFY DATABASE` finds rows that only an index reaches](#verify-database-finds-rows-that-only-an-index-reaches) says. The two counts are equal then.
+If the second number is higher, upgrade the server first ([upgrade](upgrade.md#upgrade-the-server)), which backs up the database's files, and open the database. `VERIFY DATABASE` then finds the same rows in every collection at once: it answers `Corrupt` with the number of them in `UnreachedRows`. [Save the rows](#save-the-rows-of-a-damaged-collection) and load them into a new database: the read there finds every one of them.
 
 ### A healthy database stops with `DOC_SPILL_CORRUPT` on 1.0.0 or 1.0.1
 

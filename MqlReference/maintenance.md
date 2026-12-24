@@ -392,20 +392,23 @@ Returns:
 |---|---|---|
 | `Status` | `STRING` | `Healthy` when it checked everything and found no damage. `Corrupt` when it found damage. `Incomplete` when it found none and `NotCompared` names what it could not check. |
 | `PagesChecked` | `INT64` | The distinct pages it checked, including damaged ones. |
-| `CorruptionCount` | `INT64` | The damaged pages it found, and the collections whose pages do not fit together. |
+| `CorruptionCount` | `INT64` | The damaged pages it found, and the collections whose pages do not fit together or whose number of rows is wrong. |
 | `StartedAtUtc`, `CompletedAtUtc` | `DATETIME` | When it started and finished, in UTC. |
 | `ElapsedMicroseconds` | `INT64` | How long it took, in microseconds. |
 | `IndexesChecked` | `INT64` | The indexes it compared with the rows of their collections, including those of primary keys. |
 | `DamagedIndexes` | `INT64` | The indexes that disagree with the rows. |
-| `UnreachedRows` | `INT64` | The rows an index finds and reading the whole collection does not. |
-| `NotCompared` | `STRING NULLABLE` | Each collection whose indexes it could not compare and each index that is out of use, with the reason and what to do. `NULL` when there is none. |
+| `UnreachedRows` | `INT64` | The rows that are there and that reading the whole collection does not come to. |
+| `NotCompared` | `STRING NULLABLE` | What it could not check, with the reason and what to do: a collection, its number of rows, an index that is out of use, a vector index. `NULL` when there is none. |
 
 ### Rules
 
 - It checks each page's checksum and what its header says of the page: its identity, its owner, its item count, its free space and the pages it continues on.
-- When every page is intact, it compares each index with the rows. An index is damaged when it misses the entry of a row, holds an entry no row has, or holds two rows under one key of a primary key or a `UNIQUE` index. It is damaged too when its pages do not form one index, so a query can pass over a part of it.
-- The database keeps serving. [`[Mnemic].[Health]`](health.md#mnemichealth) names each damaged index, with the statements that repair it ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)). A later run that finds the index right clears its row.
-- When `UnreachedRows` is not `0`, an index finds rows that reading the whole collection does not. Bring them back before anything else, with the statement `[Mnemic].[Health]` has for them ([rows that only an index finds](../troubleshooting.md#verify-database-finds-rows-that-only-an-index-reaches)).
+- When every page is intact, it reads each row whole, counts the rows, and compares each index with them. An index is damaged when it misses the entry of a row, holds an entry no row has, or holds two rows under one key of a primary key or a `UNIQUE` index. It is damaged too when its pages do not form one index, so a query can pass over a part of it.
+- The database keeps serving. [`[Mnemic].[Health]`](health.md#mnemichealth) says what it found and what to do. A collection that is quarantined has that fault there instead: [resume its domain](health.md#alter-engine-resume), and run the statement again. An index that alone is damaged is dropped and created again ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)). For anything else, repair nothing in place and [save the rows](../troubleshooting.md#save-the-rows-of-a-damaged-collection). A later run that finds the index right clears its row.
+- When `UnreachedRows` is not `0`, there are rows that reading the whole collection does not come to ([rows that only an index finds](../troubleshooting.md#verify-database-finds-rows-that-only-an-index-reaches)).
+- `COUNT(*)` without a condition answers with a number the database keeps. When the rows are another number, `[Mnemic].[Health]` has [`COLLECTION_ROW_COUNT_WRONG`](errors.md#collection_row_count_wrong). While other sessions keep writing a large collection, its rows cannot be counted, and `NotCompared` says so.
+- It checks the pages, rows and indexes of what a plugin derives from other collections, such as a vector index, and cannot tell whether that agrees with them. So a database with a vector index is `Incomplete` at best, and `NotCompared` says why.
+- It cannot see that a disk lost a write when the page is intact as it was before and only fields without an index differ.
 - It reports only what it saw while nothing of the collection changed, so writes, index builds, `DEFRAGMENT` and `SHRINK` beside it are never taken for damage.
 - An index that was damaged when the database opened is out of use while the database builds it again in the background. An open transaction or migration of the collection delays that until it has ended. Queries read the rows meanwhile, and nothing keeps the values of a `UNIQUE` index unique. The statement answers `Incomplete` and names the index in `NotCompared`. Run it again later. If the index is still named after a restart, drop it and create it again in a migration.
 - A collection that another session's open migration has changed cannot be compared. The statement waits as long as a query does for such a migration to end, once for all collections. After that it answers `Incomplete` and names the collection in `NotCompared`. Commit or abort the migration, and run the statement again.
@@ -770,6 +773,7 @@ The connection keeps the setting until it closes, sets it again or resets it, an
 
 | Parameter | Values | What it does |
 |---|---|---|
+| `read_past_damage` | `'ON'` or `'OFF'` | With `'ON'`, a query of a collection returns every row that can still be read, from every page the file has for the collection, and passes over what it cannot read, where it would fail otherwise. It uses no index. It is for [saving the rows of a damaged collection](../troubleshooting.md#save-the-rows-of-a-damaged-collection): a row can be older than it should be, or deleted. When other sessions write the collection meanwhile, it ends with [`READ_PAST_DAMAGE_WRITES`](errors.md#read_past_damage_writes). A collection in a `JOIN` or a subquery is read as always. |
 | `slow_query_threshold` | A duration such as `'500ms'`, `'30s'` or `'2m'`, a whole number of seconds, or `NONE` | Records every statement of this connection that runs longer than the threshold as a slow query ([slow queries](health.md#alter-engine-set-slowquery)). `0` records every statement, `NONE` records none, and `DEFAULT` goes back to the database's default. |
 
 After `DEFAULT`, the setting is the database's default again. On the standalone server that default records no statement until [`ALTER ENGINE SET SLOWQUERY`](health.md#alter-engine-set-slowquery) sets a threshold:
@@ -785,6 +789,7 @@ Returns:
 
 | Name | Value | Source | Description |
 |---|---|---|---|
+| 'read_past_damage' | 'OFF' | 'engine-default' | 'Whether a query of a damaged collection returns every row that can still be read, from every page the file has for the collection, instead of failing at what it cannot read. ON or OFF.' |
 | 'slow_query_threshold' | 'NONE' | 'engine-default' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
 
 `RESET <parameter>` does what `SET <parameter> = DEFAULT` does, and `RESET ALL` does it for every setting the connection changed. Both go back to the value the connection gave when it opened, if it gave one:
