@@ -245,6 +245,10 @@ Plugin environment (the directory, the plugins it must have, then each variable 
   MNEMIC_REQUIRED_PLUGINS    Plugin ids the server refuses to start without (comma-separated)
   MNEMIC_STUDIO              on or off: whether the server serves Studio (default: on)
   MNEMIC_STUDIO_URLS         Studio's listener URLs, separated by ; (default: port 5152)
+  MNEMIC_VAMANA_BUILD_MEMORY_BYTES
+                             Bytes vector index builds share (default: 0, a quarter of the memory)
+  MNEMIC_VAMANA_BUILD_THREADS
+                             Vector indexes built at once (default: 0, a quarter of the cores)
   MNEMIC_VAMANA_PAGE_CACHE_BYTES
                              Vamana page cache of each database in bytes (default: 0, automatic)
 ```
@@ -445,6 +449,8 @@ The deadline and the change-set limit apply only to a database a plugin takes pa
 | `MNEMIC_STUDIO` | `on` | `off` makes the Studio plugin serve no Studio, while the server keeps its other plugins. Any other value than `on` or `off` fails startup with exit code `2`. |
 | `MNEMIC_STUDIO_URLS` | `https://<listen address>:5152`, or `http://127.0.0.1:5152` beside `MNEMIC_TLS=off` | Studio's listener URLs, separated by `;`. A URL may serve plain HTTP only on loopback, and HTTPS only while the server has a certificate to present ([Studio](studio.md)). |
 | `MNEMIC_VAMANA_PAGE_CACHE_BYTES` | `0`, the plugin's default | A non-negative 64-bit byte count of decoded adjacency pages the Vamana vector-index plugin caches for each database ([vector-index cache](#vector-index-cache)). The plugin reads it when the server loads it, and another value fails startup with exit code `2`. |
+| `MNEMIC_VAMANA_BUILD_THREADS` | `0`, a quarter of the cores and at least one | How many vector indexes the server builds at once in the background, over all its databases, each on one core ([vector-index builds](#vector-index-builds)). It is a non-negative 32-bit integer, and another value fails startup with exit code `2`. |
+| `MNEMIC_VAMANA_BUILD_MEMORY_BYTES` | `0`, a quarter of the memory and at least 256 MiB | A non-negative 64-bit byte count: how much memory those builds may need together. Another value fails startup with exit code `2`. |
 | `LOG_LEVEL` | `Information` | Lowest level written to the [log](#standalone-server-log): `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical` or `None`. |
 | `MNEMIC_LOG_FORMAT` | `text` | `json` writes each log row as one JSON object on one line ([JSON rows](#json-rows)). Any value other than `text` or `json`, in any case, fails startup with exit code `2`. |
 | `MNEMIC_LOG_FILE_MAX_BYTES` | `16777216` (16 MiB) | Size in bytes a log file is rolled at. `0` keeps no log file. |
@@ -676,6 +682,15 @@ The default, `0`, takes:
 - an eighth of the database's own buffer pool, `MNEMIC_BUFFER_POOL_BYTES / 8`, and at least 4 MiB.
 
 An approximate search whose distinct page working set could exceed the cache declines to the exact path. The server's `/metrics` shows how often searches miss the cache as `mnemic_vector_ann_page_reads_total` and `mnemic_vector_ann_page_cache_hits_total` ([health and metrics](operations.md#health-and-metrics)).
+
+### Vector-index builds
+
+The Vamana vector-index plugin builds an index's graph in the background, on one core. The builds of all databases of the server share two bounds:
+
+- [`MNEMIC_VAMANA_BUILD_THREADS`](#data-directory-plugins-and-log): how many run at once;
+- [`MNEMIC_VAMANA_BUILD_MEMORY_BYTES`](#data-directory-plugins-and-log): how much memory they may need together, by an estimate the plugin makes before each.
+
+A build that finds no room waits, and the smallest goes first. A build that needs more memory than the bound by itself still runs, alone.
 
 ## See also
 
