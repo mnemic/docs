@@ -35,7 +35,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[Indexes]`](#mnemicindexes) | Each index of each collection. |
 | [`[Mnemic].[IndexesOutOfUse]`](#mnemicindexesoutofuse) | The indexes that queries do not read, with why and what to do. |
 | [`[Mnemic].[IndexBuilds]`](#mnemicindexbuilds) | The online index builds running. |
-| [`[Mnemic].[IndexBuildStates]`](#mnemicindexbuildstates) | The online index builds running, as plugins see them: staged or whole, their phase and their runs. |
+| [`[Mnemic].[IndexBuildStates]`](#mnemicindexbuildstates) | The online index builds running, as plugins see them, and the builds of plugins' own indexes: their phase and their runs. |
 | [`[Mnemic].[StagedIndexBuilds]`](#mnemicstagedindexbuilds) | The [staged index builds](indexes.md#staged-builds) between their first and last commit, a real collection. |
 | [`[Mnemic].[Constraints]`](#mnemicconstraints) | Each primary key, `CHECK`, unique and foreign-key constraint. |
 | [`[Mnemic].[ForeignKeys]`](#mnemicforeignkeys) | Each foreign key. |
@@ -203,13 +203,15 @@ One row for each online `CREATE INDEX` or `ALTER INDEX` build that is running ([
 
 ### `[Mnemic].[IndexBuildStates]`
 
-One row for each online index build that is running, staged or whole, and for each defective record of a staged build, as a plugin reads them through `IPluginContext.IndexBuilds`. A user without `UserAdmin` gets the columns with no rows.
+One row for each online index build that is running, staged or whole, and for each defective record of a staged build, as a plugin reads them through `IPluginContext.IndexBuilds`. A plugin that keeps indexes of a kind of its own can show the builds it runs here too. A user without `UserAdmin` gets the columns with no rows.
 
 | Column | Type | Meaning |
 |---|---|---|
 | `BuildId` | `GUID` | The build's id, as in `[Mnemic].[IndexBuilds]`. |
 | `CollectionName`, `IndexName` | `STRING` | The collection's name now, and the index being built. The collection's name is empty for a `Defective` record whose collection the database does not hold. |
-| `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change. |
+| `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change, `Plugin` for an index of a plugin's own kind. |
+| `PluginId`, `PluginIndexKind` | `GUID`, `STRING` (nullable) | For `Plugin`, the plugin that keeps the index and its own name for the kind. `NULL` otherwise. |
+| `Rebuilds` | `BOOL` | True when the collection has the index already and the build makes it again, false for an index that takes effect once the build ends. |
 | `Staged` | `BOOL` | True for a staged build, false for one built whole. |
 | `Publisher` | `STRING` | `Local` when this database publishes or abandons the build. `Applied` when it applies the step that ends it from another database: one that began the build, or that takes writes while this one does not. |
 | `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is built and waits to publish), `Publishing`, `Failed` or `Defective`. |
@@ -225,6 +227,8 @@ A build that is `Ready` stays so while its collection is written, with two excep
 - A unique index built by a database that applies another one's writes fails when such a write meets another row's key in it.
 
 A `Defective` row is a record of a staged build that the database could not continue when it opened, which only a defect or a damaged file leaves. Nothing runs for it, and the log says what is wrong with it. A statement that changes the collection's definition fails with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress) while the row is there. [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) with its `BuildId` clears it, and the index can be built again.
+
+A `Plugin` row that is not `Staged` is a build its plugin runs by itself. `CANCEL INDEX BUILD` refuses its `BuildId` with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
 
 ### `[Mnemic].[Constraints]`
 
