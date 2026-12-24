@@ -125,6 +125,7 @@ It prints:
 - It waits a random time below a ceiling that starts at its initial delay, 20 milliseconds by default, and doubles after each attempt up to its maximum, 1 second.
 - An interrupt of the waiting thread ends the wait with a `CancelledException` ([cancellation](cancellation.md)).
 - An attempt after an error of a retryable class runs on the same connection, its session going on as it was.
+- The function may end the transaction itself, with a `COMMIT` or `ROLLBACK` statement. `runTransaction` then sends no `COMMIT` of its own and never runs the function again, whatever fails after it, and returns or throws what the function did. The `Transaction` a function gets refuses `commit()` and `rollback()` with an `IllegalStateException`.
 
 ### Which statement decides
 
@@ -283,6 +284,8 @@ At the first failure the statements not sent yet are withdrawn, those sent are c
 A `TransactionOutcomeUnknownException` says that a commit may have committed: running the work again may apply it twice. It is a `ServerException` with the class and the code the server answered, so code that decides by the code goes on doing so. Its `transactionId()` names the transaction. The client throws it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with `RequestOptions`' `reportCommitOutcome()`. A batch throws it in place of its `BatchException`, which says that nothing committed. `runTransaction` never runs its work again after one, and `isRetryable()` says no.
 
 A `COMMIT` written whose answer never came, as when the connection ended, throws a `ConnectionException` whose `outcome()` is `UNKNOWN`. Build the `ConnectionOptions` with `reportUnknownCommitOutcomes(true)`, and it throws a `TransactionOutcomeUnknownException` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its cause the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+A batch throws that exception too, never a `BatchException`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
 
 With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
 

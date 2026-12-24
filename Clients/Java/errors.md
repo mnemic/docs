@@ -89,7 +89,7 @@ Every exception the client throws for a database reason is one of these, each wi
 | `CancelledException` | A statement was cancelled by a `CancelHandle`, an interrupt or closing its rows ([cancellation](cancellation.md)). | `serverError()`, the server's `Cancellation` error when it answered with one.<br>`sessionState()`. |
 | `RequestTimeoutException`, a `CancelledException` | A statement's or a batch's own timeout passed. | Those of `CancelledException`. |
 | `PoolExhaustedException` | An acquire found every connection of the pool leased for its whole acquire timeout ([the pool](pooling.md#sizing-and-waiting)). | `maxSize()`, the pool's size.<br>`waited()`, how long it waited. |
-| `BatchException` | A statement of a batch failed, and nothing of the batch committed ([batches](transactions.md#batches)). | `index()`, the statement's.<br>`outcomes()`, the answers before it.<br>`failure()`, the failure, also its cause. |
+| `BatchException` | A statement of a batch failed, or its `COMMIT` was refused, and nothing of the batch committed ([batches](transactions.md#batches)). | `index()`, the statement's.<br>`outcomes()`, the answers before it.<br>`failure()`, the failure, also its cause. |
 
 The client refuses some calls before anything is sent:
 
