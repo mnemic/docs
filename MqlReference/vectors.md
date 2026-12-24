@@ -275,10 +275,22 @@ CREATE VECTOR INDEX [in_migration] ON [Shop].[Products] ([Embedding]) USING VAMA
 ### Memory and recovery
 
 - The index's compact directory of points stays in memory, and its graph's checksummed pages are read through a page cache that every vector index of the database shares, by default an eighth of the buffer pool's capacity and at least 4 MiB, or 32 MiB with an automatic pool. The standalone server takes the budget from `MNEMIC_VAMANA_PAGE_CACHE_BYTES` ([vector-index cache](../configuration.md#vector-index-cache)).
-- A commit appends durable changes and updates an overlay in memory, which searches read beside the index's base. The plugin rebuilds the base in the background once the overlay holds a sixteenth of the base's points, at most half of what the index's 64 MiB overlay budget holds and at least 1,024 changes, and a commit that would grow the overlay to twice that rebuilds it at once.
-- A clean reopen loads the directory, replays the overlay's changes, and starts a rebuild already due. After an unclean shutdown, or an open that rebuilds the derived indexes because the server's case mappings belong to another Unicode version than the database's ([string case-sensitivity](queries.md#string-case-sensitivity)), the first vector query rebuilds the index from the stored rows before it is used again.
-- A damaged or incomplete directory, page or change log recovers, or leaves exact search available. When the plugin's change capture passes its safety bound, or keeping the index up to date fails after a row committed, the database is quarantined with [`PLUGIN_RECOVERY_REQUIRED`](errors.md#engine-faults), and the reopen rebuilds the index from the stored rows.
-- A background rebuild that fails before it publishes leaves the overlay and its durable changes in charge, reports the degraded fault `VAMANA_CONSOLIDATION_DEFERRED` ([engine faults](errors.md#engine-faults)), and runs again when the next commit leaves the overlay due.
+- A commit appends durable changes and updates an overlay in memory, which searches read beside the index's base. The plugin rebuilds the base in the background once the overlay holds a sixteenth of the base's points, at most half of what the index's 64 MiB overlay budget holds and at least 1,024 changes.
+- No commit, search, start or stop waits for a rebuild. An index that misses rows is out of service until the background rebuild has caught up with the commits made meanwhile, and `NEAREST APPROXIMATE` answers exactly until then, which reads the whole collection.
+- Three things take an index out of service: a commit that would grow the overlay to twice the size that starts a rebuild, a transaction that changes more than 65,536 rows, and a change that could not be carried over to the index.
+- A clean reopen loads the directory, replays the overlay's changes, and starts a rebuild already due. After an unclean shutdown the server rebuilds the index from the stored rows as it starts, without waiting for a query. It does so as well after an open that rebuilds the derived indexes because the server's case mappings belong to another Unicode version than the database's ([string case-sensitivity](queries.md#string-case-sensitivity)).
+- One index holds up to 512 MiB of vectors, counting 96 bytes and the key for each. A collection that outgrows that loses the index's service and nothing else: the fault [`VAMANA_BUILD_FAILED`](errors.md#vamana_build_failed) says so, and the rebuild succeeds again once enough rows are gone.
+- A build runs on one core. The table below shows what the default options took on an Apple M5: the processor time, and the memory on top of what the server held before. Wider vectors, a larger `MAX_DEGREE` and a larger `BUILD_LIST` take more of both.
+- A rebuild that fails is tried again after a second, and after twice as long each further time, up to an hour. Until it succeeds, [`[Mnemic].[Health]`](health.md) shows the database as `Degraded`, with [`VAMANA_CONSOLIDATION_DEFERRED`](errors.md#vamana_consolidation_deferred) while the index still answers and `VAMANA_BUILD_FAILED` while it does not.
+- Commits that change rows faster than a rebuild can follow keep the index out of service for as long as they do. After ten minutes the fault [`VAMANA_BUILD_OUTRUN`](errors.md#vamana_build_outrun) says so. They are never slowed down.
+- A damaged or incomplete directory, page or change log is rebuilt from the stored rows. The database is quarantined with [`PLUGIN_RECOVERY_REQUIRED`](errors.md#engine-faults) in two cases only: the server ran out of memory while it carried a commit over to the index, or the outcome of a change of the index's definition could not be read back. The reopen rebuilds the index.
+
+| Vectors | Dimensions | Processor time | Memory |
+|---|---|---|---|
+| 10,000 | 64 | 4 s | 33 MiB |
+| 10,000 | 768 | 27 s | 122 MiB |
+| 100,000 | 64 | 53 s | 219 MiB |
+| 100,000 | 768 | 390 s | 739 MiB |
 
 <a id="syntax-vector-defaults"></a>
 

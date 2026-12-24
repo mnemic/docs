@@ -149,7 +149,7 @@ ALTER ENGINE RESUME 'EngineWide';
 | [`REBUILD_REPEATED_FAILURE`](errors.md#rebuild_repeated_failure) | Repeated rebuilds of an index failed. |
 | [`WAL_WRITE_FAILED`](errors.md#wal_write_failed) | A write to the WAL left its end uncertain, so the WAL takes no more writes. |
 | [`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed) | A WAL flush, or the apply of committed pages, could not prove it finished, so the WAL must be replayed at the next open. |
-| [`PLUGIN_RECOVERY_REQUIRED`](errors.md#plugin_recovery_required) | A plugin's derived state, such as a vector index, cannot prove that it covers every commit. The next open rebuilds it from its source. |
+| [`PLUGIN_RECOVERY_REQUIRED`](errors.md#plugin_recovery_required) | A plugin's derived state, such as a vector index after the server ran out of memory, cannot prove that it covers every commit. The next open rebuilds it from its source. |
 | [`COMMIT_OUTCOME_UNKNOWN`](errors.md#commit_outcome_unknown) | A server plugin that takes part in each commit may disagree with the database on whether a commit happened, so commits are halted until the database reopens and its recovery decides it. Reads go on. |
 | [`COMMIT_PARTICIPANT_CONTRACT`](errors.md#commit_participant_contract) | A statement succeeded after a commit of its was written, but the statement never reached the server plugin that takes part in each commit, so the plugin may lack a change the database holds. Commits are halted until the database reopens. Reads go on. |
 | [`AUDIT_ANCHOR_FAILSTOP`](errors.md#audit_anchor_failstop) | A change of the external audit anchor did not reach both of its records, so the audit trail may have forked. The reconciliation of the server's next start settles it. |
