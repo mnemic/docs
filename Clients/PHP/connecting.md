@@ -374,7 +374,7 @@ A user name and a password are sent as they are given, including any white space
 
 A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). Give them as `ConnectionOptions`' `sessionParameters`, each a `SessionParameter` with a name and a value:
 
-```php title="parameters.php"
+```php title="session-parameters.php"
 <?php
 
 declare(strict_types=1);
@@ -396,7 +396,7 @@ $shop->close();
 ```
 
 ```shell
-php parameters.php
+php session-parameters.php
 ```
 
 It prints:
