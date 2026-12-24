@@ -57,7 +57,7 @@ CREATE DATABASE [shop];
 | [`DATABASE_DROP_IN_PROGRESS`](errors.md#database_drop_in_progress) | A drop of the same name has not finished: `Database 'reports' is being dropped. Retry once the drop has completed.` Also a create of the name the server cannot settle until it starts again or reopens its own database. The class is `Transient`. | Retry once the drop has finished, or after the server restarted or reopened its own database. |
 | [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) | The caller is not `sa`. | Run it as `sa`. |
 
-A server plugin that keeps state for each database records it in the same step as the create, and may refuse the create, as one that enforces a quota of databases does. When a plugin refuses or fails there, the create fails with that plugin's error, with its class and code, and creates nothing, a connection that would have created its database included.
+A server plugin that keeps state for each database records it in the same step as the create, and may refuse the create, as one that enforces a quota of databases does. When a plugin refuses or fails there, the create fails with that plugin's error, with its class and code, and creates nothing. A connection that would have created its database fails the same way.
 
 ## DROP DATABASE
 

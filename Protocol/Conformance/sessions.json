@@ -7047,6 +7047,9 @@
       "about": "A SessionEnded on a session whose Connect did not ask for it faults the connection, and the request awaiting its answer has an unknown outcome.",
       "section": "push.md#sessionended",
       "kind": "client",
+      "requires": [
+        "SessionEnded"
+      ],
       "varies": [],
       "steps": [
         {
@@ -7488,6 +7491,97 @@
               "sessionState": 0,
               "statementOutcome": false,
               "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "cancelled",
+            "sessionState": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a drain answers a cancelled statement",
+      "about": "A statement the client cancelled that is answered with STATEMENT_DRAINED, since a drain of the database's statements stopped it as the cancel arrived, is reported as cancelled: it stopped without an outcome, and a caller who asked to stop is not told to retry.",
+      "section": "requests.md#cancellation",
+      "kind": "client",
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 98,
+            "payload": "02000000",
+            "frame": "050000006202000000",
+            "fields": {
+              "targetRequestId": 2
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "0200000000430041206d6967726174696f6e207374617274656420616e642073746f70706564207468652073746174656d656e742e205265747279207468652073746174656d656e742e011153544154454d454e545f445241494e4544",
+            "frame": "5e000000810200000000430041206d6967726174696f6e207374617274656420616e642073746f70706564207468652073746174656d656e742e205265747279207468652073746174656d656e742e011153544154454d454e545f445241494e4544",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "message": "A migration started and stopped the statement. Retry the statement.",
+              "errorClass": 1,
+              "code": "STATEMENT_DRAINED"
             }
           }
         },
@@ -7954,6 +8048,79 @@
             "sessionState": 0,
             "errorClass": 0,
             "code": "UNKNOWN_OPCODE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Connect asking for features on a server of 1.0",
+      "about": "A Connect asking for features, refused with MALFORMED_REQUEST by a server of 1.0, which reads no features, reaches no outcome: the client sends the Connect again without them on the same connection, with a new request identifier, whose Connect-Ok is the outcome.",
+      "section": "connection.md#features",
+      "kind": "client",
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726401000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 1
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "010000000037004d616c666f726d656420436f6e6e6563743a20756e6578706563746564206279746573206166746572207468652070617373776f72642e00114d414c464f524d45445f52455155455354",
+            "frame": "5200000081010000000037004d616c666f726d656420436f6e6e6563743a20756e6578706563746564206279746573206166746572207468652070617373776f72642e00114d414c464f524d45445f52455155455354",
+            "fields": {
+              "requestId": 1,
+              "sessionState": 0,
+              "message": "Malformed Connect: unexpected bytes after the password.",
+              "errorClass": 0,
+              "code": "MALFORMED_REQUEST"
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060020000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 2,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "020000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080020000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 2,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
           }
         }
       ]
@@ -10064,6 +10231,9 @@
       "about": "A StatementAnnotations on a session whose Connect did not ask for it faults the connection, and the request awaiting its answer has an unknown outcome.",
       "section": "requests.md#answers",
       "kind": "client",
+      "requires": [
+        "StatementAnnotations"
+      ],
       "varies": [],
       "steps": [
         {

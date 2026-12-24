@@ -14,7 +14,7 @@ The conformance kit is a set of files a client in any language tests itself agai
 
 ## Features a client asks for
 
-A client reads some frames and codes only once it asks for a [feature](connection.md#features) in its `Connect`. An entry that a client passes only when it asks for such a feature names it in `requires`: an array of the feature's names in the features table, such as `["SessionEnded"]`. The entries of `frames.json`, both `frames` and `malformed`, and the scenarios of `sessions.json` carry it. A client skips every entry whose `requires` names a feature it does not ask for, a name it does not know among them, and passes the kit by the rest. An entry without `requires` needs no feature. A scenario that only shows a client faulting on a frame it did not ask for needs none either, since a client that does not know the frame faults on it all the same.
+A client reads some frames and codes only once it asks for a [feature](connection.md#features) in its `Connect`. An entry that a client passes only when it asks for such a feature names it in `requires`: an array of the feature's names in the features table, such as `["SessionEnded"]`. The entries of `frames.json`, both `frames` and `malformed`, and the scenarios of `sessions.json` carry it. A client skips every entry whose `requires` names a feature it does not ask for, a name it does not know among them, and passes the kit by the rest. An entry without `requires` needs no feature. A scenario that shows a client faulting on a frame it did not ask for names the frame's feature too: a client that does not know the frame faults on it by the rule `opcode`, and one that knows it by the rule `body`, which the scenario expects.
 
 So a release that adds a feature adds its entries without failing a client that does not ask for it yet, and a client that adds the feature declares it and replays them. The entries of `StatementDrained`, which the kit held before `requires`, name no feature.
 
@@ -150,7 +150,7 @@ The file holds `setup`, what the reference server was given before each server s
 | `about` | What the scenario shows, in one sentence. |
 | `section` | The protocol page section the scenario exercises, as `page.md#anchor`. |
 | `kind` | `server`: the frames a client sends and the frames the reference server answered them with. `client`: server frames the kit scripts, sequences a correct server never writes among them, and what a client must do with them. |
-| `requires` | Present on a scenario a client replays only once it asks for a feature, which a `Connect` of the scenario asks for: the features it needs ([features a client asks for](#features-a-client-asks-for)). |
+| `requires` | Present on a scenario a client replays only once it asks for a feature, which a `Connect` of the scenario asks for or a frame it receives belongs to: the features it needs ([features a client asks for](#features-a-client-asks-for)). |
 | `gate` | Present on a server scenario whose timing the reference server was held for, such as a statement held running until a cancel reached it, or in which a server plugin acted, as one that ends a session. It says what was held or what the plugin did. |
 | `varies` | Where the scenario holds a value a server chooses ([values a server chooses](#values-a-server-chooses)). |
 | `steps` | The steps, in order. |

@@ -306,6 +306,7 @@ A client that cancelled a request must read the request's answer to its terminal
 | ResultEnd with `statementOutcome` `1` | The rows and the ResultEnd as the statement's result. |
 | ResultEnd with `statementOutcome` `0` | Cancellation. It discards the rows. |
 | Error with class `Cancellation` | Cancellation. |
+| Error with [`Transient / STATEMENT_DRAINED`](../MqlReference/errors.md#statement_drained) or [`Transient / CATALOG_PUBLICATION_RETRY`](../MqlReference/errors.md#catalog_publication_retry) | Cancellation. The database stopped the statement as the client cancelled it, so it did nothing, and a caller who asked to stop is not told to retry. |
 | Error with any other class | That error. |
 
 A client that stops waiting for the terminal frame, or that could not deliver its CancelRequest, cannot know what the statement did or what the session holds, and must close the connection. It must not reuse the request's identifier in any case. The .NET client waits 5 seconds. A client cannot cancel a Connect or a ResetSession: one that stops waiting for either must close the connection. Statement timeouts end a statement the way a cancel does, with a `Cancellation`-class Error ([statement timeouts](../MqlReference/cancellation.md)).

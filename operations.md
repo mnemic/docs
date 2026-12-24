@@ -256,15 +256,15 @@ The diagnostics listener serves plain HTTP on port `5151`, or the port `MNEMIC_D
 |---|---|
 | `/health/live` | HTTP `200` while the server process runs. |
 | `/health/ready` | HTTP `200` when the server accepts connections, is not stopping, its own database is not quarantined and no plugin health check that counts toward readiness is unhealthy, and HTTP `503` otherwise. A user database's quarantine affects that database alone: read it from that database's `[Mnemic].[Health]` ([health](MqlReference/health.md)). |
-| `/health` | The server's health, as `{"status":"healthy","ready":true,"acceptsWrites":true,"checks":[…]}`: HTTP `200` while it is `healthy` or `degraded`, and HTTP `503` when it is `unhealthy`, which is exactly when it is not ready. Each check reads `{"name":"server","status":"healthy","contributesToReadiness":true,"reasons":[]}`, the server's own check first and then those its plugins registered; a check that has a say in where writes go also carries `acceptsWrites`. `reasons` holds codes such as `NOT_REPORTED`; the server's log holds the messages. |
+| `/health` | The server's health, as `{"status":"healthy","ready":true,"acceptsWrites":true,"checks":[…]}`: HTTP `200` while it is `healthy` or `degraded`, and HTTP `503` when it is `unhealthy`, which is exactly when it is not ready. Each check reads `{"name":"server","status":"healthy","contributesToReadiness":true,"reasons":[]}`, the server's own check first and then those its plugins registered. A check that has a say in where writes go also carries `acceptsWrites`. `reasons` holds codes such as `NOT_REPORTED`, and the server's log holds the messages. |
 | `/health/{name}` | One check, as a check reads in `/health`: HTTP `200` while it is `healthy` or `degraded`, and HTTP `503` when it is `unhealthy`. `/health/server` is the server's own check. HTTP `404` for a name no check has. |
-| `/health/writable` | `{"acceptsWrites":true}` with HTTP `200` when the server is ready, its own database's role is writable and every check that has a say in where writes go says yes; `{"acceptsWrites":false}` with HTTP `503` otherwise. Route writes by it. |
+| `/health/writable` | `{"acceptsWrites":true}` with HTTP `200` when the server is ready, its own database's role is writable and every check that has a say in where writes go says yes. Otherwise `{"acceptsWrites":false}` with HTTP `503`. Route writes by it. |
 | `/metrics` | Prometheus text metrics of the server and its plugins, without database, user, statement or path labels, and the meters a plugin exports, with the labels it declares. `mnemic_server_health` (`0` healthy, `1` degraded, `2` unhealthy), `mnemic_server_accepts_writes` and `mnemic_server_health_check{check="<name>"}` follow the health endpoints, and `mnemic_server_metric_series_dropped_total` counts the measurements of exported meters left out. HTTP `503` while four scrapes are already being served. |
 | `/tls` | The client port's certificate, as `{"fingerprint":"<64 hex digits>","notAfter":"<UTC instant>","port":5150}`, which `mnemic-shell` connects by. Under `MNEMIC_TLS_CLIENT_CERTIFICATES=require` a `clientCertificate` member follows them, the path of the file that holds the client certificate the server issued at its start for clients on its own host ([mutual TLS](security.md#mutual-tls)). HTTP `404` when TLS is off. |
 
 The image's health check runs `dotnet Mnemic.Server.dll --check-ready`, which asks `/health/ready` and exits with `0` when the server is ready, reading `MNEMIC_DIAGNOSTICS_ADDRESS` and `MNEMIC_DIAGNOSTICS_PORT` as the server does. Authenticated statements read more: `[Mnemic].[Health]`, `[Mnemic].[Capabilities]`, the active queries and sessions, the archive and the statement statistics ([system collections](MqlReference/system-collections.md)).
 
-The listener binds `127.0.0.1` inside the container unless `MNEMIC_DIAGNOSTICS_ADDRESS` names another address. It has no TLS and no authentication, and serves no database content: only the process's state, its health checks' names and codes, the certificate's public fingerprint and, under `require`, the path of the issued client certificate's file, which only the server's user can read. The health check reaches a listener on `0.0.0.0` or `::` through loopback, so it needs no change.
+The listener binds `127.0.0.1` inside the container unless `MNEMIC_DIAGNOSTICS_ADDRESS` names another address. It has no TLS and no authentication, and serves no database content. It shows the process's state, its health checks' names and codes and the certificate's public fingerprint. Under `require` it also shows the path of the issued client certificate's file, which only the server's user can read. The health check reaches a listener on `0.0.0.0` or `::` through loopback, so it needs no change.
 
 ### Read the server's health
 
@@ -276,7 +276,11 @@ The server writes a row to its log each time a check's status or codes change, w
 
 When a plugin exports a meter, the server writes a row to its log at the start with the meter's name, the labels it publishes and the most series one of its instruments publishes. Past that bound, a counter's further label sets add up in one series labelled `otel_metric_overflow="true"`.
 
-A series a plugin exports stays on the endpoint with its last value while the server runs, even after the plugin stops measuring it. A plugin can ask the server to forget instead, for a meter, the series it no longer reports among the values the server reads from it at each scrape, such as one for each remote endpoint or certificate the plugin follows; the meter's row at the start then ends with `forgetting the label sets its observable instruments stop reporting`. Such a series leaves the endpoint at the next scrape, so Prometheus marks it stale and an alert on it resolves, and it no longer counts toward the bound. When one of a meter's readings starts failing, the server writes a warning row with the meter's name. Until none of that meter's readings fails, the series a failing reading does not report keep their last values and the server forgets none of the meter's series, while it forgets those of other meters as before. Past the bound, the `otel_metric_overflow="true"` series of such a counter adds up only the label sets the plugin reports now, so it can go down, which `rate()` reads as a counter reset.
+A series a plugin exports stays on the endpoint with its last value while the server runs, even after the plugin stops measuring it. The server reads some values from a plugin at each scrape, such as one for each remote endpoint or certificate the plugin follows. A plugin can ask the server to forget, for a meter, such a series once the plugin stops reporting it. The meter's row at the start then ends with `forgetting the label sets its observable instruments stop reporting`. A forgotten series leaves the endpoint at the next scrape, so Prometheus marks it stale and an alert on it resolves, and it stops counting toward the bound.
+
+When one of a meter's readings starts failing, the server writes a warning row with the meter's name. Until none of that meter's readings fails, the series a failing reading does not report keep their last values, and the server forgets none of the meter's series. It forgets those of other meters as before.
+
+Past the bound, the `otel_metric_overflow="true"` series of such a counter adds up only the label sets the plugin reports now, so it can go down, which `rate()` reads as a counter reset.
 
 ### Scrape the metrics with Prometheus
 
@@ -354,7 +358,12 @@ The server chooses the bounds of its own histograms by their unit. Those in seco
 
 A metric a plugin exports in seconds or bytes names its unit. The endpoint adds `_seconds` to the name of an instrument in `s` and `_bytes` to one in `By`, unless the name ends so already. A counter's `_total` stays last, so a counter `example.sent` in `By` is published as `example_sent_bytes_total`. Every other unit leaves the name as it is.
 
-The server names its own metrics by the same rule, except eight that keep names without their unit in every 1.x release: `mnemic_wal_archive_lag` and the durations `mnemic_wal_archive_cut_duration`, `mnemic_wal_archive_request_duration`, `mnemic_pitr_replay_duration`, `mnemic_pitr_verify_duration` and `mnemic_pitr_rehearsal_duration` are in seconds, and `mnemic_wal_archive_admission_headroom` and `mnemic_wal_bytes_per_pass` are in bytes. The server's metrics in microseconds end in `_us`.
+The server names its own metrics by the same rule, except eight that keep names without their unit in every 1.x release:
+
+- In seconds: `mnemic_wal_archive_lag`, `mnemic_wal_archive_cut_duration`, `mnemic_wal_archive_request_duration`, `mnemic_pitr_replay_duration`, `mnemic_pitr_verify_duration` and `mnemic_pitr_rehearsal_duration`.
+- In bytes: `mnemic_wal_archive_admission_headroom` and `mnemic_wal_bytes_per_pass`.
+
+The server's metrics in microseconds end in `_us`.
 
 The rest of the rules:
 
