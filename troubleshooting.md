@@ -458,6 +458,36 @@ In Mnemic 1.0.0 and 1.0.1, a crash can leave the database's list of free pages n
 
 Only such a statement shows that an index lost a part. If the database still opens after a restart, drop each index and create it again once.
 
+### A restored database does not open after a crash on 1.0.0 or 1.0.1
+
+In Mnemic 1.0.0 and 1.0.1, a crash soon after a restore can leave a database that does not open any more, or one whose indexes miss rows. Later releases do not have this defect, and they open a database that has it.
+
+- **Who is affected:** a database that was restored from a backup and has not been closed in order since.
+- **When it can have happened:** at a crash, a kill or a power loss after the first open of the restored database. The danger ends when the database is next closed in order. Many writes can end it too, but time alone never does.
+- **What you see:** one of these, whenever the server starts again:
+  - The database does not open. The error is [`CATALOG_METADATA_CORRUPT`](MqlReference/errors.md#catalog_metadata_corrupt) and says that two indexes `both claim non-empty root page`. A backup taken in that time can fail to open in the same way, although its `RESTORE` was accepted.
+  - The database opens, and queries miss rows that were written after the restore. That takes a crash within about a second of the first open.
+- **What is safe:** every row. Only indexes are damaged.
+
+1. Upgrade the server ([upgrade](upgrade.md#upgrade-the-server)). A database, or a backup, that did not open now opens, and the open builds every index again from the rows. [`[Mnemic].[Health]`](MqlReference/health.md) names each index that had lost its place, with the code [`INDEX_ROOT_SHARED`](MqlReference/errors.md#index_root_shared). There is nothing more to do for that database.
+2. If the database opened after the crash without the upgrade, check it after the upgrade:
+
+   ```sql
+   VERIFY DATABASE;
+   ```
+
+3. If `Status` is `Healthy`, no index is damaged. Otherwise build each damaged index again ([`VERIFY DATABASE` reports a damaged index](#verify-database-reports-a-damaged-index)).
+
+**Until you can upgrade:** after every restore, close the database in order once before anything writes to it. Run `REOPEN DATABASE` a second time, right after the one that installs the restore:
+
+```sql
+RESTORE DATABASE [shop] FROM '/backups/shop.mnemic' VERIFY;
+REOPEN DATABASE [shop];
+REOPEN DATABASE [shop];
+```
+
+Stopping the server in order and starting it again does the same. After `RESTORE SERVER`, do that once more too: the server's own database is restored in the same way, although it is not known to have been damaged. `BACKUP`, `VERIFY DATABASE` and waiting do not help.
+
 ### A query misses rows after a crash on 1.0.0 or 1.0.1
 
 In Mnemic 1.0.0 and 1.0.1, a crash can damage an index in two ways. Later releases do not have these defects, but a database keeps an index that was damaged before its upgrade.
