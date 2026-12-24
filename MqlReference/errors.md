@@ -808,6 +808,7 @@ Messages include:
 
 - `<statement> cannot run while the session reads past damage. Run RESET read_past_damage first.`
 - `<collection> cannot be read in a transaction while the session reads past damage. Run RESET read_past_damage first.`, or `in a migration`.
+- `<collection> cannot be read with LAST PER, and with IN BETWEEN for every version, while the session reads past damage. Run RESET read_past_damage first.`
 
 The connection has [`read_past_damage`](maintenance.md#set-show-and-reset) `'ON'`, and with it only reads. A statement that writes could store rows that are older than they should be or were deleted. A query in a transaction or a migration would pass over what the session itself has written there.
 

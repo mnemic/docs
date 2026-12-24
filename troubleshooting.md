@@ -317,7 +317,7 @@ SELECT [Domain], [Message];
 
 ### Save the rows of a damaged collection
 
-This is what to do whatever is damaged, unless `VERIFY DATABASE` says that an index alone is. The messages in `[Mnemic].[Health]` have the same steps. Nothing here writes to the database, so none of it loses a row that can still be read.
+This is what to do whatever is damaged, unless `VERIFY DATABASE` says to drop an index and create it again. The messages in `[Mnemic].[Health]` have the same steps. Nothing here writes to the database, so none of it loses a row that can still be read.
 
 **Repair nothing in place.** An index built again from rows that are older, lost or out of reach makes that final. So does a schema change.
 
@@ -330,7 +330,7 @@ This is what to do whatever is damaged, unless `VERIFY DATABASE` says that an in
    FROM [Shop].[Orders];
    ```
 
-   With [the setting](MqlReference/maintenance.md#set-show-and-reset), the query takes the rows from every page the file has for the collection, whatever the links between the pages and the indexes say, and passes over what it cannot read. The [shell](shell.md) writes them to a file:
+   With [the setting](MqlReference/maintenance.md#set-show-and-reset), the query takes the rows from every page the file has for the collection, whatever the links between the pages and the indexes say, and passes over what it cannot read. It takes a user with `Ddl` beside `Read`, such as `sa`, and the connection only reads while the setting is on. The [shell](shell.md) writes them to a file:
 
    ```sh
    mnemic-shell \
@@ -343,11 +343,16 @@ This is what to do whatever is damaged, unless `VERIFY DATABASE` says that an in
 
    If a statement answers [`ENGINE_QUARANTINED`](MqlReference/errors.md#engine_quarantined), resume the domain that [`[Mnemic].[Health]`](MqlReference/health.md) shows, and run it again.
 
-4. **Then restore a backup, or load the saved rows into a new database.** A backup from before the damage is whole, and the saved rows have what was written since.
+4. **Then restore a backup, or make a new database:**
+
+   - **A backup** from before the damage is whole, and lacks what was written since. Compare the saved rows with it by their keys, and write the differences.
+   - **A new database** needs everything the old one had. Save the rows of every other collection the same way. [`SCRIPT MIGRATION`](MqlReference/migrations.md#script-migration) gives the statements that make the schema, its indexes among them. Load a collection that others refer to before those.
+
+   The shell and Studio write such a file and do not read one. Each line of it is one row, a JSON object with the row's fields and `Meta`, which is no field of the collection. Insert them with a program: an `INSERT` with parameters takes the values as they are ([clients](Clients/README.md)).
 
 Look at the saved rows before you use them:
 
-- **Older rows.** A disk that lost a write has the page as it was before it. The query gives each row in the newest state the file still has. That can be an older state, and a row that was deleted since can be back. Where the file shows it, `[Meta].[ValidTo]` is not `NULL`: the row was changed or deleted by then at the latest. A row that is as it should be has none, except for a version of a temporal collection that has an end still to come. With the setting on, this finds them:
+- **Older rows.** A disk that lost a write has the page as it was before it. The query gives each row in the newest state the file still has. That can be an older state, and a row that was deleted since can be back. Where something in the file shows it, `[Meta].[ValidTo]` is not `NULL`: the row was changed or deleted by then at the latest, unless an index that says so is damaged itself. Other current rows have none, except for a version of a temporal collection that has an end still to come. With the setting on, this finds them:
 
   ```sql
   FROM [Shop].[Orders]
@@ -355,8 +360,15 @@ Look at the saved rows before you use them:
   ```
 
   Compare those rows with the backup. When the disk lost the changes to the indexes too, nothing in the file shows that a row is older.
-- **Two rows with one key.** Nothing in the file says which of the two states is newer, so the query gives both. `[Meta].[CreatedAt]` says when each was written, unless a statement gave a `CREATEDAT` of its own. Do not go by `[Meta].[Revision]`: a row that was deleted and inserted again starts at 1.
-- A temporal collection gives its current rows. Their earlier versions are in the backup.
+- **Two rows with one key.** The one whose `[Meta].[ValidTo]` is `NULL` is the newer state. Where it is `NULL` for both, nothing in the file says which is newer, or a damaged index let the second row in under the key. `[Meta].[CreatedAt]` says when each was written, unless a statement gave a `CREATEDAT` of its own. Do not go by `[Meta].[Revision]`: a row that was deleted and inserted again starts at 1.
+- **A temporal collection** gives its current rows. Save the earlier versions as well, since a backup lacks those written after it. With the setting on, `IN BETWEEN` gives every version the file still has:
+
+  ```sql
+  FROM [Shop].[Prices]
+  IN BETWEEN '0001-01-02' AND '9999-12-31';
+  ```
+
+  `[Meta].[ValidFrom]` and `[Meta].[ValidTo]` say when each was valid. To put versions back, insert them in the order of `[Meta].[ValidFrom]`, each with its `VALID FROM`, `TO` and `CREATEDAT` ([INSERT](MqlReference/dml.md#insert)). Where a disk lost that a row was deleted, its last version has no end, and nothing shows it. `LAST PER` is refused while the setting is on.
 
 ### `VERIFY DATABASE` reports a damaged index
 
@@ -371,7 +383,7 @@ SELECT [Domain], [Message];
 The message says one of two things:
 
 - **Drop the index and create it again.** The check has then found the rest of the collection sound: its pages, each row, their number and the primary key's index. Where the index differs from rows, it was last written before them, so it is the older side. Nothing shows that a row is older or lost.
-- **Repair nothing in place.** Something else of the collection is damaged too, the index is the primary key's, which leads to each row, or the index can be the side that is right. A disk that lost what one checkpoint wrote leaves several pages as they were before it. Rows that were deleted are back then, others are older or lost, and the index is all that says so. Built again from those rows, it would say so no longer. [Save the rows](#save-the-rows-of-a-damaged-collection).
+- **Repair nothing in place.** Something else of the collection is damaged too, the index is the primary key's, which leads to each row, or the index can be the side that is right. A disk that lost what one checkpoint wrote leaves several pages as they were before it. Rows that were deleted are back then, others are older or lost, and the index is all that says so. Built again from those rows, it would hide that for good. [Save the rows](#save-the-rows-of-a-damaged-collection).
 
 **An index that the message has you create again** is built from the rows:
 

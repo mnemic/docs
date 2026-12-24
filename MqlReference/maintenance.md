@@ -782,6 +782,7 @@ Rules for `read_past_damage`:
 - The connection only reads until it is `'OFF'` again. A statement that writes, `BEGIN TRANSACTION` and `BEGIN MIGRATION` fail with [`READ_PAST_DAMAGE_ACTIVE`](errors.md#read_past_damage_active), so nothing that is older or was deleted gets into a view or another collection. A query in a transaction or a migration that is open already fails the same way.
 - It opens no collection that a query without it does not.
 - A collection in a `JOIN` is read as always.
+- Of a temporal collection it returns the current versions, those of `AS OF`, or every one of `IN BETWEEN`. `LAST PER` fails with [`READ_PAST_DAMAGE_ACTIVE`](errors.md#read_past_damage_active).
 
 After `DEFAULT`, the setting is the database's default again. On the standalone server that default records no statement until [`ALTER ENGINE SET SLOWQUERY`](health.md#alter-engine-set-slowquery) sets a threshold:
 
