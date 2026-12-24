@@ -123,7 +123,7 @@ It answers `Backup verified (<n> pages, <n> bytes) and staged for restore. Reope
 
 A restore runs in two steps:
 
-1. `RESTORE … VERIFY` stages the backup in a private directory beside the database, `.mnemic-restore-staging-*`, and checks it. It copies a backup that is not sealed and checks the copy's exact length and every page's SHA-256 against the manifest. It opens a sealed backup from its source under the archive key the seal names, checks the manifest against those bytes and authenticates the whole file under the key. Only a backup that passes every check is staged as the database's pending restore.
+1. `RESTORE … VERIFY` stages the backup in a private directory beside the database, `.mnemic-restore-staging-*`, and checks it. It copies a backup that is not sealed and checks the copy's exact length and every page's SHA-256 against the manifest. It opens a sealed backup from its source under the archive key the seal names, checks the manifest against those bytes and authenticates the whole file under the key. It then loads the backup's catalog and walks the pages of every collection, as the database's next open will. Only a backup that passes every check is staged as the database's pending restore.
 2. The database's next open promotes it: [`REOPEN DATABASE`](databases.md#reopening-a-database) on a server, a server restart, or any later open. The open checks a copy of the staged backup again, then removes the old database's WAL before it puts the restored file in place, so the old log can never be replayed over the restored data. Until then, [`DISCARD RESTORE`](#discard-restore) withdraws the staged backup.
 
 [Restore a database](../backup-restore.md#restore-a-database) shows both steps on the container image.
@@ -152,7 +152,7 @@ A refused restore stages nothing and leaves an earlier staged restore as it was.
 | Code | When it happens | What to do |
 |---|---|---|
 | [`BACKUP_NOT_FOUND`](errors.md#backup_not_found) | The backup does not exist. | Name the backup's path on the server. |
-| [`BACKUP_INVALID`](errors.md#backup_invalid) | The backup and its manifest are no complete, consistent pair: a missing or malformed manifest, a cut or longer file, a changed page or another page size. Also a backup written without a key, on a server with an archive key. | Restore another copy, with its own manifest. |
+| [`BACKUP_INVALID`](errors.md#backup_invalid) | The backup and its manifest are no complete, consistent pair: a missing or malformed manifest, a cut or longer file, a changed page or another page size. Also a backup whose catalog or pages do not fit together, so that no database would open on it, and one written without a key, on a server with an archive key. | Restore another copy, with its own manifest. |
 | [`INVALID_VALUE`](errors.md#invalid_value) | The backup is an identity backup, which `BACKUP SERVER` wrote. | Restore it with [`RESTORE SERVER`](#restore-server--verify). |
 | [`WAL_ARCHIVE_KEY_MISSING`](errors.md#wal_archive_key_missing) | The backup is sealed under a key the server's key file does not list. The message names the key. The class is `Validation`. | Add the key to the key file, below the current one. |
 | [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](errors.md#wal_archive_protection_unsupported) | The backup is sealed, and the server has no archive key, or cannot open its seal. The class is `Validation`. | Start the server with the archive key file. |
