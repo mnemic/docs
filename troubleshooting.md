@@ -294,9 +294,14 @@ Do not resume writes merely because the storage device appears writable again.
 
 ### `VERIFY DATABASE` reports corruption
 
-Take the database out of service, keep its files, its WAL and the server log, and restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)). `VERIFY DATABASE` goes on to the end of its scan, and publishes each failure through `[Mnemic].[Health]`. Its count is evidence, not an instruction to edit the pages it names.
+**Do not restart the server.** A database with a damaged page may not open again, and the rows written since the last backup are out of reach then. A running server still reads every other page.
 
-A row with the code [`COLLECTION_PAGES_DAMAGED`](MqlReference/errors.md#collection_pages_damaged) is another case: each page is intact, and pages of one collection do not fit together. [Save the rows of that collection](#save-the-rows-of-a-damaged-collection) before you stop the server, since the database may not open again. When the collection's row says that it is quarantined instead, a statement met the damage before the check did. [Resume its domain](MqlReference/health.md#alter-engine-resume) and run `VERIFY DATABASE` again.
+1. [Save the rows](#save-the-rows-of-a-damaged-collection) of each collection, those of the ones that look sound too. `[Mnemic].[Health]` names each damaged page, and the collection where the page says which it is.
+2. Restore a verified backup or a point in time ([restore a database](backup-restore.md#restore-a-database), [restore during an incident](wal-archiving-pitr.md#restore-during-an-incident)), and put back from the saved rows what was written since. Keep the damaged files, the WAL and the server log.
+
+This goes for a page that fails its checksum ([`PAGE_CHECKSUM`](MqlReference/errors.md#page_checksum), or `PAGE_AUTHENTICATION` in an encrypted database), whether `VERIFY DATABASE`, the check in the background or a query found it. It goes for [`COLLECTION_PAGES_DAMAGED`](MqlReference/errors.md#collection_pages_damaged) as well, where each page is intact and pages of one collection do not fit together. `VERIFY DATABASE` goes on to the end of its scan. Its count is evidence, not an instruction to edit the pages it names.
+
+When a collection's row says that it is quarantined, a statement met the damage first. [Resume its domain](MqlReference/health.md#alter-engine-resume) and run the statement again.
 
 ### `VERIFY DATABASE` finds rows that only an index reaches
 

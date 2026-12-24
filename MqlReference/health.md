@@ -89,7 +89,7 @@ A lone [`WAL_FLUSH_FAILED`](errors.md#wal_flush_failed) refuses less. Every writ
 A statement a quarantine refuses fails with a message such as:
 
 ```text
-INSERT: Engine is quarantined; mutating statements refused — PAGE_CHECKSUM: Page 42 failed checksum verification: stored=0x..., computed=0x.... The page is corrupted on disk; the database file is not safe to open.
+INSERT: Engine is quarantined; mutating statements refused — PAGE_CHECKSUM: Page 42 failed checksum verification: stored=0x..., computed=0x.... The page is damaged on the disk. If the server is running, do not restart it, since the database may not open again. ...
 FROM: Engine is quarantined; only direct [Mnemic].[Health] queries and recovery controls are allowed — PAGE_CHECKSUM: Page 7 failed checksum verification.
 BACKUP: Engine is quarantined and requires recovery on reopen; only ordinary reads, direct [Mnemic].[Health] queries and recovery controls are allowed — WAL_FLUSH_FAILED: The data-file flush after a commit was incomplete; writes are quarantined until reopen recovery succeeds.
 ```
