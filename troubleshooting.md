@@ -342,8 +342,15 @@ This is what to do whatever is damaged, unless `VERIFY DATABASE` says that an in
 
 Look at the saved rows before you use them:
 
-- A disk that lost a write has the page as it was before it. A row on it can be an older state, and a row that was deleted since can be back.
-- Of two rows with one key, the one with the higher `[Meta].[Revision]` is newer.
+- **Older rows.** A disk that lost a write has the page as it was before it. The query gives each row in the newest state the file still has. That can be an older state, and a row that was deleted since can be back. Where the file shows it, `[Meta].[ValidTo]` is not `NULL`: the row was changed or deleted by then at the latest. A row that is as it should be has none, except for a version of a temporal collection that has an end still to come. With the setting on, this finds them:
+
+  ```sql
+  FROM [Shop].[Orders]
+  WHERE [Meta].[ValidTo] IS NOT NULL;
+  ```
+
+  Compare those rows with the backup. When the disk lost the changes to the indexes too, nothing in the file shows that a row is older.
+- **Two rows with one key.** Nothing in the file says which of the two states is newer, so the query gives both. `[Meta].[CreatedAt]` says when each was written, unless a statement gave a `CREATEDAT` of its own. Do not go by `[Meta].[Revision]`: a row that was deleted and inserted again starts at 1.
 - A temporal collection gives its current rows. Their earlier versions are in the backup.
 
 ### `VERIFY DATABASE` reports a damaged index
