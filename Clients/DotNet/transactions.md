@@ -150,6 +150,7 @@ The first failure decides what happens next:
 | A `COMMIT` answered with an unknown outcome | Throws `TransactionOutcomeUnknownException` and never runs again, whatever its class. |
 | A statement failed with `ROLLBACK_CLEANUP_FAILED`, an [engine fault](../../MqlReference/errors.md#engine-faults) | Throws, since the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |
 | Your cancellation token stopped it | Throws `OperationCanceledException` and never runs again. |
+| A statement's own token cancelled the statement, or the function left its rows before their end | Rolls back and throws what the statement ended with, `OperationCanceledException` as a rule. It never runs again, whatever answered the statement. |
 
 ### Details
 
@@ -158,6 +159,8 @@ The first failure decides what happens next:
 - Where no statement failed, the failure that ended the attempt decides: its `BEGIN TRANSACTION`'s, the function's own or its `COMMIT`'s.
 - A statement the client refuses before sending it, such as one with a parameter that is not strict UTF-8, throws `ArgumentException` and aborts nothing. It decides only when the function lets it through.
 - An attempt that fails settles the rows of every statement it left unread, and only then sends `ROLLBACK`. A later read of those rows throws `InvalidOperationException`. Rows that cannot be settled stop the function with a `TransactionCleanupException`.
+- Leaving a statement's rows early, such as with `break` in an `await foreach`, cancels the statement ([reading a large result](queries.md#reading-a-large-result)). The transaction then rolls back, unless the server had already sent every row. In a transaction, read the rows to their end, or ask for fewer with `TOP`.
+- A function may end its transaction itself, by a `COMMIT` or a `ROLLBACK` it sends as a statement. What it did then stands: `RunTransactionAsync` commits and rolls back nothing more, returns what the function returned or throws what it threw, and never runs it again.
 - A database opened over a client of your own, not with `OpenRemoteAsync`, never runs the function on a new connection: it throws the failure.
 - A session the function opened is disposed before `RunTransactionAsync` returns.
 
@@ -178,6 +181,8 @@ After the connection closed, a database opened with `OpenRemoteAsync` opens a ne
 A `COMMIT` written whose answer never came, as when the connection ended, throws `IOException` as it did in the 1.0 releases. Open the database with `options.ReportUnknownCommitOutcomes = true` in the options of `OpenRemoteAsync` or `Open`, and it throws `TransactionOutcomeUnknownException` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `InnerException` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with `MALFORMED_REQUEST`, so set it only against a server of a later release.
 
 With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another call on the same session is still waiting for its answer, since that call could begin or end a transaction before the statement runs. So an autocommit write whose connection ended is reported by the transaction it named, and one sent beside another call by the connection's failure. A read whose connection ended is reported so as well, since the client does not tell reads from writes. No commit carries its id.
+
+An autocommit write is reported as unknown also when the connection ends among the rows of its answer, as long as you get those rows all at once, or not at all, as from `ExecuteAsync` and `QueryAsync`. Rows you read as they arrive end with the connection's failure.
 
 On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
@@ -305,7 +310,7 @@ Statement 1 failed with UNIQUE_VIOLATION, after 1 that succeeded, so nothing com
 
 - The first statement that fails stops the batch with `MqlBatchException`. Its `StatementIndex` is the failed statement's position, `CompletedResults` the answers before it, and `InnerException` the failure.
 - The statements written after it are cancelled, those still unwritten are never sent, and the transaction rolls back, so nothing of the batch commits, also when the failure was a read.
-- A `COMMIT` whose outcome is unknown throws `TransactionOutcomeUnknownException` naming the batch's transaction, not `MqlBatchException`, since the batch may have committed ([unknown commit outcomes](#unknown-commit-outcomes)).
+- A `COMMIT` whose outcome is unknown throws `TransactionOutcomeUnknownException` naming the batch's transaction, not `MqlBatchException`, since the batch may have committed ([unknown commit outcomes](#unknown-commit-outcomes)). One written whose answer never came throws `IOException` without `ReportUnknownCommitOutcomes`, and its message says that running the batch again may apply it twice.
 - A `ROLLBACK` that fails closes the connection, as a transaction function's does. The client throws a `TransactionCleanupException` whose first inner exception is the `MqlBatchException` and which answers as the batch's failure.
 - An empty batch sends nothing and returns no answers.
 - A batch runs on the database's session, so it cannot run while a transaction is open on it. It is one operation in the client's [telemetry](telemetry.md#spans).

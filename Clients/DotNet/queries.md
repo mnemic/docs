@@ -73,7 +73,7 @@ The client translates a query as a whole. A method it cannot translate, or a syn
 
 ## Reading a large result
 
-`await foreach` reads a query's documents as the server sends them, one at a time, so a result of any size takes little memory when each document is handled before the next is read. Leaving the loop early, with `break` or an exception, cancels the rest of the query:
+`await foreach` reads a query's documents as the server sends them, one at a time, so a result of any size takes little memory when each document is handled before the next is read. Leaving the loop early, with `break` or an exception, cancels the rest of the query, which in a transaction function also [ends the transaction](transactions.md#run-a-transaction):
 
 ```csharp
 using Mnemic.Client.Remote;
