@@ -540,7 +540,55 @@ Price comes from [Shop].[Products], as stored, read Current
 
 ## Statement answers
 
-This client does not report statement answers yet. The server sends them only to clients that ask.
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. The function you give `ConnectionOptions` as `onStatementAnswered` receives each answer as a `StatementAnswer`, the values among them:
+
+```php title="answers.php"
+<?php
+
+declare(strict_types=1);
+
+use Mnemic\Connection;
+use Mnemic\ConnectionOptions;
+use Mnemic\Exception\ServerException;
+use Mnemic\StatementAnswer;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$options = new ConnectionOptions(
+    onStatementAnswered: static function (StatementAnswer $answer): void {
+        $how = $answer->succeeded ? 'succeeded' : 'failed';
+        echo $answer->mql, ': ', $how, ', ', count($answer->annotations), " values\n";
+    },
+);
+$shop = Connection::connect((string) getenv('MNEMIC_URL'), $options);
+$shop->execute('FROM [Shop].[Products]');
+try {
+    $shop->execute('FROM [Shop].[Missing]');
+} catch (ServerException $error) {
+    echo $error->errorCode, "\n";
+}
+$shop->close();
+```
+
+```shell
+php answers.php
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `annotations` is an array from each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to an `int`, a `bool` or a string.
+
+### Details
+
+- The function is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- It is called before the call that sent the statement returns, or before its rows end, while the client reads the connection. So it returns quickly and never uses the connection. What it throws is dropped.
+- The connections of a pool call the one of the `ConnectionOptions` its `PoolOptions` hold.
 
 ## See also
 
