@@ -113,6 +113,7 @@ Test a returned failure with `errors.Is` and `errors.As`, which find each failur
 - The client sends the `ROLLBACK` that ends a failed attempt only while the session holds the transaction, as the answer it read last reports. A refused `COMMIT` already ended it, and a session that ended rolled it back.
 - On a pool, an error of a retryable class whose connection then ended runs the function again on a new lease, within the same attempts.
 - On a connection, every statement other goroutines send on it while `RunTx` runs belongs to the transaction.
+- The function may end the transaction itself, with the `Tx`'s `Commit` or `Rollback` or with a `COMMIT` or `ROLLBACK` statement. `RunTx` then sends no `COMMIT` of its own and never runs the function again, whatever fails after it, and returns what the function returned.
 
 ## Write a function that may run again
 
@@ -341,6 +342,8 @@ A batch does not run again on its own, and `BatchOptions` takes its `Isolation`.
 A `*mnemic.TxOutcomeUnknownError` says that a commit may have committed: running the work again may apply it twice. It wraps a `*mnemic.Error` with the class and code the server answered, so a program that decides by the code goes on doing so. Its `TxID` names the transaction: the one `Begin`, `RunTx` or a batch began, or the one a write outside a transaction committed in. The client returns it for every error the server marked with the transaction it left in doubt, and for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), a cancelled call's too. A batch then returns it in place of its `*mnemic.BatchError`, which says that nothing committed.
 
 A `COMMIT` written whose answer never came, as when the connection ended, returns a `*mnemic.ConnectionError` whose `Outcome` is `mnemic.OutcomeUnknown`. Set the `Config`'s `ReportUnknownCommitOutcomes`, and it returns a `*mnemic.TxOutcomeUnknownError` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `Cause` the connection's failure, which it wraps too. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+`Batch` returns the same `*mnemic.ConnectionError` there, never a `*mnemic.BatchError`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
 
 With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
 

@@ -814,7 +814,7 @@ The sample server runs no plugin that sets values, so each answer carries none. 
 
 - `StatementAnswered` is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
 - It is called before the call that sent the statement returns, or before its rows end. `Succeeded` is false for an error the server answered.
-- It is called on the goroutine that reads the connection, so it returns quickly and never waits on the connection. A panic in it is recovered, and the answer goes on to its caller.
+- The connection reads nothing until it returns, so it returns quickly and never waits on the connection. A panic in it is recovered, and the answer goes on to its caller. A call whose context ends stops waiting for it and returns the answer that arrived.
 - A `PoolConfig`'s embedded `Config` gives it to every connection of its pool, which call it side by side.
 - The client asks for the values when it connects ([features](../../Protocol/connection.md#features)). A server that sets none, or that predates them, answers with none, and `Annotations` is empty.
 
