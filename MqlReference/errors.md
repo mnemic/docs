@@ -579,6 +579,8 @@ Message, for example: `A staged build of index 'secondary_Name' (build 6f1c…) 
 
 A plugin runs an online index build of the collection in steps, and the build is between its first commit and the commit that makes the index take effect or drops it ([staged builds](indexes.md#staged-builds)). Until then the collection's definition cannot change: a schema change, another index's build or change, `DROP INDEX` and `DROP COLLECTION` fail at once, before they hold up a read or a write. The statement changed nothing, and in a migration it ends the migration. Renaming the collection is allowed.
 
+A build of a plugin's own index keeps only the collection itself. While it runs, `DROP COLLECTION`, a refresh or change that would replace the materialized view it reads, and a statement that defines the same index in another way fail with this error, and other changes of the definition go on.
+
 ```sql
 -- fails with INDEX_BUILD_IN_PROGRESS while a staged build of [App].[Items] runs
 BEGIN MIGRATION 52;

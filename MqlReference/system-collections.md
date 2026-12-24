@@ -228,7 +228,9 @@ A build that is `Ready` stays so while its collection is written, with two excep
 
 A `Defective` row is a record of a staged build that the database could not continue when it opened, which only a defect or a damaged file leaves. Nothing runs for it, and the log says what is wrong with it. A statement that changes the collection's definition fails with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress) while the row is there. [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) with its `BuildId` clears it, and the index can be built again.
 
-A `Plugin` row that is not `Staged` is a build its plugin runs by itself. `CANCEL INDEX BUILD` refuses its `BuildId` with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
+A `Defective` row of a plugin's index also stands for a build whose plugin is not loaded. It keeps the collection from being dropped or replaced and the index from being built, and other changes of the definition go on. Once the database opens with the plugin again, the build goes on.
+
+A plugin can also show a build that it runs by itself, without a statement. `CANCEL INDEX BUILD` refuses its `BuildId` with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
 
 ### `[Mnemic].[Constraints]`
 
@@ -387,7 +389,7 @@ One row per [staged index build](indexes.md#staged-builds) between its first com
 | `CollectionId` | `INT32` | The collection it indexes. |
 | `IndexId` | `GUID` | The identity the index takes. |
 | `IndexName` | `STRING` | The index's name. |
-| `Kind` | `INT32` | `0` for `CREATE INDEX`, `1` for `ALTER INDEX ... INCLUDE`. |
+| `Kind` | `INT32` | `0` for `CREATE INDEX`, `1` for `ALTER INDEX ... INCLUDE`, `2` for an index of a plugin's own kind. The fields from `IndexKind` to `ExpireAfter` say nothing about such an index. |
 | `IndexKind` | `INT32` | The index's kind. |
 | `KeyFields`, `IncludeFields` | `STRING` | The key and include fields, as JSON arrays. |
 | `FilterText` | `STRING` | The partial index's filter, or empty. |
@@ -395,7 +397,8 @@ One row per [staged index build](indexes.md#staged-builds) between its first com
 | `ExpireAfter` | `INT64` | The expiry in ticks, or `0`. |
 | `StatementText` | `STRING` | The statement that began the build. |
 | `StatementInstant` | `INT64` | When that statement ran, in UTC ticks. |
-| `Defective` | `BOOL` | True for a row that stayed while another build of its collection began or ended. No open continues its build, and `[Mnemic].[IndexBuildStates]` shows it as `Defective`. |
+| `Defective` | `BOOL` | True for a row that stayed while another build of its collection began or ended, or, for a plugin's index, another build of that index. No open continues its build, and `[Mnemic].[IndexBuildStates]` shows it as `Defective`. |
+| `PluginId`, `PluginIndexKind` | `GUID`, `STRING` (nullable) | For `Kind` `2`, the plugin that keeps the index and its own name for the kind. `NULL` otherwise. |
 
 The build's first commit inserts the row and its last commit deletes it.
 
