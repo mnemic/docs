@@ -207,7 +207,7 @@ One row for each online index build that is running, staged or whole, and for ea
 
 | Column | Type | Meaning |
 |---|---|---|
-| `BuildId` | `GUID` | The build's id, as in `[Mnemic].[IndexBuilds]`. |
+| `BuildId` | `GUID` | The build's id, as in `[Mnemic].[IndexBuilds]`, which shows no build of a plugin's own index. |
 | `CollectionName`, `IndexName` | `STRING` | The collection's name now, and the index being built. The collection's name is empty for a `Defective` record whose collection the database does not hold. |
 | `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change, `Plugin` for an index of a plugin's own kind. |
 | `PluginId`, `PluginIndexKind` | `GUID`, `STRING` (nullable) | For `Plugin`, the plugin that keeps the index and its own name for the kind. `NULL` otherwise. |
