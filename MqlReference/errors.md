@@ -1333,9 +1333,9 @@ To fix it, run the statement again, or the whole transaction it ran in. A migrat
 
 Message: `Collection write admission at '<site>' is temporarily closed for a structural operation — caller should back off and retry.`
 
-A write met a drop or a schema rewrite of its collection, such as `ALTER ENUM … REMOVE VALUE`, and its wait for the change to finish ran out, or the drop won while it waited.
+A write met a drop or a schema rewrite of its collection, such as `ALTER ENUM … REMOVE VALUE`, and its wait for the change to finish ran out, or the drop won while it waited. An online `CREATE INDEX` or `ALTER INDEX` that reaches the collection meanwhile fails the same way.
 
-To fix it, run the write again: it reads the changed schema. Retryable. SQLSTATE `55P03`.
+To fix it, run the statement again: it reads the changed schema. Retryable. SQLSTATE `55P03`.
 
 ### `WAL_ARCHIVE_BACKUP_NOT_COVERED`
 
