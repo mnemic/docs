@@ -233,6 +233,7 @@ The options of `WITH`:
 | `Alpha` | `FLOAT64` | `ALPHA`, as written. |
 | `FilterFields` | `STRING`, nullable | `FILTER_FIELDS` as comma-joined dotted paths, NULL for none. |
 | `FilterText` | `STRING`, nullable | The partial index's `WHERE`, NULL for a full index. |
+| `InService` | `BOOL` | `FALSE` while the index is brought up to date in the background and `NEAREST APPROXIMATE` answers exactly ([memory and recovery](#memory-and-recovery)). |
 
 ### Errors
 
