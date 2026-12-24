@@ -1211,6 +1211,14 @@ A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a datab
 
 To fix it, run it again once the drop finishes, or once the server has restarted, or reopened its own database, for a create it could not settle. The name is free then, or the database is there, and a second `DROP` of a dropped name fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
 
+### `DATABASE_OPENING`
+
+Message: `The database is still opening and takes no work yet. Retry once it is open.`
+
+A server plugin's own work, such as a background job, reached the database before its open had finished, and nothing was done. A client never sees this for its own statements, because the server lets no client into a database until its open has finished.
+
+To fix it, retry once the database is open. The plugin's author can have the work wait for the open instead. Retryable. SQLSTATE `57P03`.
+
 ### `DEADLOCK`
 
 Message: `Transaction <id> was chosen as the victim of a lock-wait deadlock (<n>-transaction cycle) — caller should back off and retry the transaction.`
