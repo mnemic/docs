@@ -305,7 +305,7 @@ When a collection's row says that it is quarantined, a statement met the damage 
 
 ### `VERIFY DATABASE` finds rows that only an index reaches
 
-`UnreachedRows` counts rows that an index finds and reading the whole collection does not. A query that reads the whole collection leaves them out, and so does `COUNT(*)`. The rows are in the file. `[Mnemic].[Health]` names the collection:
+`UnreachedRows` counts rows that an index finds and reading the whole collection does not, and rows on a page that nothing leads to and that was written after what the collection has. A query that reads the whole collection leaves them out, and so does `COUNT(*)`. The rows are in the file. `[Mnemic].[Health]` names the collection:
 
 ```sql
 FROM [Mnemic].[Health]
