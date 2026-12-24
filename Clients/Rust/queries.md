@@ -572,7 +572,7 @@ The sample server runs no plugin that sets values, so each answer carries none. 
 
 - The handler is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
 - It is called before the call that sent the statement returns, or before its rows end. `succeeded` is false for an error the server answered.
-- It is called where the client reads the connection, which waits for it. So it returns quickly and never uses the connection. What it panics with is dropped.
+- It is called where the client reads the connection, which waits for it. So it returns quickly. What it panics with is dropped. A statement it sends on that connection is refused with an `Error::Refused`, and in the blocking API a call whose timeout passes stops waiting for the handler.
 - A `PoolConfig`'s `Config` gives it to every connection of its pool, which call it side by side.
 - The client asks for the values when it connects ([features](../../Protocol/connection.md#features)). A server that sets none, or that predates them, answers with none, and `annotations` is empty.
 

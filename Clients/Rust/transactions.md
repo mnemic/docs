@@ -187,6 +187,7 @@ reserved one keyboard: true
 - `ROLLBACK_CLEANUP_FAILED` from any statement of the attempt stops it, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
 - Dropping the future of `transaction` stops it, and rolls back the transaction it was in.
 - On a connection, every statement other tasks send on it meanwhile belongs to the transaction. `mnemic::blocking::Connection::transaction` takes a closure that returns its result directly.
+- The closure may end the transaction itself, with a `COMMIT` or `ROLLBACK` statement. The client then sends no `COMMIT` of its own and never runs the closure again, whatever fails after it, and returns what the closure returned.
 
 ## A transaction step by step
 
@@ -332,6 +333,8 @@ statement 1 failed, so nothing committed: Some("UNIQUE_VIOLATION")
 `Error::TransactionOutcomeUnknown` says that a commit may have committed: running the work again may apply it twice. Its `code()` and `class()` are the ones the server answered, so code that decides by the code goes on doing so. Its `transaction_id()` names the transaction. The client reports it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with `Statement::with_commit_outcome`. A batch reports it in place of its `Error::Batch`, which says that nothing committed. `transaction` never runs its work again after one, and `is_retryable()` says no.
 
 A `COMMIT` written whose answer never came, as when the connection ended, is an `Error::Connection` whose `outcome()` is `RequestOutcome::Unknown`. Give the `Config` `with_unknown_commit_outcomes(true)`, and it is an `Error::TransactionOutcomeUnknown` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `cause()` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+A batch gives that error too, never an `Error::Batch`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
 
 With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
 
