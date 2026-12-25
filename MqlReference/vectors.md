@@ -243,7 +243,8 @@ The options of `WITH`:
 | [`INVALID_VALUE`](errors.md#invalid_value) | An option out of its range, repeated or not finite. | Pass each option once, in range. |
 | [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist) | A schema change converts a field the index reads, or a view's replacement stops giving the index its rows. | Drop the index, change the schema, and create it again. |
 | [`MIGRATION_CONFLICT`](errors.md#migration_conflict) | `CREATE` or `DROP VECTOR INDEX` on a materialized view that another session's migration is replacing. | Retry once that migration commits or rolls back. |
-| [`DUPLICATE_NAME`](errors.md#duplicate_name) | `CREATE VECTOR INDEX` with the name of an index of the collection, or of one that another statement is creating. | Use another name, or drop the index first. |
+| [`DUPLICATE_NAME`](errors.md#duplicate_name) | `CREATE VECTOR INDEX` with the name of an index of the collection. | Use another name, or drop the index first. |
+| [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress) | `CREATE VECTOR INDEX` with the name of an index that another statement is creating, or `DROP VECTOR INDEX` of an index that is [built in steps](#building-in-steps). | Wait for the build, or end it with `CANCEL INDEX BUILD`. |
 | [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | `CREATE VECTOR INDEX` after the plugin lost track of the database's changes. | Reopen the database. |
 | [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | `DROP VECTOR INDEX` of an index that another statement is creating. | Cancel that statement, which leaves nothing of the index. |
 | [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | `CREATE VECTOR INDEX` whose `WHERE` reads a parameter, while a server plugin takes part in the database's commits. | Write the value into the condition. |
@@ -280,11 +281,22 @@ CREATE VECTOR INDEX [in_migration] ON [Shop].[Products] ([Embedding]) USING VAMA
 
 - `CREATE VECTOR INDEX` returns once the index answers. Until then other sessions read and write every collection as always, and `NEAREST APPROXIMATE` answers exactly. The index holds every change committed meanwhile.
 - The statement first waits for the transactions that had written the collection before it began, and it waits for as long as they stay open. An idle transaction can hold it up, so commit or roll back such a transaction, or cancel the statement.
-- Until the index exists, `LIST VECTOR INDEXES` does not show it, a second `CREATE VECTOR INDEX` of its name fails with [`DUPLICATE_NAME`](errors.md#duplicate_name), and `DROP VECTOR INDEX` fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state). A schema change that converts a field the index reads fails as it does for a finished index.
-- A statement that is cancelled, fails or loses its server leaves nothing of the index. Run it again.
+- Until the index exists, `LIST VECTOR INDEXES` does not show it, a second `CREATE VECTOR INDEX` of its name fails with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress), and `DROP VECTOR INDEX` fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state). A schema change that converts a field the index reads fails as it does for a finished index.
+- [`[Mnemic].[IndexBuildStates]`](system-collections.md) shows the build with the rows it has read, and [`CANCEL INDEX BUILD`](cancellation.md) with its id ends it.
+- A statement that is cancelled, fails or loses its connection or its server leaves nothing of the index. Run it again.
 - A migration that begins or commits ends the statement, as it ends other statements, with [`STATEMENT_DRAINED`](errors.md#statement_drained) or [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). A refresh of a materialized view is a migration too. Run the statement again, at a time without one for a large collection. A rebuild in the background goes on.
 - A schema change of the collection waits for one part of a background rebuild's read, at most 4,096 rows. Where the primary key is a `GUID` or `BYTES`, it waits for the whole read.
 - A single transaction that changes more than 65,536 rows of the collection makes the statement start over, and so do commits that go on changing rows faster than the build takes them over. After the eighth time it fails with [`LIMIT_EXCEEDED`](errors.md#limit_exceeded).
+
+### Building in steps
+
+A server plugin can have indexes built in steps ([indexes](indexes.md)). `CREATE VECTOR INDEX` then commits twice, once as the build begins and once as the index takes effect, and the build goes on without the statement:
+
+- Until the second commit `NEAREST APPROXIMATE` answers exactly, `LIST VECTOR INDEXES` does not show the index, and `[Mnemic].[IndexBuildStates]` shows its build, also once the graph is ready and waits for the plugin.
+- A statement that is cancelled or loses its connection ends its wait alone. The build goes on, also after the server starts again. The same statement run again joins the build and waits for its end. Another definition under the same name fails with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress).
+- `CANCEL INDEX BUILD` ends the build and leaves nothing of the index. `DROP VECTOR INDEX` does not end it, and fails with `INDEX_BUILD_IN_PROGRESS`.
+- Migrations go on beside the build. The index follows a renamed field. A drop of the collection, or of a field the index reads, fails with `INDEX_BUILD_IN_PROGRESS`. While a migration that renamed such a field is open, the index does not take effect, and `CANCEL INDEX BUILD` waits.
+- Commits that change rows faster than the build takes them over make it start over for as long as that lasts. The view then shows `WRITE_CONTENTION`. Any other failure ends the build at the third time, such as `LIMIT_EXCEEDED` for more than 512 MiB of vectors.
 
 ### Memory and recovery
 
