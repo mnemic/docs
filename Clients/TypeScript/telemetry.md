@@ -120,8 +120,12 @@ A [batch](transactions.md#batches) of two or more statements is one operation: o
 | `db.client.connection.create_time` | s | Opening a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
+| `mnemic.client.server.wait_time` | s | How long a call of a client of [several servers](several-servers.md) waited until one fitted it, without the opening of a connection. `mnemic.client.access` is `read` for a declared read and `write` for everything else. A call that found none has the `error.type` `NoServer`. |
+| `mnemic.client.server.moves` | {move} | How often a call went on at another server than its attempt before. |
+| `mnemic.client.server.writable_changes` | {change} | How often the client saw another server take over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | Calls that failed without anybody knowing whether their work took effect. |
 
-The pool's metrics carry `db.client.connection.pool.name`, the host, port and database by default, or `telemetry.poolName`, with `db.system.name`, and the `db.namespace`, `server.address` and `server.port` of the pool's connections.
+The pool's metrics carry `db.client.connection.pool.name`, the host, port and database by default, or `telemetry.poolName`, with `db.system.name`, and the `db.namespace`, `server.address` and `server.port` of the pool's connections. The `mnemic.client.*` metrics carry only `db.system.name`, since the servers of a group come and go.
 
 ## Options
 

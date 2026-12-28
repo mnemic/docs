@@ -152,6 +152,8 @@ db2.example.com:5151 Down
 
 `client.servers` gives the servers as the client knows them at any time: for each its `id`, `host`, `port`, `state`, whether it `takesWrites`, its `epoch`, `stalenessMs`, `reason` and `roundTripMs`, and its `lastFailure`. `onServersChanged` is called with the same list. The client waits for the promise it returns before it calls it again, and passes over what changed meanwhile.
 
+When another server takes over, the client asks the one before whether it still answers, and gives up what waits there after 2 seconds of silence. In [Workers](#cloudflare-workers) it does not ask, since nothing runs there between the calls.
+
 A server may refuse a connection only for now, such as one whose places are all taken. The client then asks another server that fits, or the same one again after a pause. When `selectTimeoutMs` is over, the call fails with that server's `MnemicError`.
 
 A server whose connections are all leased is not such a failure: the call then ends with [`MnemicPoolExhaustedError`](pooling.md#sizing-and-waiting), as with one server.
