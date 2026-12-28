@@ -65,7 +65,7 @@ One address that answers is enough, since a server tells the client of the other
 | `group` | `group` | none | Refuses the servers of any other group than the one with this id. |
 | `own_writes` | none | `True` | Has a declared read wait until its server has what this pool wrote. |
 | `select_timeout` | none | 15 | How long a call waits for a server that fits, in seconds. |
-| `settle_timeout` | none | 30 | How long `run_transaction` asks what became of a transaction whose `COMMIT` got no answer, in seconds. |
+| `settle_timeout` | none | 30 | How long `run_transaction` asks what became of a transaction whose `COMMIT` got no answer, and how long `transaction_outcome` asks, in seconds. |
 | `on_servers_changed` | none | none | Is told what the pool knows of its servers each time that changes. |
 
 ### Details
@@ -197,6 +197,8 @@ with mnemic.ConnectionPool(os.environ["MNEMIC_URL"]) as pool:
 ```
 
 The answer's `outcome` is `committed`, `not-committed`, `running` or `unknown`, whose `reason` then says why. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. Measure it with a clock that goes on while the machine sleeps, which `time.monotonic()` does not do everywhere. Without an age, the answer is `unknown` for a transaction the server has no trace of.
+
+The question changes nothing, so `transaction_outcome` asks again when its own answer is lost or the server is busy. After the `settle_timeout` it raises a `TransactionOutcomeUnknownError` with the id you asked about. It raises a `NoServerError` when it found no server to ask.
 
 A task that is cancelled, or a program that is interrupted, while `run_transaction` waits for its `COMMIT` gets a `TransactionOutcomeUnknownError` too, not the cancellation, since the transaction may have committed.
 
