@@ -301,6 +301,7 @@ A statement or a sign-in the server refuses throws `MqlException`, whose `Class`
 - [Subscriptions](subscriptions.md): hearing when documents change, when what a document refers to changes, and what a plugin publishes.
 - [Temporal collections](temporal.md): versions valid over time, reading the past, and scheduling a change.
 - [The pool](pooling.md): the connections opens share, sizing the pool and waiting for a connection.
+- [Several servers](several-servers.md): one pool for the application, reads on other servers, and what happens when another server takes the writes.
 - [Cancellation](cancellation.md): cancellation tokens, what a cancelled write reports, and statement timeouts.
 - [Telemetry](telemetry.md): spans and metrics for OpenTelemetry.
 - [Reading and writing](documents.md): inserting, reading, replacing, updating, upserting and deleting documents, with revision checks and attribution.
