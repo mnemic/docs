@@ -28,6 +28,16 @@ Authentication is always enabled. The server limits failed sign-ins per source a
 
 A change of users, roles or grants whose outcome only a restart's recovery can tell fails closed: until the server restarts, it refuses every sign-in, and every statement of a session but `sa`'s, with [`AUTHORIZATION_STATE_UNKNOWN`](MqlReference/errors.md#authorization_state_unknown). A statement a server plugin adds that needs no permission still runs.
 
+### Remembered password checks
+
+A full password check takes about a sixth of a second of one core, on purpose. When a server comes back after a restart, every connection of every client signs in at once, mostly with the same few passwords. So the server remembers for 10 minutes that a user's password passed the full check, and accepts the user's next sign-ins with it at a sixtieth of the cost.
+
+- **What stays the same.** A wrong password gets the full check every time and counts against the limits on failed sign-ins. A changed password, a disabled user or a dropped one ends what is remembered at once, also for a sign-in that is running.
+- **What is kept.** The server keeps no password, only a value derived from it with a key of the process. Both exist in memory alone, for at most 1,024 users, and appear in no log, view or metric. The time counts from the full check and is not extended by later sign-ins.
+- **What it costs.** Whoever can read the whole memory of the server's process can test guesses at the passwords of the users who signed in during those 10 minutes, at a sixtieth of the cost of a guess at the stored hash. A weak password falls sooner that way. A long random one does not.
+
+Set `MNEMIC_REMEMBER_PASSWORD_CHECKS` to a shorter [duration](configuration.md#durations), or to `off` to give every sign-in the full check.
+
 ## Secrets in files
 
 Give the server each secret in a file, such as a mounted Docker or Kubernetes secret, so no password shows in its environment, in `docker inspect` or in a compose file. The how-tos on this page give the server `sa`'s password this way. Write it into `mnemic-root-password.txt`, readable by the container's user, UID `1654`, unless the folder holds one already:
