@@ -219,6 +219,7 @@ One row for each online index build that is running, staged or whole, and for ea
 | `ConsecutiveFailures` | `INT32` | The runs that failed since the last one that did not. A staged build runs again after a pause. |
 | `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run or refused step, and `NULL` while nothing failed. |
 | `RefusedSince` | `DATETIME` (nullable) | Since when a staged build's next step is refused for a reason that passes by itself, such as a transaction or a cursor that stays open. The build keeps what it has built and tries again. `NULL` while nothing refuses it. |
+| `WaitsFor` | `GUID` (nullable) | The open transaction whose end the staged build of a plugin's index waits for, such as the migration that renames a field of a vector index: a `TransactionId` of [`[Mnemic].[Transactions]`](#mnemictransactions). The session that opened it ends the wait with `COMMIT MIGRATION` or `ABORT MIGRATION`. `NULL` while the build waits for none, and for every other build. |
 | `RowsScanned` | `INT64` | The rows the build's current or last scan read. |
 
 A build that is `Ready` stays so while its collection is written, with two exceptions, after which it is `Failed` until its next run has built the index again:
