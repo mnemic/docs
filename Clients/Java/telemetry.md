@@ -109,8 +109,12 @@ A span ends when the statement's answer ends, including the last row of a query,
 | `db.client.connection.create_time` | s | Opening a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
+| `mnemic.client.server.wait_time` | s | How long a call of a pool of [several servers](several-servers.md) waited until a server fitted it, without opening the connection. `mnemic.client.access` is `write`, or `read` for a query that may go to a server that only reads. `error.type` is `NoServer` for a call that found none. |
+| `mnemic.client.server.moves` | {move} | How often a call went on at another server than its attempt before. |
+| `mnemic.client.server.writable_changes` | {change} | How often a pool saw another server take over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | Calls of a pool of several servers that failed with a `TransactionOutcomeUnknownException`. A lost `COMMIT` the pool [settled](several-servers.md#when-the-outcome-is-unknown) is none. |
 
-With [several servers](several-servers.md), each attempt at a statement is an operation of its own, and the pool has these metrics for each server by itself. `server.address` and `server.port` name the server.
+With [several servers](several-servers.md), each attempt at a statement is an operation of its own, and the pool has the `db.client.connection.*` metrics for each server by itself. `server.address` and `server.port` name the server. The `mnemic.client.*` metrics carry `db.system.name` and name no server and no database. Pools whose attributes are all the same are one measurement, added up.
 
 A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the `PoolOptions`' `name`. They also carry `db.system.name`, `db.namespace`, `server.address` and `server.port`, and report to the `Instrumentation` of the pool's connection options:
 
@@ -168,6 +172,7 @@ db.client.operation.duration s
 - The `Operation` it returns is ended once, with the failure the application receives or `null`. It may be ended on another thread, since a query ends with its rows, so it keeps what it needs itself.
 - `startPool` is called when a pool is made, and once for each other server it connects to, with a `PoolInfo` of its name, address, port, database, `maxSize()` and `counts()`, the pool's statistics when they are read.
 - The `PoolInstruments` it returns hears each connection opened, each wait for a lease and each lease's use, and each acquire that timed out, until the pool closes it.
+- `startServerGroup` is called when a pool is made too. The `ServerGroupInstruments` it returns hears what a pool of several servers measures of its choices, the four `mnemic.client.*` metrics above. It returns `null` by default.
 - An implementation must not throw, since what it throws reaches the application.
 
 ```java title="src/main/java/Main.java"

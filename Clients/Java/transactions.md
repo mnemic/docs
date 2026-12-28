@@ -73,7 +73,7 @@ Two transactions that write the same data at once cannot both commit: the second
 | Any other `ServerException`, or an exception the function throws | Rolls back and throws it at once. |
 | A `ConnectionException` before the `COMMIT` was written | Throws it on a connection. On a pool, runs the function again on a new lease. |
 | A `ConnectionException` after the `COMMIT` was written | Throws it and never runs the function again, since the transaction may have committed. |
-| A `ROLLBACK` that failed, or [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/health.md) | Closes the connection, whose end rolls the transaction back, and throws the failure with the rollback's suppressed in it. |
+| A `ROLLBACK` the server answers with an error, or [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/health.md) | Closes the connection, whose end rolls the transaction back, and throws the failure with the rollback's suppressed in it. |
 
 The function's work outside the database runs again with it, so write it to be repeatable. `RetryPolicy` and `TransactionOptions` change the attempts and the isolation:
 
@@ -142,7 +142,7 @@ A `COMMIT` that was written and never answered, because the connection ended bef
 
 The client sends the `ROLLBACK` that ends a failed attempt only while the session holds the transaction, as the last answer reports it ([session state](../../Protocol/requests.md#session-state)). A refused `COMMIT` already ended the transaction, and a connection that ended before the `ROLLBACK` was written rolled it back, so neither is followed by one.
 
-A `ROLLBACK` that was written and then failed stops the retries, whatever failure decided: the server refused it, the connection ended before its answer, or the server ended the session. The session may still hold the transaction, or may have run the `ROLLBACK` and failed unseen. After `ROLLBACK_CLEANUP_FAILED` the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
+A `ROLLBACK` the server answers with an error stops the retries, whatever failure decided, since the session may still hold the transaction. One whose answer never came, because the connection or the session ended, stops nothing: that end rolled the transaction back. The function then goes on as the failure that decides says, and nothing is said of the `ROLLBACK`. After `ROLLBACK_CLEANUP_FAILED` the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
 
 ### On a pool
 
@@ -152,6 +152,8 @@ On a pool, `runTransaction` runs on a leased connection, which it keeps for ever
 - an error of a retryable class decides and the connection ended after it.
 
 On a connection, which has no other to run the function on, that failure is thrown instead. Every statement other threads send on the connection meanwhile belongs to the transaction.
+
+A pool of [several servers](several-servers.md) counts only the attempts that ended in a `Conflict` or a `ResourcePressure`, with the waits of the `RetryPolicy` between them. After a `Transient` error, or when the server went away or stopped taking writes, it runs the function again without a count, for up to `selectTimeout` from the first such end on. A `RetryPolicy` of one attempt runs the function once there too, whatever ended it.
 
 ## A transaction step by step
 
@@ -287,7 +289,9 @@ A `COMMIT` written whose answer never came, as when the connection ended, throws
 
 A batch throws that exception too, never a `BatchException`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
 
-With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer, or in the middle of its rows, is reported by the transaction it named, whether you read the rows with `query` or `execute`. One sent beside another request is reported by the connection's failure.
+
+A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
 
 On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 

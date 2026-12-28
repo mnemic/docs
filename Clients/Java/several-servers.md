@@ -203,6 +203,8 @@ With one address and no group, a call opens the address itself and fails as `Mne
 
 The pool sends a statement again only when it knows that the first had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). When the answer to a write is lost, the call fails with a `TransactionOutcomeUnknownException`, whose `transactionId()` names the transaction. `runTransaction` asks what became of its own by itself, for up to `settleTimeout`, and then returns the work's value, runs the work again or fails the same way.
 
+While the servers change, a call goes on for up to `selectTimeout`, 15 seconds by default, however many attempts that takes. It then fails with what ended its last attempt, or with a `NoServerException` whose cause that is. After a conflict it makes [five attempts](transactions.md#when-transactions-collide), as with one server.
+
 For any other, ask with `transactionOutcome`. It asks again while no answer comes, for up to `settleTimeout`, and then fails with a `TransactionOutcomeUnknownException` that names the same transaction. Its second argument is how long ago the transaction began. It must never be too short, since the server may then answer `NOT_COMMITTED` for one it has forgotten:
 
 ```java title="src/main/java/Main.java"
