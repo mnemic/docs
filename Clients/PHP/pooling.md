@@ -174,7 +174,7 @@ The `ConnectionOptions` a pool's `PoolOptions` hold give the session parameters 
 
 | Option | Default | What it does |
 |---|---|---|
-| `maxConnections` | 16 | The most connections the pool holds, leased and idle together. |
+| `maxConnections` | 16 | The most connections the pool holds, leased and idle together, to each server when there are [several](several-servers.md). |
 | `acquireTimeout` | 10 | Seconds a lease waits for a connection when all are leased, under a waiter that runs other fibers. |
 | `idleTimeout` | 300 | Seconds an idle connection is kept before it is closed. `0` keeps idle connections open. |
 | `healthCheck` | `true` | Whether an idle connection is sent a Ping before it is leased. |

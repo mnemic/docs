@@ -70,6 +70,7 @@ db.example.com 5150 shop TLS
 
 ### Details
 
+- A URL may name several servers that hold the same data, separated by commas, and say where reads go ([several servers](several-servers.md)).
 - `tcps` connects over TLS 1.2 or 1.3, which needs `ext-openssl`. Without it, a `tcps://` connection fails with a `ConnectionFailedException`.
 - `tcp` connects without TLS, which a server refuses unless its operator turned TLS off and accepted that passwords travel in the clear ([configuration](../../configuration.md#standalone-server-environment)).
 - The port is `5150` when the URL names none, the port a server listens on unless its operator chose another.
@@ -86,7 +87,7 @@ The client refuses a URL that breaks the grammar with a [`UrlException`](errors.
 - another scheme than `tcp` or `tcps`, a fragment, a second path segment and a second `@`;
 - an empty user name, an empty host or port, and a port outside 1 to 65535;
 - a malformed IPv6 address or one with a zone, a `%` without two hexadecimal digits behind it, and decoded text that is not UTF-8;
-- a query other than one `fingerprint` and `set.` parameters, and a fingerprint named twice, malformed or on a `tcp://` URL;
+- a query other than `fingerprint`, `set.` parameters and those for [several servers](../server-groups.md), one of these named twice, and a fingerprint that is malformed or on a `tcp://` URL;
 - a `set.` parameter without `=`, with an empty name, a name over 127 bytes or a value over 4,096 bytes, named twice without regard to case, and more than 64 of them, which break `UrlRule::Set`, `set`;
 - a `set.` name with a character other than an ASCII letter, a digit, `_` and `.`, which breaks `UrlRule::Set` too.
 
