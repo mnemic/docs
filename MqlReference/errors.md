@@ -1482,9 +1482,11 @@ Message, for example: `Admission rejected for <kind> on <domain>: engine reserva
 
 The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). A server plugin that asks the server to serve a session while every connection is taken (`MNEMIC_MAX_CONNECTIONS`) is refused with it too. Its message is `The server is at its connection limit (<n>) and serves no further session.`
 
+A client that signs in while every place for its connection is taken reads it, mostly before its password is checked, and the server then closes the connection. The message is `The server is at its connection limit and serves no further session. Try again later.` for a session (`MNEMIC_MAX_CONNECTIONS`), and `The server is at its limit of watches and serves no further one. Try again later.` for a [watch](../Protocol/connection.md#watches) (`MNEMIC_MAX_WATCHES`). The first statement on a watch is refused with it when no session is free, and the watch stays: `The server is at its connection limit, so this connection, which only watched the server until now, cannot run a statement. Try again later.`
+
 A server plugin's rehearsal of a snapshot install, or its preparation of an install from a backup, is refused with it too, before anything is written, when the database's volume has less free space than the copy and its open need. Its message is `<what> needs up to <n> bytes beside the database for its copy and the open of that copy, more than the <n> bytes free on the database's volume, so nothing was written. Free space on that volume and try again.`
 
-To fix it, run the statement again when the load drops, or make it need less memory. For a rehearsal or a preparation, free space on the database's volume first. Retryable. SQLSTATE `53000`.
+To fix it, run the statement again when the load drops, or make it need less memory. For a connection, try again after a pause, use smaller pools, or raise the limit ([server settings](../configuration.md)). For a rehearsal or a preparation, free space on the database's volume first. Retryable. SQLSTATE `53000`.
 
 ## Cancellation
 

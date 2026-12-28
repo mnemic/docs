@@ -380,7 +380,10 @@ Every metric covers the whole server. A counter counts since the server started,
 | Metric | Alert when |
 |---|---|
 | `mnemic_server_ready` | It is `0`: the server is stopping, takes no connections, or its own database is quarantined. |
-| `mnemic_server_active_connections` and `mnemic_server_max_connections` | Connections near the limit `MNEMIC_MAX_CONNECTIONS` sets. |
+| `mnemic_server_active_connections` and `mnemic_server_max_connections` | Sessions near the limit `MNEMIC_MAX_CONNECTIONS` sets. The first can pass the second by three, the places kept for `sa`. |
+| `mnemic_server_active_watches` and `mnemic_server_max_watches` | [Watches](Protocol/connection.md#watches) near the limit `MNEMIC_MAX_WATCHES` sets. |
+| `mnemic_server_refused_connections_total` | It rises: the server refused clients at a limit. The label `limit` says which: `connections`, `watches`, or `signing_in` when too many connections were signing in at once. |
+| `mnemic_server_connections_signing_in` | It stays high: connections arrive and do not sign in, or wait for their password checks. |
 | `mnemic_health_transitions_total` | It rises: a database's health changed. Read `[Mnemic].[Health]` to see which. |
 | `mnemic_page_checksum_failures_total` and `mnemic_scrub_corruptions_found_total` | They rise above `0`: a page failed its checksum ([`VERIFY DATABASE` reports corruption](troubleshooting.md#verify-database-reports-corruption)). |
 | `mnemic_admission_pressure_events_total` | It rises steadily: queries are near the memory budget, spill or are refused ([query spills or is rejected](troubleshooting.md#query-spills-or-is-rejected)). |

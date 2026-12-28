@@ -13,7 +13,7 @@ These are the settings most deployments change. The [environment tables](#standa
 | `MNEMIC_ROOT_PASSWORD_FILE` | None: one root-password source is required | Give `sa` its password from a [secret file](security.md#secrets-in-files). |
 | `MNEMIC_TLS` | `auto`: a self-signed certificate the server renews | `file`, to serve a [certificate of your own](installation.md#use-a-certificate-of-your-own). |
 | `MNEMIC_TLS_CLIENT_CA_FILE` | None | Require a client certificate from clients on other hosts ([mutual TLS](security.md#mutual-tls)). |
-| `MNEMIC_MAX_CONNECTIONS` | `1000` | Admit more or fewer concurrent connections. |
+| `MNEMIC_MAX_CONNECTIONS` | `1000` | Admit more or fewer concurrent sessions. |
 | `MNEMIC_STATEMENT_TIMEOUT` | None | Cancel every statement that runs longer than a [duration](#durations). |
 | `MNEMIC_AUDIT_MODE` | `off` | Keep a trail of authorization decisions ([audit](security.md#audit)). |
 | `MNEMIC_WAL_ARCHIVE_URI` | None | Archive the WAL for [point-in-time recovery](wal-archiving-pitr.md#configure-the-archive). |
@@ -162,7 +162,8 @@ Transport environment:
   MNEMIC_DIAGNOSTICS_PORT    Diagnostics port (default: 5151)
 
 Session environment (a duration is a whole number and ms, s, m, h or d, such as 30s):
-  MNEMIC_MAX_CONNECTIONS     Concurrent client connections (default: 1000)
+  MNEMIC_MAX_CONNECTIONS     Concurrent client sessions (default: 1000)
+  MNEMIC_MAX_WATCHES         Concurrent watches beside them (default: 5000)
   MNEMIC_REMEMBER_PASSWORD_CHECKS=off|<duration>
                              How long a checked password signs in cheaply (default: 10m)
   MNEMIC_STATEMENT_TIMEOUT   Deadline of every statement (default: none)
@@ -372,7 +373,8 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 |---|---|---|
 | `MNEMIC_DIAGNOSTICS_ADDRESS` | `127.0.0.1` | Numeric IPv4 or IPv6 address of the [diagnostics listener](operations.md#health-and-metrics). `0.0.0.0` or `::` serves it on every interface, so a scraper in another container can reach it, and `--check-ready` still reaches it through loopback. |
 | `MNEMIC_DIAGNOSTICS_PORT` | `5151` | Port of the diagnostics listener, `1` through `65535`. `--check-ready` and `mnemic-shell` read it too, so one variable moves the listener, the image's health check and the shell's connection to the local server. |
-| `MNEMIC_MAX_CONNECTIONS` | `1000` | Concurrent client connections, a positive whole number. The server closes a connection past the limit as it accepts it and logs `Connection limit reached` at `warn`. |
+| `MNEMIC_MAX_CONNECTIONS` | `1000` | Concurrent client sessions, a positive whole number. A client past the limit reads [`RESOURCE_PRESSURE`](MqlReference/errors.md#resource_pressure) and may try again. Three more sessions are kept for `sa`, so you can sign in to a full server. Give your applications a user of their own, or they take those too. The server logs `Connection limit reached` at `warn`, at most every 10 seconds, with the number refused since. |
+| `MNEMIC_MAX_WATCHES` | `5000` | Concurrent [watches](Protocol/connection.md#watches), a positive whole number: connections on which a client only waits to be told of changes in a [server group](Protocol/server-groups.md). A client's pool keeps one to each server of a group. They do not count toward `MNEMIC_MAX_CONNECTIONS`. Each costs about 24 KB of memory. |
 | `MNEMIC_REMEMBER_PASSWORD_CHECKS` | `10m` | A [duration](#durations) of at most `1d`, or `off`. For that long after it checked a user's password in full, the server signs the user in again with that password at a sixtieth of the cost. Read at start, and the log then says what holds ([remembered password checks](security.md#remembered-password-checks)). |
 | `MNEMIC_STATEMENT_TIMEOUT` | None | A [duration](#durations) after which the server cancels a statement with [`CANCELLED`](MqlReference/errors.md#cancelled), at most `4294967294ms`. A session's `SET STATEMENT TIMEOUT` and a statement's `OPTION(TIMEOUT ...)` override it ([statement timeouts](MqlReference/cancellation.md)). |
 | `MNEMIC_IDLE_SESSION_TIMEOUT` | None | A duration after which the server closes a session that sent no statement and holds no transaction. Pings do not count as statements. |
