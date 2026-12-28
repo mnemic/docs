@@ -87,9 +87,9 @@ Two transactions that write the same data at once cannot both commit: the second
 | The failure that decides the attempt | What `runTransaction` does |
 |---|---|
 | A `ConflictException`, `TransientException` or `ResourcePressureException` | Waits a short random time and runs the function again, up to 5 attempts, then throws the last failure. |
-| The connection's end before the `COMMIT` was written | On a pool, runs the function again on a new lease, within the same attempts. On a connection, throws the failure. |
+| The connection's end before the `COMMIT` was written | On a pool, runs the function again on a new lease, within the same attempts, or [as long as several servers change](several-servers.md#when-the-outcome-is-unknown). On a connection, throws the failure. |
 | A `COMMIT` written and never answered | Throws a `ConnectionLostException`. The `COMMIT` may have committed, so nothing runs again. A pool of several servers [asks what became of it](several-servers.md#when-the-outcome-is-unknown) first. |
-| A `ROLLBACK` that was written and failed | Closes the connection and throws a `RollbackFailedException`. |
+| Any of these, when the server answered the attempt's `ROLLBACK` with an error | Closes the connection and throws a `RollbackFailedException`. |
 | Any other failure, such as your function's own exception | Throws it at once. |
 
 Every Mnemic client retries by the same rule ([retrying transactions](../conventions.md#retrying-transactions)). The function may therefore run more than once, so it reads what it decides on inside the transaction, and returns what it hands back rather than setting it outside. Leave effects outside the database, such as sending an email, until `runTransaction` returned:
@@ -154,12 +154,12 @@ Reserved
 
 ### Details
 
-- A `RetryPolicy` waits a random time up to `initialDelay` seconds, 0.02 by default, after the first failed attempt. The ceiling doubles after each attempt up to `maxDelay`, 1 second by default. `maxAttempts`, 5 by default, counts the first run, so `maxAttempts: 1` runs the function once.
+- A `RetryPolicy` waits a random time up to `initialDelay` seconds, 0.02 by default, after the first failed attempt. The ceiling doubles after each attempt up to `maxDelay`, 1 second by default. `maxAttempts`, 5 by default, counts the first run, so `maxAttempts: 1` runs the function once. A pool of several servers counts only the attempts that ended in a `Conflict` or a `ResourcePressure`.
 - The wait goes through the connection's waiter, so on an event loop it suspends only its fiber. The `CancelHandle` given to `runTransaction` after its options ends the wait and runs nothing again ([cancellation](cancellation.md#transactions-and-batches)).
 - One failure decides, and it is the first failure of a statement your function sent, an error the server answered or the connection ending under it. A statement that failed makes the transaction abort-only, so it decides even when your function caught its exception.
 - Where no statement failed, the failure that ended the attempt decides: its `BEGIN TRANSACTION`'s, your function's own or its `COMMIT`'s. A `ConflictException` your function throws of its own, or an exception whose previous exception is one, runs it again too.
 - A statement the client refuses before sending it aborts nothing. One refused for what it holds, such as a value it cannot bind, is your function's own failure when the function lets it out. One refused because the connection had ended decides as the connection's end.
-- The client sends the `ROLLBACK` that ends a failed attempt only while the session holds the transaction, as the answer it read last reports: a refused `COMMIT` already ended it, and a session that ended rolled it back.
+- The client sends the `ROLLBACK` that ends a failed attempt only while the session holds the transaction, as the answer it read last reports: a refused `COMMIT` already ended it, and a session that ended rolled it back. A `ROLLBACK` lost with its connection is no failure of its own for the same reason.
 - A `RollbackFailedException`'s `failure`, also its previous exception, is the attempt's failure, and its `rollback` is the rollback's. Its `errorClass` and `errorCode` are those of the attempt's failure, so `$error->errorClass?->isRetryable()` tells whether a retry could cure it.
 - A [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/errors.md#engine-faults) from any statement of the attempt stops it too, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
 - On a connection, every statement other fibers send meanwhile belongs to the transaction. On a pool, the function runs on a leased connection of its own ([the pool](pooling.md)).

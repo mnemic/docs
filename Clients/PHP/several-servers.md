@@ -222,7 +222,9 @@ With one address and no group, a call opens the address itself and fails as `Con
 
 ## When the outcome is unknown
 
-The pool sends a statement again only when it knows that the first had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). When the answer to a write is lost, the call fails with a `TransactionOutcomeUnknownException`, whose `transactionId` names the transaction. `runTransaction` asks what became of its own by itself, for up to `settleTimeout`, and then returns the closure's value, runs it again or fails the same way.
+The pool sends a statement again only when it knows that the first had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). When the server that takes writes goes away or another takes over, it does so for up to `selectTimeout`, and at once where another server fits ([how often](../server-groups.md#how-often-it-is-sent-again)). `runTransaction` runs its function again as long. Its `RetryPolicy` holds for attempts that ended in a `Conflict` or a `ResourcePressure`, but with one attempt a function that ran never runs again.
+
+When the answer to a write is lost, the call fails with a `TransactionOutcomeUnknownException`, whose `transactionId` names the transaction. `runTransaction` asks what became of its own by itself, for up to `settleTimeout`, and then returns the closure's value, runs it again or fails the same way.
 
 For any other, ask with `transactionOutcome`. It asks again when the answer is lost, for up to `settleTimeout`. Its `age` is how many seconds ago the transaction began. It must never be too short, since the server may then answer `not-committed` for one it has forgotten:
 
