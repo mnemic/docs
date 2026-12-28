@@ -53,6 +53,27 @@ Start it again. `docker compose up` also recreates the container when `compose.y
 docker compose up --wait
 ```
 
+### How long a database takes to open
+
+Plan for two parts, and measure both on your own disk:
+
+| Part | When | It takes longer with |
+|---|---|---|
+| Recovery | After a kill or a crash | The WAL written since the last checkpoint |
+| Reading the data pages | At every open | The size of the database file, and the disk's throughput |
+
+The server reads the file in pieces of a megabyte, several at once. A file of 5 GB took 2.5 seconds on a local SSD that reads 2 GB a second. On a disk that reads 250 MB a second, 100 GB take about 7 minutes.
+
+A long open says every five seconds how far it is:
+
+```text
+Reading all 640101 pages of the file (5000 MB): the last data page and the row count of a collection are not kept for this file, so they are taken from its pages. The database opens when this is done.
+262144 of 640101 pages read (40%), 410 MB/s.
+Read all 640101 pages of the file in 12.2 s.
+```
+
+Give an orchestrator's start limit room for it. A start that is ended before the database is open begins again from nothing.
+
 ## Change the server's settings
 
 Keep each change to the compose file of [installation](installation.md#run-the-server) in `compose.override.yaml` beside `compose.yaml`, which Docker Compose reads with it. The other pages give each change as entries of that file. A file that takes the entries of two pages holds them in one list or section each, as this one holds the Prometheus settings of [health and metrics](#scrape-the-metrics-with-prometheus) and the archive key of [encrypted backups](backup-restore.md#encrypted-backups):
