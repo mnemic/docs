@@ -240,7 +240,7 @@ A change of the server that takes writes stays hidden from your program's calls:
 
 - A call goes on for 15 seconds, the `SelectTimeout`, from the end of its first attempt that a change of its server ended. An attempt that has its connection runs on past that time.
 - A `Conflict` or a `ResourcePressure` is no change of a server. Only `RunTx` runs again after one, for the attempts of its [retry policy](transactions.md#write-a-function-that-may-run-again).
-- When the time is over and a server fits, the call returns the failure of its last attempt. When none fits, it returns a `*mnemic.NoServerError` whose `Cause` is that failure.
+- When the time is over and a server fits, the call returns the failure of its last attempt. When none fits, it returns a `*mnemic.NoServerError` whose `Cause` is that failure. When the time ends as the next connection is being opened, it returns the failure of that opening, which wraps the last attempt's.
 - When another server takes over the writes, the one before has two seconds to show that it is alive, instead of five. So a call does not wait long for the answer of a server that is gone.
 
 What stays unknown is a `*mnemic.TxOutcomeUnknownError`: a statement whose answer was lost, or a `COMMIT` no server could tell about within the `SettleTimeout`. Ask about it later by the transaction's id and how long ago it began:
