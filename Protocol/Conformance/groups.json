@@ -15,6 +15,11 @@
     "schema": "16000000a500000000ff01010000000000010001020002004964",
     "row": "0a000000a4000000000007000000",
     "end of rows": "0f000000a2000000000000ffffffffffffffff",
+    "schema of an outcome": "33000000a500000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+    "committed": "23000000a40000000004110000001e0000002a0000000000000009000000636f6d6d6974746564",
+    "not-committed": "27000000a40000000006110000002200000000000000000000000d0000006e6f742d636f6d6d6974746564",
+    "running": "21000000a40000000006110000001c00000000000000000000000700000072756e6e696e67",
+    "unknown": "33000000a40000000002110000001c000000000000000000000007000000756e6b6e6f776e0e0000005245434f52445f45585049524544",
     "Transient/BUSY, nothing in doubt": "170000008100000000000800526566757365642e01044255535900",
     "SessionTerminated": "2e000000751700546865207365727665722069732073746f7070696e672e031253455353494f4e5f5445524d494e41544544"
   },
@@ -106,6 +111,62 @@
         {"execute": "WORK", "then": {"outcome": "unknown"}}
       ],
       "then": {"received": {"a": ["WORK"], "b": []}}
+    },
+    {
+      "name": "a lost COMMIT that committed",
+      "about": "The answer to the COMMIT is lost. The new server says that it committed, so the function succeeds and its work ran once.",
+      "section": "a-lost-commit",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": ["schema of an outcome", "committed", "end of rows"]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT"], "b": ["SHOW"]}}
+    },
+    {
+      "name": "a lost COMMIT that did not commit",
+      "about": "The new server says that the transaction did not commit, so the work runs again there.",
+      "section": "a-lost-commit",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": ["schema of an outcome", "not-committed", "end of rows"]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 2}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT"], "b": ["SHOW", "BEGIN", "WORK", "COMMIT"]}}
+    },
+    {
+      "name": "a lost COMMIT that still runs",
+      "about": "The new server says that the transaction still runs, so the client asks again until it learns that it committed.",
+      "section": "a-lost-commit",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": [["schema of an outcome", "running", "end of rows"], ["schema of an outcome", "running", "end of rows"], ["schema of an outcome", "committed", "end of rows"]]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT"], "b": ["SHOW", "SHOW", "SHOW"]}}
+    },
+    {
+      "name": "a lost COMMIT nobody knows of",
+      "about": "The new server cannot tell what became of the transaction, so its outcome is unknown, and nothing runs again.",
+      "section": "a-lost-commit",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": ["schema of an outcome", "unknown", "end of rows"]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "unknown", "runs": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT"], "b": ["SHOW"]}}
     },
     {
       "name": "a declared read cut before its first row",

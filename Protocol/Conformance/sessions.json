@@ -5727,6 +5727,1391 @@
       ]
     },
     {
+      "name": "server group at connect and on a change",
+      "about": "A session whose Connect asked for ServerGroup reads the report of the server's group in its Connect-Ok, and a newer one in a ServerGroup frame when the server that takes writes changes. Neither belongs to a request.",
+      "section": "server-groups.md#when-reports-arrive",
+      "kind": "server",
+      "requires": [
+        "ServerGroup"
+      ],
+      "gate": "A server plugin gave the server's group and its change, which a run against a live server has no plugin to do.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/1/receive/fields/serverGroup/instance",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel",
+        "/steps/2/expect/serverGroup/instance",
+        "/steps/9/receive/fields/instance",
+        "/steps/10/expect/instance"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 16
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b697400000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "frame": "6f00000080010000000100000001000900302e302e302d6b697400000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit",
+              "serverGroup": {
+                "groupId": "00000000-0000-4000-8000-000000000001",
+                "instance": "0100000000000000",
+                "number": "1",
+                "epoch": "7",
+                "revision": "00000000000000000000000000000001",
+                "flags": 15,
+                "stalenessMs": 0,
+                "reason": "",
+                "self": 0,
+                "writable": 0,
+                "servers": [
+                  {
+                    "id": "a",
+                    "host": "a.test",
+                    "port": 5150,
+                    "fingerprint": null
+                  },
+                  {
+                    "id": "b",
+                    "host": "b.test",
+                    "port": 5150,
+                    "fingerprint": null
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit",
+            "serverGroup": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "1",
+              "epoch": "7",
+              "revision": "00000000000000000000000000000001",
+              "flags": 15,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 0,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d000000020000000100000006000000746561706f74",
+            "frame": "1c000000a402000000000d000000020000000100000006000000746561706f74",
+            "fields": {
+              "requestId": 2,
+              "row": "000d000000020000000100000006000000746561706f74"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000000ffffffffffffffff",
+            "frame": "0f000000a2020000000000ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": false,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Id": 1,
+                "Item": "kettle",
+                "Qty": 2
+              },
+              {
+                "Id": 2,
+                "Item": "teapot",
+                "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "0000000000004000800000000000000101000000000000000200000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a000000780000000000004000800000000000000101000000000000000200000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "2",
+              "epoch": "8",
+              "revision": "00000000000000000000000000000001",
+              "flags": 4,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 1,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "pushed": "ServerGroup",
+            "groupId": "00000000-0000-4000-8000-000000000001",
+            "instance": "0100000000000000",
+            "number": "2",
+            "epoch": "8",
+            "revision": "00000000000000000000000000000001",
+            "flags": 4,
+            "stalenessMs": 0,
+            "reason": "",
+            "self": 0,
+            "writable": 1,
+            "servers": [
+              {
+                "id": "a",
+                "host": "a.test",
+                "port": 5150,
+                "fingerprint": null
+              },
+              {
+                "id": "b",
+                "host": "b.test",
+                "port": 5150,
+                "fingerprint": null
+              }
+            ]
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "03000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a003000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 3,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "03000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a503000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 3,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "03000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a403000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 3,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "03000000000d000000020000000100000006000000746561706f74",
+            "frame": "1c000000a403000000000d000000020000000100000006000000746561706f74",
+            "fields": {
+              "requestId": 3,
+              "row": "000d000000020000000100000006000000746561706f74"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "030000000000ffffffffffffffff",
+            "frame": "0f000000a2030000000000ffffffffffffffff",
+            "fields": {
+              "requestId": 3,
+              "sessionState": 0,
+              "statementOutcome": false,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Id": 1,
+                "Item": "kettle",
+                "Qty": 2
+              },
+              {
+                "Id": 2,
+                "Item": "teapot",
+                "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "server group that comes after connect",
+      "about": "A server that has no report when the client connects answers a plain Connect-Ok, and sends a ServerGroup once it has one.",
+      "section": "server-groups.md#when-reports-arrive",
+      "kind": "server",
+      "requires": [
+        "ServerGroup"
+      ],
+      "gate": "A server plugin gave the server's group and its change, which a run against a live server has no plugin to do.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel",
+        "/steps/3/receive/fields/instance",
+        "/steps/4/expect/instance"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 16
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "0000000000004000800000000000000101000000000000000100000000000000010000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a000000780000000000004000800000000000000101000000000000000100000000000000010000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "1",
+              "epoch": "1",
+              "revision": "00000000000000000000000000000001",
+              "flags": 4,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 1,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "pushed": "ServerGroup",
+            "groupId": "00000000-0000-4000-8000-000000000001",
+            "instance": "0100000000000000",
+            "number": "1",
+            "epoch": "1",
+            "revision": "00000000000000000000000000000001",
+            "flags": 4,
+            "stalenessMs": 0,
+            "reason": "",
+            "self": 0,
+            "writable": 1,
+            "servers": [
+              {
+                "id": "a",
+                "host": "a.test",
+                "port": 5150,
+                "fingerprint": null
+              },
+              {
+                "id": "b",
+                "host": "b.test",
+                "port": 5150,
+                "fingerprint": null
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "server group for a client that did not ask",
+      "about": "A session whose Connect did not ask for ServerGroup, as no client of 1.0 does, reads the Connect-Ok and the answers it always did from a server of a group.",
+      "section": "server-groups.md#what-a-client-asks-for",
+      "kind": "server",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d000000020000000100000006000000746561706f74",
+            "frame": "1c000000a402000000000d000000020000000100000006000000746561706f74",
+            "fields": {
+              "requestId": 2,
+              "row": "000d000000020000000100000006000000746561706f74"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000000ffffffffffffffff",
+            "frame": "0f000000a2020000000000ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": false,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Id": 1,
+                "Item": "kettle",
+                "Qty": 2
+              },
+              {
+                "Id": 2,
+                "Item": "teapot",
+                "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "declared reads",
+      "about": "A request that declares a read is answered as any query. The server refuses one whose statement writes before it runs, and one inside a transaction, which stays open.",
+      "section": "server-groups.md#declared-reads",
+      "kind": "server",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel",
+        "/steps/13/receive/fields/txId",
+        "/steps/13/receive/fields/message",
+        "/steps/14/expect/txId"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "020000002000000000ffffffffffffffff3d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "55000000a0020000002000000000ffffffffffffffff3d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 32,
+              "includeTotalCount": false,
+              "readSources": false,
+              "maxStalenessMs": 0,
+              "minPosition": "-1",
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d000000020000000100000006000000746561706f74",
+            "frame": "1c000000a402000000000d000000020000000100000006000000746561706f74",
+            "fields": {
+              "requestId": 2,
+              "row": "000d000000020000000100000006000000746561706f74"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000000ffffffffffffffff",
+            "frame": "0f000000a2020000000000ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": false,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Id": 1,
+                "Item": "kettle",
+                "Qty": 2
+              },
+              {
+                "Id": 2,
+                "Item": "teapot",
+                "Qty": 1
+              }
+            ]
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "030000002000000000ffffffffffffffff3f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "frame": "57000000a0030000002000000000ffffffffffffffff3f000000494e5345525420494e544f205b53686f705d2e5b4f72646572735d20285b49645d3a20332c205b4974656d5d3a20276c616d70272c205b5174795d3a2034290000",
+            "fields": {
+              "requestId": 3,
+              "flags": 32,
+              "includeTotalCount": false,
+              "readSources": false,
+              "maxStalenessMs": 0,
+              "minPosition": "-1",
+              "mql": "INSERT INTO [Shop].[Orders] ([Id]: 3, [Item]: 'lamp', [Qty]: 4)",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "03000000008f005468652072657175657374206465636c617265732074686174206974732073746174656d656e74206f6e6c792072656164732c20616e642074686973206f6e6520646f6573206e6f743a20612071756572792c204558504c41494e206f66206f6e6520776974686f757420414e414c595a452c2044455343524942452c204c49535420616e642053484f5720646f2e0011494e56414c49445f53544154454d454e54",
+            "frame": "aa0000008103000000008f005468652072657175657374206465636c617265732074686174206974732073746174656d656e74206f6e6c792072656164732c20616e642074686973206f6e6520646f6573206e6f743a20612071756572792c204558504c41494e206f66206f6e6520776974686f757420414e414c595a452c2044455343524942452c204c49535420616e642053484f5720646f2e0011494e56414c49445f53544154454d454e54",
+            "fields": {
+              "requestId": 3,
+              "sessionState": 0,
+              "message": "The request declares that its statement only reads, and this one does not: a query, EXPLAIN of one without ANALYZE, DESCRIBE, LIST and SHOW do.",
+              "errorClass": 0,
+              "code": "INVALID_STATEMENT"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 0,
+            "code": "INVALID_STATEMENT"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "040000000011000000424547494e205452414e53414354494f4e0000",
+            "frame": "1d000000a0040000000011000000424547494e205452414e53414354494f4e0000",
+            "fields": {
+              "requestId": 4,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "BEGIN TRANSACTION",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "040000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "frame": "5c000000a3040000000102000000000000000039005472616e73616374696f6e20737461727465643a2030303030303030302d303030302d343030302d383030302d303030303030303030303031010000000000004000800000000000000100",
+            "fields": {
+              "requestId": 4,
+              "sessionState": 1,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction started: 00000000-0000-4000-8000-000000000001",
+              "txId": "00000000-0000-4000-8000-000000000001",
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 4,
+            "result": "ok",
+            "sessionState": 1,
+            "resultKind": 2,
+            "affectedCount": "0",
+            "txId": "00000000-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "050000002000000000ffffffffffffffff3d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "55000000a0050000002000000000ffffffffffffffff3d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 5,
+              "flags": 32,
+              "includeTotalCount": false,
+              "readSources": false,
+              "maxStalenessMs": 0,
+              "minPosition": "-1",
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "05000000019f00412072657175657374206465636c617265732074686174206974732073746174656d656e74206f6e6c792072656164732c20616e642061207472616e73616374696f6e20697320696e2070726f67726573732c2077686f73652073746174656d656e747320616c6c2072756e20696e2069742e2053656e64207468652073746174656d656e7420776974686f757420746865206465636c61726174696f6e2e0019494e56414c49445f5452414e53414354494f4e5f5354415445",
+            "frame": "c20000008105000000019f00412072657175657374206465636c617265732074686174206974732073746174656d656e74206f6e6c792072656164732c20616e642061207472616e73616374696f6e20697320696e2070726f67726573732c2077686f73652073746174656d656e747320616c6c2072756e20696e2069742e2053656e64207468652073746174656d656e7420776974686f757420746865206465636c61726174696f6e2e0019494e56414c49445f5452414e53414354494f4e5f5354415445",
+            "fields": {
+              "requestId": 5,
+              "sessionState": 1,
+              "message": "A request declares that its statement only reads, and a transaction is in progress, whose statements all run in it. Send the statement without the declaration.",
+              "errorClass": 0,
+              "code": "INVALID_TRANSACTION_STATE"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 5,
+            "result": "error",
+            "sessionState": 1,
+            "errorClass": 0,
+            "code": "INVALID_TRANSACTION_STATE"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "060000000008000000524f4c4c4241434b0000",
+            "frame": "14000000a0060000000008000000524f4c4c4241434b0000",
+            "fields": {
+              "requestId": 6,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "ROLLBACK",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 163,
+            "payload": "060000000002000000000000000018005472616e73616374696f6e20726f6c6c6564206261636b2e0000",
+            "frame": "2b000000a3060000000002000000000000000018005472616e73616374696f6e20726f6c6c6564206261636b2e0000",
+            "fields": {
+              "requestId": 6,
+              "sessionState": 0,
+              "resultKind": 2,
+              "affectedCount": "0",
+              "message": "Transaction rolled back.",
+              "txId": null,
+              "subscriptionId": null,
+              "subscriptionKind": null
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 6,
+            "result": "ok",
+            "sessionState": 0,
+            "resultKind": 2,
+            "affectedCount": "0"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "a declared read at a position without a server group",
+      "about": "A server that belongs to no group keeps no positions, so it refuses a read that must have reached one.",
+      "section": "server-groups.md#declared-reads",
+      "kind": "server",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "0200000020881300002a000000000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "55000000a00200000020881300002a000000000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 32,
+              "includeTotalCount": false,
+              "readSources": false,
+              "maxStalenessMs": 5000,
+              "minPosition": "42",
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "020000000068004120726561642063616e206e616d652074686520706f736974696f6e206974732064617461206d75737420686176652072656163686564206f6e6c79206f6e20612073657276657220746861742062656c6f6e677320746f2061207365727665722067726f75702e0015464541545552455f4e4f545f535550504f52544544",
+            "frame": "8700000081020000000068004120726561642063616e206e616d652074686520706f736974696f6e206974732064617461206d75737420686176652072656163686564206f6e6c79206f6e20612073657276657220746861742062656c6f6e677320746f2061207365727665722067726f75702e0015464541545552455f4e4f545f535550504f52544544",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "message": "A read can name the position its data must have reached only on a server that belongs to a server group.",
+              "errorClass": 0,
+              "code": "FEATURE_NOT_SUPPORTED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 0,
+            "code": "FEATURE_NOT_SUPPORTED"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "the outcome of a transaction",
+      "about": "A client asks a server of a group what became of a transaction with SHOW TRANSACTION OUTCOME, which answers one row, for each of the four outcomes.",
+      "section": "requests.md#unknown-commit-outcomes",
+      "kind": "server",
+      "gate": "A server plugin gave the server's group and its change, which a run against a live server has no plugin to do.",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "frame": "5c000000a002000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW TRANSACTION OUTCOME '00000000-0000-4000-8000-000000000001' OPTION(AGE '2s')",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "frame": "33000000a502000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "0200000004110000001e0000002a0000000000000009000000636f6d6d6974746564",
+            "frame": "23000000a40200000004110000001e0000002a0000000000000009000000636f6d6d6974746564",
+            "fields": {
+              "requestId": 2,
+              "row": "04110000001e0000002a0000000000000009000000636f6d6d6974746564"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "020000000001ffffffffffffffff",
+            "frame": "0f000000a2020000000001ffffffffffffffff",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "statementOutcome": true,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Outcome": "committed",
+                "Position": "42",
+                "Reason": null
+              }
+            ]
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "03000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "frame": "5c000000a003000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "fields": {
+              "requestId": 3,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW TRANSACTION OUTCOME '00000000-0000-4000-8000-000000000001' OPTION(AGE '2s')",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "03000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "frame": "33000000a503000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "fields": {
+              "requestId": 3,
+              "schema": "ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "0300000006110000002200000000000000000000000d0000006e6f742d636f6d6d6974746564",
+            "frame": "27000000a40300000006110000002200000000000000000000000d0000006e6f742d636f6d6d6974746564",
+            "fields": {
+              "requestId": 3,
+              "row": "06110000002200000000000000000000000d0000006e6f742d636f6d6d6974746564"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "030000000001ffffffffffffffff",
+            "frame": "0f000000a2030000000001ffffffffffffffff",
+            "fields": {
+              "requestId": 3,
+              "sessionState": 0,
+              "statementOutcome": true,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 3,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Outcome": "not-committed",
+                "Position": null,
+                "Reason": null
+              }
+            ]
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "04000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "frame": "5c000000a004000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "fields": {
+              "requestId": 4,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW TRANSACTION OUTCOME '00000000-0000-4000-8000-000000000001' OPTION(AGE '2s')",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "04000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "frame": "33000000a504000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "fields": {
+              "requestId": 4,
+              "schema": "ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "0400000006110000001c00000000000000000000000700000072756e6e696e67",
+            "frame": "21000000a40400000006110000001c00000000000000000000000700000072756e6e696e67",
+            "fields": {
+              "requestId": 4,
+              "row": "06110000001c00000000000000000000000700000072756e6e696e67"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "040000000001ffffffffffffffff",
+            "frame": "0f000000a2040000000001ffffffffffffffff",
+            "fields": {
+              "requestId": 4,
+              "sessionState": 0,
+              "statementOutcome": true,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 4,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Outcome": "running",
+                "Position": null,
+                "Reason": null
+              }
+            ]
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "05000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "frame": "5c000000a005000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "fields": {
+              "requestId": 5,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW TRANSACTION OUTCOME '00000000-0000-4000-8000-000000000001' OPTION(AGE '2s')",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "05000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "frame": "33000000a505000000ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e",
+            "fields": {
+              "requestId": 5,
+              "schema": "ff0101000000000003000c000007004f7574636f6d650201000800506f736974696f6e0c01000600526561736f6e"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "0500000002110000001c000000000000000000000007000000756e6b6e6f776e0e0000005245434f52445f45585049524544",
+            "frame": "33000000a40500000002110000001c000000000000000000000007000000756e6b6e6f776e0e0000005245434f52445f45585049524544",
+            "fields": {
+              "requestId": 5,
+              "row": "02110000001c000000000000000000000007000000756e6b6e6f776e0e0000005245434f52445f45585049524544"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 162,
+            "payload": "050000000001ffffffffffffffff",
+            "frame": "0f000000a2050000000001ffffffffffffffff",
+            "fields": {
+              "requestId": 5,
+              "sessionState": 0,
+              "statementOutcome": true,
+              "totalCount": "-1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 5,
+            "result": "rows",
+            "sessionState": 0,
+            "rows": [
+              {
+                "Outcome": "unknown",
+                "Position": null,
+                "Reason": "RECORD_EXPIRED"
+              }
+            ]
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
+      "name": "the outcome of a transaction without a server group",
+      "about": "A server that belongs to no group keeps no record of transactions and refuses SHOW TRANSACTION OUTCOME with FEATURE_NOT_SUPPORTED.",
+      "section": "requests.md#unknown-commit-outcomes",
+      "kind": "server",
+      "varies": [
+        "/steps/1/receive/fields/serverVersion",
+        "/steps/1/receive/fields/schemaLevel",
+        "/steps/2/expect/serverVersion",
+        "/steps/2/expect/schemaLevel"
+      ],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "frame": "5c000000a002000000005000000053484f57205452414e53414354494f4e204f5554434f4d45202730303030303030302d303030302d343030302d383030302d30303030303030303030303127204f5054494f4e284147452027327327290000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "SHOW TRANSACTION OUTCOME '00000000-0000-4000-8000-000000000001' OPTION(AGE '2s')",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "0200000000910053484f57205452414e53414354494f4e204f5554434f4d452061736b73207468652073657276657227732067726f75702c20616e642074686973207365727665722062656c6f6e677320746f206e6f6e652e20412073657276657220616c6f6e65206b65657073206e6f207265636f7264206f6620746865207472616e73616374696f6e73207468617420656e6465642e0015464541545552455f4e4f545f535550504f52544544",
+            "frame": "b0000000810200000000910053484f57205452414e53414354494f4e204f5554434f4d452061736b73207468652073657276657227732067726f75702c20616e642074686973207365727665722062656c6f6e677320746f206e6f6e652e20412073657276657220616c6f6e65206b65657073206e6f207265636f7264206f6620746865207472616e73616374696f6e73207468617420656e6465642e0015464541545552455f4e4f545f535550504f52544544",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "message": "SHOW TRANSACTION OUTCOME asks the server's group, and this server belongs to none. A server alone keeps no record of the transactions that ended.",
+              "errorClass": 0,
+              "code": "FEATURE_NOT_SUPPORTED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 0,
+            "code": "FEATURE_NOT_SUPPORTED"
+          }
+        },
+        {
+          "close": "client"
+        }
+      ]
+    },
+    {
       "name": "statement annotations for a client that did not ask",
       "about": "A session whose Connect did not ask for StatementAnnotations, as no client of 1.0 does, receives no StatementAnnotations frame, though a server plugin set values on its answer.",
       "section": "requests.md#answers",
@@ -10718,6 +12103,802 @@
           "expect": {
             "answer": 2,
             "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ServerGroup a Connect did not ask for",
+      "about": "A ServerGroup on a session whose Connect did not ask for it faults the connection, and the request awaiting its answer has an unknown outcome.",
+      "section": "server-groups.md#malformed-reports",
+      "kind": "client",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "00000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a0000007800000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "1",
+              "epoch": "7",
+              "revision": "00000000000000000000000000000001",
+              "flags": 15,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 0,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "body"
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ServerGroup before Connect-Ok",
+      "about": "A ServerGroup before the Connect-Ok of a Connect that asked for it faults the connection, and the Connect's outcome is unknown.",
+      "section": "server-groups.md#malformed-reports",
+      "kind": "client",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 16
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "00000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a0000007800000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "1",
+              "epoch": "7",
+              "revision": "00000000000000000000000000000001",
+              "flags": 15,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 0,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "body"
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Connect-Ok with a report a Connect did not ask for",
+      "about": "A Connect-Ok with a report on a session whose Connect did not ask for ServerGroup has bytes after its last field and faults the connection.",
+      "section": "server-groups.md#malformed-reports",
+      "kind": "client",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "frame": "2400000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f7264",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b697400000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "frame": "6f00000080010000000100000001000900302e302e302d6b697400000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit",
+              "serverGroup": {
+                "groupId": "00000000-0000-4000-8000-000000000001",
+                "instance": "0100000000000000",
+                "number": "1",
+                "epoch": "7",
+                "revision": "00000000000000000000000000000001",
+                "flags": 15,
+                "stalenessMs": 0,
+                "reason": "",
+                "self": 0,
+                "writable": 0,
+                "servers": [
+                  {
+                    "id": "a",
+                    "host": "a.test",
+                    "port": 5150,
+                    "fingerprint": null
+                  },
+                  {
+                    "id": "b",
+                    "host": "b.test",
+                    "port": 5150,
+                    "fingerprint": null
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "fault": "body"
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a report that is not newer",
+      "about": "A client ignores a report of the instance it knows whose number is not higher, and the connection goes on.",
+      "section": "server-groups.md#when-reports-arrive",
+      "kind": "client",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 16
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "0000000000004000800000000000000101000000000000000200000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a000000780000000000004000800000000000000101000000000000000200000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "2",
+              "epoch": "8",
+              "revision": "00000000000000000000000000000001",
+              "flags": 4,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 1,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "pushed": "ServerGroup",
+            "groupId": "00000000-0000-4000-8000-000000000001",
+            "instance": "0100000000000000",
+            "number": "2",
+            "epoch": "8",
+            "revision": "00000000000000000000000000000001",
+            "flags": 4,
+            "stalenessMs": 0,
+            "reason": "",
+            "self": 0,
+            "writable": 1,
+            "servers": [
+              {
+                "id": "a",
+                "host": "a.test",
+                "port": 5150,
+                "fingerprint": null
+              },
+              {
+                "id": "b",
+                "host": "b.test",
+                "port": 5150,
+                "fingerprint": null
+              }
+            ]
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "00000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a0000007800000000000040008000000000000001010000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "1",
+              "epoch": "7",
+              "revision": "00000000000000000000000000000001",
+              "flags": 15,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 0,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "00000000000040008000000000000001010000000000000002000000000000000900000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a0000007800000000000040008000000000000001010000000000000002000000000000000900000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "2",
+              "epoch": "9",
+              "revision": "00000000000000000000000000000001",
+              "flags": 15,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 0,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "send": {
+            "opcode": 112,
+            "payload": "0102030405060708",
+            "frame": "09000000700102030405060708",
+            "fields": {
+              "payload": "0102030405060708"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 113,
+            "payload": "0102030405060708",
+            "frame": "09000000710102030405060708",
+            "fields": {
+              "echo": "0102030405060708"
+            }
+          }
+        },
+        {
+          "expect": {
+            "pong": "0102030405060708"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a report of another instance",
+      "about": "Of two reports of different instances the one that arrived later is newer, whatever their numbers.",
+      "section": "server-groups.md#when-reports-arrive",
+      "kind": "client",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 16
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "0000000000004000800000000000000101000000000000000500000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a000000780000000000004000800000000000000101000000000000000500000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "5",
+              "epoch": "8",
+              "revision": "00000000000000000000000000000001",
+              "flags": 4,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 1,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "pushed": "ServerGroup",
+            "groupId": "00000000-0000-4000-8000-000000000001",
+            "instance": "0100000000000000",
+            "number": "5",
+            "epoch": "8",
+            "revision": "00000000000000000000000000000001",
+            "flags": 4,
+            "stalenessMs": 0,
+            "reason": "",
+            "self": 0,
+            "writable": 1,
+            "servers": [
+              {
+                "id": "a",
+                "host": "a.test",
+                "port": 5150,
+                "fingerprint": null
+              },
+              {
+                "id": "b",
+                "host": "b.test",
+                "port": 5150,
+                "fingerprint": null
+              }
+            ]
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "00000000000040008000000000000001020000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a0000007800000000000040008000000000000001020000000000000001000000000000000700000000000000000000000000000000000000000000010f0000000000000002016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0200000000000000",
+              "number": "1",
+              "epoch": "7",
+              "revision": "00000000000000000000000000000001",
+              "flags": 15,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 0,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "pushed": "ServerGroup",
+            "groupId": "00000000-0000-4000-8000-000000000001",
+            "instance": "0200000000000000",
+            "number": "1",
+            "epoch": "7",
+            "revision": "00000000000000000000000000000001",
+            "flags": 15,
+            "stalenessMs": 0,
+            "reason": "",
+            "self": 0,
+            "writable": 0,
+            "servers": [
+              {
+                "id": "a",
+                "host": "a.test",
+                "port": 5150,
+                "fingerprint": null
+              },
+              {
+                "id": "b",
+                "host": "b.test",
+                "port": 5150,
+                "fingerprint": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a report among an answer's rows",
+      "about": "A server that lost the right to take writes may tell it among the frames of an answer, which goes on or ends with its Error, and a client routes the report by its opcode.",
+      "section": "server-groups.md#when-reports-arrive",
+      "kind": "client",
+      "requires": [
+        "ServerGroup"
+      ],
+      "varies": [],
+      "steps": [
+        {
+          "send": {
+            "opcode": 96,
+            "payload": "010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "frame": "2800000060010000000100040073686f700200736111006b69742d726f6f742d70617373776f726410000000",
+            "fields": {
+              "requestId": 1,
+              "protocolVersion": 1,
+              "dbName": "shop",
+              "user": "sa",
+              "password": "kit-root-password",
+              "features": 16
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 128,
+            "payload": "010000000100000001000900302e302e302d6b6974",
+            "frame": "1600000080010000000100000001000900302e302e302d6b6974",
+            "fields": {
+              "requestId": 1,
+              "schemaLevel": 1,
+              "protocolVersion": 1,
+              "serverVersion": "0.0.0-kit"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 1,
+            "result": "connected",
+            "schemaLevel": 1,
+            "serverVersion": "0.0.0-kit"
+          }
+        },
+        {
+          "send": {
+            "opcode": 160,
+            "payload": "02000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "frame": "49000000a002000000003d00000046524f4d205b53686f705d2e5b4f72646572735d204f52444552204259205b49645d2053454c454354205b49645d2c205b4974656d5d2c205b5174795d0000",
+            "fields": {
+              "requestId": 2,
+              "flags": 0,
+              "includeTotalCount": false,
+              "readSources": false,
+              "mql": "FROM [Shop].[Orders] ORDER BY [Id] SELECT [Id], [Item], [Qty]",
+              "parameters": []
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 165,
+            "payload": "02000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "frame": "27000000a502000000ff010100000000000300010200020049640c000004004974656d0100000300517479",
+            "fields": {
+              "requestId": 2,
+              "schema": "ff010100000000000300010200020049640c000004004974656d0100000300517479"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 164,
+            "payload": "02000000000d0000000100000002000000060000006b6574746c65",
+            "frame": "1c000000a402000000000d0000000100000002000000060000006b6574746c65",
+            "fields": {
+              "requestId": 2,
+              "row": "000d0000000100000002000000060000006b6574746c65"
+            }
+          }
+        },
+        {
+          "receive": {
+            "opcode": 120,
+            "payload": "0000000000004000800000000000000101000000000000000200000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "frame": "5a000000780000000000004000800000000000000101000000000000000200000000000000080000000000000000000000000000000000000000000001040000000000000102016106612e746573741e1400016206622e746573741e1400",
+            "fields": {
+              "groupId": "00000000-0000-4000-8000-000000000001",
+              "instance": "0100000000000000",
+              "number": "2",
+              "epoch": "8",
+              "revision": "00000000000000000000000000000001",
+              "flags": 4,
+              "stalenessMs": 0,
+              "reason": "",
+              "self": 0,
+              "writable": 1,
+              "servers": [
+                {
+                  "id": "a",
+                  "host": "a.test",
+                  "port": 5150,
+                  "fingerprint": null
+                },
+                {
+                  "id": "b",
+                  "host": "b.test",
+                  "port": 5150,
+                  "fingerprint": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "pushed": "ServerGroup",
+            "groupId": "00000000-0000-4000-8000-000000000001",
+            "instance": "0100000000000000",
+            "number": "2",
+            "epoch": "8",
+            "revision": "00000000000000000000000000000001",
+            "flags": 4,
+            "stalenessMs": 0,
+            "reason": "",
+            "self": 0,
+            "writable": 1,
+            "servers": [
+              {
+                "id": "a",
+                "host": "a.test",
+                "port": 5150,
+                "fingerprint": null
+              },
+              {
+                "id": "b",
+                "host": "b.test",
+                "port": 5150,
+                "fingerprint": null
+              }
+            ]
+          }
+        },
+        {
+          "receive": {
+            "opcode": 129,
+            "payload": "02000000001b00546865207365727665722074616b6573206e6f207772697465732e01135345525645525f524f4c455f4348414e474544",
+            "frame": "380000008102000000001b00546865207365727665722074616b6573206e6f207772697465732e01135345525645525f524f4c455f4348414e474544",
+            "fields": {
+              "requestId": 2,
+              "sessionState": 0,
+              "message": "The server takes no writes.",
+              "errorClass": 1,
+              "code": "SERVER_ROLE_CHANGED"
+            }
+          }
+        },
+        {
+          "expect": {
+            "answer": 2,
+            "result": "error",
+            "sessionState": 0,
+            "errorClass": 1,
+            "code": "SERVER_ROLE_CHANGED"
           }
         }
       ]
