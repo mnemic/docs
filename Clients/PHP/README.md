@@ -20,7 +20,7 @@ The client needs a 64-bit PHP because an `INT64` decodes into PHP's `int`. On a 
 | Package or extension | What needs it |
 |---|---|
 | `ext-openssl` | `tcps://` connections, the TLS a server uses by default ([connecting](connecting.md)). |
-| `ext-sockets` | Resolving a host name to every IPv6 and IPv4 address, and connecting without blocking an event loop ([host names](connecting.md#host-names)). |
+| `ext-sockets` | Resolving a host name to every IPv6 and IPv4 address ([host names](connecting.md#host-names)). |
 | `ext-apcu` | Leaving word for the next process of the server that answered last ([under FPM](several-servers.md#under-fpm)). |
 | `revolt/event-loop` | `RevoltWaiter`, which runs statements on fibers of an event loop ([blocking or fibers](connecting.md#blocking-or-fibers)). |
 | `open-telemetry/api` | `Mnemic\Telemetry\OpenTelemetry`, its spans and metrics ([telemetry](telemetry.md)). |

@@ -637,9 +637,9 @@ It prints:
 A host that is an IPv4 or IPv6 address is connected to as it is. A host name is resolved first, and how depends on `ext-sockets`:
 
 - With `ext-sockets`, the client resolves the name through `getaddrinfo` to every IPv6 and IPv4 address in the resolver's order, then races them. IPv6 and IPv4 take turns, and the next attempt starts when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used. The lookup itself always blocks the process, and an event loop with it, since PHP resolves a name only by a call that waits for the resolver. The attempts that follow do not block a loop.
-- Without `ext-sockets`, PHP's own connect resolves the name and tries each of its addresses in turn. It blocks the process, and an event loop with it, for the lookup and the attempts.
+- Without `ext-sockets`, PHP lists only the IPv4 addresses of a name. The client races the address PHP's own connect takes for the name, which may be an IPv6 one, and those IPv4 addresses in the same way. The lookups block the process, and an event loop with it. The attempts do not.
 
-PHP resolves a name only by a call that takes no timeout, so the connect timeout bounds the attempts to connect, not a lookup that hangs, as when the resolver does not answer. A host given as an address is looked up by nothing.
+PHP resolves a name only by a call that takes no timeout, so the connect timeout bounds the attempts to connect, not a lookup that hangs, as when the resolver does not answer. A host given as an address is looked up by nothing. With [several servers](several-servers.md#under-fpm) and no event loop, a lookup that hangs also holds up the connections to the other servers, so give addresses there, or use a resolver on the same machine.
 
 ## Closing
 
