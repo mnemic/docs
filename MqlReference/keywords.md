@@ -70,7 +70,7 @@ Contextual: `SKIPUNCHANGEDUPDATES`, `CACHECURRENTVERSION`, `RESTRICT`, `CASCADE`
 - `MOVE` and `FIRST` form [`MOVE FIELD … FIRST`](ddl.md#move-a-field), whose `LAST`, `BEFORE` and `AFTER` keep their reserved roles.
 - `EXISTING` and `DOCUMENTS` end [`ADD SUBTYPE … FOR EXISTING DOCUMENTS`](ddl.md#make-a-collection-polymorphic), whose `FOR` keeps its reserved role.
 
-Contextual while the optional vector-index plugin is loaded: `VAMANA`, `INDEXES`, `METRIC`, `MAX_DEGREE`, `BUILD_LIST`, `ALPHA` and `FILTER_FIELDS`, the words of `CREATE VECTOR INDEX` and `LIST VECTOR INDEXES` ([vector search](vectors.md)).
+Contextual while the optional vector-index plugin is loaded: `VAMANA`, `INDEXES`, `METRIC`, `MAX_DEGREE`, `BUILD_LIST`, `ALPHA`, `FILTER_FIELDS` and `IN_SERVICE`, the words of `CREATE VECTOR INDEX` and `LIST VECTOR INDEXES` ([vector search](vectors.md)).
 
 ## Types
 

@@ -160,7 +160,7 @@ CREATE VECTOR INDEX <name> ON <collection> (<vector field>) USING VAMANA
   [WHERE <condition>]
   [WITH (<option> = <value> [, ...])]
 DROP VECTOR INDEX <name> ON <collection>
-LIST VECTOR INDEXES [ON <collection>]
+LIST VECTOR INDEXES [ON <collection>] [WITH (IN_SERVICE = ON | OFF)]
 ```
 
 Create an index on the products' embeddings, list it, search through it and drop it:
@@ -233,7 +233,7 @@ The options of `WITH`:
 | `Alpha` | `FLOAT64` | `ALPHA`, as written. |
 | `FilterFields` | `STRING`, nullable | `FILTER_FIELDS` as comma-joined dotted paths, NULL for none. |
 | `FilterText` | `STRING`, nullable | The partial index's `WHERE`, NULL for a full index. |
-| `InService` | `BOOL` | `FALSE` while the index is brought up to date in the background and `NEAREST APPROXIMATE` answers exactly ([memory and recovery](#memory-and-recovery)). |
+| `InService` | `BOOL` | Only with `WITH (IN_SERVICE = ON)`. `FALSE` while the index is brought up to date in the background and `NEAREST APPROXIMATE` answers exactly ([memory and recovery](#memory-and-recovery)). |
 
 ### Errors
 
