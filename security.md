@@ -33,10 +33,11 @@ A change of users, roles or grants whose outcome only a restart's recovery can t
 A full password check takes about a sixth of a second of one core, on purpose. When a server comes back after a restart, every connection of every client signs in at once, mostly with the same few passwords. So the server remembers for 10 minutes that a user's password passed the full check, and accepts the user's next sign-ins with it at a sixtieth of the cost.
 
 - **What stays the same.** A wrong password gets the full check every time and counts against the limits on failed sign-ins. A changed password, a disabled user or a dropped one ends what is remembered at once, also for a sign-in that is running.
-- **What is kept.** The server keeps no password, only a value derived from it with a key of the process. Both exist in memory alone, for at most 1,024 users, and appear in no log, view or metric. The time counts from the full check and is not extended by later sign-ins.
-- **What it costs.** Whoever can read the whole memory of the server's process can test guesses at the passwords of the users who signed in during those 10 minutes, at a sixtieth of the cost of a guess at the stored hash. A weak password falls sooner that way. A long random one does not.
+- **What is kept.** Of the password it remembers only a value derived from it with a key of the process. Both exist in memory alone, for at most 1,024 users, and appear in no log, view or metric. The time counts from the full check and is not extended by later sign-ins.
+- **What it costs.** Whoever can read the whole memory of the server's process can test guesses at the passwords of the users who signed in during those 10 minutes, at a sixtieth of the cost of a guess at the stored hash. A weak password falls sooner that way. A long random one does not. The same reader finds passwords in clear, whether checks are remembered or not: `sa`'s configured one, and those of clients that signed in lately, until the memory they lay in is used again.
+- **What outlives it.** A core dump, a hibernation image and a page in the operating system's swap keep what the memory held. Run the server without core dumps (`ulimit -c 0`, or `LimitCORE=0` in a systemd unit), and on a machine whose swap is encrypted or off. Let nobody but the server's own operating system user and the machine's administrators read its memory. The container image already refuses dumps by the .NET diagnostics tools.
 
-Set `MNEMIC_REMEMBER_PASSWORD_CHECKS` to a shorter [duration](configuration.md#durations), or to `off` to give every sign-in the full check.
+Set `MNEMIC_REMEMBER_PASSWORD_CHECKS` to a shorter [duration](configuration.md#durations), or to `off` to give every sign-in the full check. The server reads it at start, so a change takes a restart, which ends everything remembered. The server log says at each start whether checks are remembered: `A password that passed its check is remembered for 00:10:00.` or `No password check is remembered: every sign-in gets the full check.`
 
 ## Secrets in files
 
@@ -491,7 +492,7 @@ A data directory is encrypted from its first start or never: a database is encry
 
 Keep the key file off the data volume, since a copy of the volume beside its key reads as plaintext. Back it up apart from the volume: without its key a database cannot be opened, and neither can a backup of it. A start without the key exits with code `2` and prints `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE is not set, and the databases of the data directory '/data' are encrypted (ENCRYPTION_KEY_REQUIRED). Set it to the key file they were encrypted under.`
 
-Encryption at rest covers what the server writes. Encrypt the volume as well where crash dumps or the operating system's swap can hold a database's pages, and test recovery with the real key lifecycle. Page checksums detect corruption in every database. Without storage encryption they do not conceal what a page holds.
+Encryption at rest covers what the server writes. Encrypt the volume as well where crash dumps or the operating system's swap can hold a database's pages, and test recovery with the real key lifecycle. The same dumps and swap can hold passwords ([remembered password checks](#remembered-password-checks)). Page checksums detect corruption in every database. Without storage encryption they do not conceal what a page holds.
 
 An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_KEY_FILE` has no [point-in-time recovery](wal-archiving-pitr.md) ([limitations](limitations.md#deployment)).
 
