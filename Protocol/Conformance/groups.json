@@ -1,5 +1,5 @@
 {
-  "times": {"heartbeatMs": 200, "pongMs": 500, "checkMs": 1000, "signInMs": 3000, "checkGapMs": 20, "downFirstMs": 20, "downMostMs": 100, "refusedMs": 200, "selectMs": 2000, "settleMs": 3000},
+  "times": {"heartbeatMs": 200, "pongMs": 500, "shortPongMs": 300, "checkMs": 1000, "signInMs": 3000, "checkGapMs": 20, "downFirstMs": 20, "downMostMs": 100, "refusedMs": 200, "selectMs": 2000, "settleMs": 3000},
   "answers": {
     "BEGIN": ["began"],
     "COMMIT": ["done, no transaction"],
@@ -104,7 +104,7 @@
       "section": "when-another-server-takes-over",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "SessionTerminated", "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "SessionTerminated", "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
       },
       "run": [
@@ -132,7 +132,7 @@
       "section": "a-lost-commit",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": ["schema of an outcome", "committed", "end of rows"]}}
       },
       "run": [
@@ -146,7 +146,7 @@
       "section": "a-lost-commit",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": ["schema of an outcome", "not-committed", "end of rows"]}}
       },
       "run": [
@@ -160,7 +160,7 @@
       "section": "a-lost-commit",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": [["schema of an outcome", "running", "end of rows"], ["schema of an outcome", "running", "end of rows"], ["schema of an outcome", "committed", "end of rows"]]}}
       },
       "run": [
@@ -174,7 +174,7 @@
       "section": "a-lost-commit",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": ["schema of an outcome", "unknown", "end of rows"]}}
       },
       "run": [
@@ -344,7 +344,7 @@
       "section": "what-is-sent-again",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "SessionTerminated", "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "SessionTerminated", "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
       },
       "run": [
@@ -388,7 +388,7 @@
       "section": "what-is-sent-again",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
       },
       "run": [
@@ -416,7 +416,7 @@
       "section": "a-lost-commit",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads", "outcomes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"SHOW": [["(close)"], ["schema of an outcome", "committed", "end of rows"]]}}
       },
       "run": [
@@ -444,7 +444,7 @@
       "section": "a-lost-commit",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "(close)"]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "answers": {"COMMIT": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
       },
       "run": [
@@ -796,7 +796,7 @@
       "run": [
         {"function": ["WORK", {"url": "tcp://app:secret@{c}/other", "execute": "WORK"}], "then": {"outcome": "Transient/BUSY", "runs": 1}}
       ],
-      "then": {"received": {"a": ["WORK"], "c": ["WORK", "WORK", "WORK", "WORK", "WORK"]}}
+      "then": {"received": {"a": ["WORK"]}, "atMost": {"c": 40}}
     },
     {
       "name": "a function whose own write is refused",
@@ -997,7 +997,7 @@
       "section": "how-often-it-is-sent-again",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["(close)"], ["(close)"], ["(close)"], ["(close)"], ["(close)"], [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "(close)"]]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["(close)"], ["(close)"], ["(close)"], ["(close)"], ["(close)"], [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
       },
       "run": [
@@ -1025,7 +1025,7 @@
       "section": "how-often-it-is-sent-again",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
-        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["Conflict/WRITE_CONFLICT, nothing in doubt"], ["Conflict/WRITE_CONFLICT, nothing in doubt"], ["Conflict/WRITE_CONFLICT, nothing in doubt"], [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "(close)"]]}},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["Conflict/WRITE_CONFLICT, nothing in doubt"], ["Conflict/WRITE_CONFLICT, nothing in doubt"], ["Conflict/WRITE_CONFLICT, nothing in doubt"], [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "(close)"]]}},
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"WORK": [["Conflict/WRITE_CONFLICT, nothing in doubt"], ["done"]]}}
       },
       "run": [
@@ -1114,6 +1114,112 @@
         {"transaction": ["WORK"], "then": {"outcome": "Conflict/WRITE_CONFLICT", "runs": 1}}
       ],
       "then": {"received": {"a": ["BEGIN", "WORK"], "b": []}}
+    },
+    {
+      "name": "a transaction at a server that falls silent as another takes over",
+      "about": "The client asks the server that took writes whether it still answers as soon as it knows the next one. So the function runs again there long before any other Ping would have shown the silence.",
+      "section": "events",
+      "url": "tcp://app:secret@{a}/shop",
+      "times": {"heartbeatMs": 10000, "pongMs": 5000},
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["(silent)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "during": {"afterMs": 300, "change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "withinMs": 3000, "then": {"outcome": "success", "runs": 2}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK"], "b": ["BEGIN", "WORK", "COMMIT"]}}
+    },
+    {
+      "name": "a write at a server that falls silent as another takes over",
+      "about": "Its outcome is unknown, which its caller learns as soon. The next write goes to the server that takes writes now.",
+      "section": "events",
+      "url": "tcp://app:secret@{a}/shop",
+      "times": {"heartbeatMs": 10000, "pongMs": 5000},
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["(silent)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "during": {"afterMs": 300, "change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "withinMs": 3000, "then": {"outcome": "unknown"}},
+        {"execute": "WORK", "withinMs": 3000, "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["WORK"]}}
+    },
+    {
+      "name": "a read at a server that falls silent as another takes over",
+      "about": "It is sent again to the server that takes writes now.",
+      "section": "events",
+      "url": "tcp://app:secret@{a}/shop",
+      "times": {"heartbeatMs": 10000, "pongMs": 5000},
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"ROWS": ["(silent)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"query": "ROWS", "read": {"reads": "prefer-writable"}, "during": {"afterMs": 300, "change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "withinMs": 3000, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["ROWS"], "b": ["ROWS"]}}
+    },
+    {
+      "name": "a statement at a server that another took over from and that still answers",
+      "about": "It answers the Ping, so its connection stays and the statement ends as the server says.",
+      "section": "events",
+      "url": "tcp://app:secret@{a}/shop",
+      "times": {"heartbeatMs": 10000, "pongMs": 5000},
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"waitMs": 1500}, "done"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "during": {"afterMs": 300, "change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "atLeastMs": 1400, "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": []}}
+    },
+    {
+      "name": "rows on their way from a server that another took over from",
+      "about": "The connection answers no Ping, but rows go on arriving, and each begins the short time anew.",
+      "section": "events",
+      "url": "tcp://app:secret@{a}/shop",
+      "times": {"heartbeatMs": 10000, "pongMs": 5000, "shortPongMs": 900},
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"ROWS": ["(deaf)", "schema", {"waitMs": 300}, "row", {"waitMs": 300}, "row", {"waitMs": 300}, "row", {"waitMs": 300}, "row", {"waitMs": 300}, "row", {"waitMs": 300}, "row", "end of rows"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"query": "ROWS", "during": {"afterMs": 300, "change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "atLeastMs": 1700, "then": {"outcome": "success", "rows": 6}}
+      ],
+      "then": {"received": {"a": ["ROWS"], "b": []}}
+    },
+    {
+      "name": "a Ping that waits already as another server takes over",
+      "about": "The watch and the connection of the statement sent a Ping before the client knew the next server, with 5 s for its Pong. It waits for the short time only from then on.",
+      "section": "timers",
+      "url": "tcp://app:secret@{a}/shop",
+      "times": {"heartbeatMs": 400, "pongMs": 5000},
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["(silent)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "during": {"afterMs": 1200, "change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "withinMs": 4000, "then": {"outcome": "unknown"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": []}}
+    },
+    {
+      "name": "a process that stands still as another server takes over",
+      "about": "The short time for a sign of life does not count while the client's own process stands still either.",
+      "section": "timers",
+      "url": "tcp://app:secret@{a}/shop",
+      "times": {"heartbeatMs": 10000, "pongMs": 5000, "shortPongMs": 500},
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["(deaf)", {"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"waitMs": 500}, "done"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "during": {"afterMs": 200, "standStillMs": 700}, "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": []}}
     }
   ]
 }

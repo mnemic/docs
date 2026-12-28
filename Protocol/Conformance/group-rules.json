@@ -1,5 +1,5 @@
 {
-  "timers": {"heartbeatMs": 10000, "pongMs": 5000, "checkMs": 5000, "signInMs": 30000, "checkGapMs": 500, "downFirstMs": 500, "downMostMs": 10000, "refusedMs": 10000, "selectMs": 15000, "settleMs": 30000, "latencyWindowMs": 15, "staleFloorMs": 2000, "pauseFirstMs": 20, "pauseMostMs": 1000, "attempts": 5},
+  "timers": {"heartbeatMs": 10000, "pongMs": 5000, "shortPongMs": 2000, "checkMs": 5000, "signInMs": 30000, "checkGapMs": 500, "downFirstMs": 500, "downMostMs": 10000, "refusedMs": 10000, "selectMs": 15000, "settleMs": 30000, "latencyWindowMs": 15, "staleFloorMs": 2000, "pauseFirstMs": 20, "pauseMostMs": 1000, "attempts": 5},
   "timersWithoutWatches": {"nextCheckMs": 1000},
   "rules": {
     "no-group-is-single": "The only given address tells of no group, so the client works with it as with a server alone: no watch, no check, nothing between calls.",
@@ -41,6 +41,7 @@
     "check-makes-up": "A check succeeds with a Connect-Ok whose report is of the client's group, and makes the server `Up`.",
     "check-succeeds-with-a-known-report": "A check succeeds too when it brings back a report the client already has.",
     "failure-makes-suspect": "An `Up` server whose connection could not be opened, ended in use or got no Pong is `Suspect`: it gets no new work, its connections that await an answer send a Ping, and it is checked at once.",
+    "one-another-took-over-from-is-asked": "When a report of a higher epoch names another server that takes writes, the watch of the one that took them before and its connections that await an answer send a Ping at once, which has 2 s for a sign of life in place of 5. Not when that server said so itself.",
     "failed-check-makes-down": "A check that cannot reach a `New`, `Suspect` or `Refused` server makes it `Down`, and it is checked again after 0.5 s.",
     "steps-double": "Each further check that cannot reach a `Down` server doubles the wait before the next, up to 10 s.",
     "check-gap": "One check of a server begins at least 0.5 s after its last one began.",
@@ -3434,6 +3435,104 @@
         {"at": 4, "choose": {"call": 2, "goesOnFrom": 1, "reads": "read-only"}, "then": {"chosen": {"2": "wait"}}},
         {"at": 13, "wait": true, "then": {"chosen": {}}},
         {"at": 14, "wait": true, "then": {"chosen": {"2": "b"}}}
+      ]
+    },
+    {
+      "name": "a server that falls silent as another takes over",
+      "about": "Its watch and its connections that await an answer have 2 s for a sign of life, and not the 5 s of any other Ping. No Pong comes, so it is checked like any server that failed.",
+      "section": "events",
+      "rules": ["one-another-took-over-from-is-asked", "failure-makes-suspect"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a", "probeShort": []}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 1000, "report": {"from": "b", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "b", "probeShort": ["a"], "probe": [], "states": {"a": "Up"}}},
+        {"at": 1100, "report": {"from": "b", "epoch": 9, "flags": ["writes", "reads", "staleReads"]}, "then": {"probeShort": []}},
+        {"at": 3000, "failed": {"server": "a", "by": "ping"}, "then": {"states": {"a": "Suspect"}, "check": ["a"], "probeShort": []}}
+      ]
+    },
+    {
+      "name": "a server that says itself that another takes writes",
+      "about": "It has just answered, so nobody asks whether it does.",
+      "section": "events",
+      "rules": ["highest-epoch-wins"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a", "probeShort": []}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 1000, "report": {"from": "a", "epoch": 8, "flags": ["reads", "staleReads"], "writable": "b"}, "then": {"writable": null, "probeShort": []}},
+        {"at": 1001, "report": {"from": "b", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "b", "probeShort": []}}
+      ]
+    },
+    {
+      "name": "a higher epoch is known before who takes writes in it",
+      "about": "The server that took writes is asked once, in the moment a report names another one, whoever tells it.",
+      "section": "events",
+      "rules": ["one-another-took-over-from-is-asked"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b", "c"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a", "probeShort": []}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 3, "report": {"from": "c", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 1000, "report": {"from": "c", "epoch": 8, "flags": ["reads", "staleReads"]}, "then": {"writable": null, "probeShort": []}},
+        {"at": 1500, "report": {"from": "c", "epoch": 8, "flags": ["reads", "staleReads"], "writable": "b"}, "then": {"writable": null, "probeShort": ["a"]}},
+        {"at": 1600, "report": {"from": "b", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "b", "probeShort": []}}
+      ]
+    },
+    {
+      "name": "the same server takes writes again in a higher epoch",
+      "about": "No other took over, so nothing is asked.",
+      "section": "events",
+      "rules": ["highest-epoch-wins"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a", "probeShort": []}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 1000, "report": {"from": "b", "epoch": 8, "flags": ["reads", "staleReads"]}, "then": {"writable": null, "probeShort": []}},
+        {"at": 1500, "report": {"from": "b", "epoch": 8, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 1600, "report": {"from": "a", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a", "probeShort": []}}
+      ]
+    },
+    {
+      "name": "a server that failed before another took over",
+      "about": "While it is `Suspect` its connections may still await an answer, for 5 s, so they are asked with the short time. Once it is `Down` it has none that anybody waits for.",
+      "section": "events",
+      "rules": ["one-another-took-over-from-is-asked"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b", "c"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a", "probeShort": []}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 3, "report": {"from": "c", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"probeShort": []}},
+        {"at": 1000, "failed": {"server": "a", "by": "ended"}, "then": {"states": {"a": "Suspect"}, "probe": ["a"], "probeShort": [], "check": ["a"]}},
+        {"at": 1200, "report": {"from": "b", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "b", "probe": [], "probeShort": ["a"]}},
+        {"at": 2000, "failed": {"server": "b", "by": "ended"}, "then": {"states": {"b": "Suspect"}, "check": ["b"], "probe": ["b"]}},
+        {"at": 2001, "failed": {"server": "b", "by": "opening"}, "then": {"states": {"b": "Down"}}},
+        {"at": 2400, "report": {"from": "c", "epoch": 9, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "c", "probeShort": []}}
+      ]
+    },
+    {
+      "name": "a server that the next one's list names no more",
+      "about": "The client forgets it, and asks on the connections that still await an answer from it.",
+      "section": "events",
+      "rules": ["one-another-took-over-from-is-asked", "gone-from-the-list-is-forgotten"],
+      "given": ["b", "c"],
+      "servers": ["a", "b", "c"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["b", "c"]}},
+        {"at": 1, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"check": ["a"]}},
+        {"at": 2, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 3, "report": {"from": "c", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {}},
+        {"at": 1000, "report": {"from": "b", "epoch": 8, "revision": 2, "servers": ["b", "c"], "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "b", "forget": ["a"], "probeShort": ["a"]}}
       ]
     }
   ]

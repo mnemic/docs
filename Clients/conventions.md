@@ -274,6 +274,8 @@ A client that emits telemetry follows the OpenTelemetry semantic conventions for
 
 The OpenTelemetry conventions name nothing like the `mnemic.client.*` metrics, which a client that follows several servers has. Each carries `db.system.name` and no server or database, since a group's servers come and go and each address would be a series of its own.
 
+Connections whose attributes are the same are one measurement, also when they lead to several servers: the client adds them up before it reports. What reads a gauge keeps the last of several values with the same attributes and loses the others.
+
 A statement the client refuses before sending it is an operation like any other, with a span and a duration. Its `error.type` says why the client refused it, which [retrying transactions](#retrying-transactions) tells apart the same way:
 
 - **For what it holds, for a limit, or on a handle the application finished**, it is `Refused`. That covers a value outside its type's range, text that is not strict UTF-8, a frame longer than the limit in force, and a connection that used every request identifier, which has not ended but takes no further request. It also covers a pool the application closed, a lease it gave back, including a transaction made through such a lease ([connection pools](#connection-pools)), and a transaction that already ended.

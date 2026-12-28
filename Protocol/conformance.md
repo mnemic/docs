@@ -399,6 +399,7 @@ A `report` has the fields of the wire, those left out at these values:
 | `check` | Every server whose check began at this step, with its address when that is not its own letter's, sorted. An opening that goes on as a check is none that began. |
 | `closeCheck` | Every server whose check, still running, was closed since no call is without a connection, sorted. Only a client without watches does so. |
 | `ping`, `probe` | Every server whose watch sent a Ping, and every one whose connections that await an answer did, sorted. |
+| `probeShort` | Every server whose watch and whose connections that await an answer sent a Ping with the [short time](../Clients/server-groups.md#timers), `shortPongMs`, sorted. |
 | `close`, `closeThrough`, `forget` | Every server whose idle connections closed, whose connections that carry work on closed, and that the client knows no more, sorted. |
 | `chosen` | What each call was given at this step, by its number: a server, `wait`, `{"through": "b"}` for a connection to `b` that does not ask for `ServedHere`, or `{"error": …}`. It holds every call given something, and a call that goes on waiting is given nothing. |
 | `bounds` | What the call chosen at this step is sent with, if it were sent now: `maxStalenessMs` and `minPosition`, or `null` when it is sent without the Read flag. |
@@ -441,20 +442,21 @@ The file holds scenarios of up to three scripted servers on loopback, played to 
 | `frames` | Whole frames in hexadecimal, by name. A frame whose opcode, its fifth byte, is `0x80` or more carries the request's identifier in the four bytes behind it, zero here. |
 | `scenarios` | The scenarios. |
 
-An answer is a list. Each entry is the name of a frame, `done`, which is `done, in the transaction` between `BEGIN` and `COMMIT` and `done, no transaction` elsewhere, `(close)`, which ends the connection, `(deaf)`, after which the connection answers no Ping, or an object:
+An answer is a list. Each entry is the name of a frame, `done`, which is `done, in the transaction` between `BEGIN` and `COMMIT` and `done, no transaction` elsewhere, `(close)`, which ends the connection, `(deaf)`, after which the connection answers no Ping, `(silent)`, after which the server answers nothing any more on any connection, as a process that was stopped, or an object:
 
 - `{"push": …}`: the server takes this report as its own and writes it as a ServerGroup on every connection that asked, on the one it answers too, before its next entry.
 - `{"change": {"b": …}}`: another server takes this report and pushes it.
 - `{"waitMs": 300}`: the server waits so many milliseconds before its next entry.
 - `{"frame": "row", "times": 1000}`: the server sends this frame so many times.
 
-An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A `ROLLBACK` is answered by the server's own `answers` too, and ends the transaction. A server answers each Ping and ResetSession by itself, and a CancelRequest changes nothing.
+An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A `ROLLBACK` is answered by the server's own `answers` too, and ends the transaction. A server answers each Ping and ResetSession by itself, a Ping also while it waits with an entry of an answer, and a CancelRequest changes nothing.
 
 | Member of a scenario | Meaning |
 |---|---|
 | `name`, `about`, `section` | As in `group-rules.json`. |
 | `url` | The URL the pool is made with. `{a}` stands for the address of server `a`, `127.0.0.1` and the port it listens on. |
 | `ownWrites` | `false` where the pool is made with own writes turned off. |
+| `times` | The timers the client is set to for this scenario in place of the file's. The file's hold for those it does not name. |
 | `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. A list holds one for each `Connect` with a database, `null` for a Connect-Ok, the last for every later one. `leastAgeMs` is the least `AGE` a [question about a transaction](../Clients/server-groups.md#a-lost-commit) must give, 1 when left out. The id of a server is its letter. `needsNoWait` is `true` where a question about a transaction may leave out its `WAIT`, as an application's may. `readsBytesPerSecond` is the most the server reads from each connection in a second, with a receive buffer of 64 KiB. An entry with `leadsTo` is an address and no server: a new connection there reaches the server it names, and stays with it. |
 | `run` | What the application does, one step after another. |
 | `then` | `received`: the statements each server named received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. `atMost`: how many of them each server named received at the most, where their number depends on the pauses drawn. `declared`: for the same statements, the bounds each was sent with as a declared read, with `minPosition` `null` for none, or `null` for a statement that is no declared read. |
@@ -478,7 +480,9 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 | `answer` | The answer to `transactionOutcome`: `committed`, `not-committed`, `running` or `unknown`. |
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
 
-A client without background work begins the next check beside one that has run for 100 ms here, in place of 1 s, so that `withinMs` holds for it too. One that runs one call at a time leaves out "an address that leads to another server", the one with `together`. One that never gives the application a connection without a transaction for a function leaves out the two with `function`, "a function whose failure comes from elsewhere" and "a function whose own write is refused". One whose player cannot hold its own process leaves out "a process that stands still", and one that sends no Ping may leave out both that one and "a statement that takes long to send".
+A client without background work begins the next check beside one that has run for 100 ms here, in place of 1 s, so that `withinMs` holds for it too. One that runs one call at a time leaves out "an address that leads to another server", the one with `together`. One that never gives the application a connection without a transaction for a function leaves out the two with `function`, "a function whose failure comes from elsewhere" and "a function whose own write is refused". One whose player cannot hold its own process leaves out "a process that stands still", and one that sends no Ping may leave out both that one and "a statement that takes long to send". The same goes for "a process that stands still as another server takes over", and one that sends no Ping leaves out the four in which `a` falls silent, the ones with `(silent)`.
+
+One thing a client tests itself, since no server can order its steps: the client ends the [opening](../Clients/server-groups.md#pools-and-watches) of a call because its server became `Suspect`, and the server is `Up` again before the call goes on. The call then succeeds on a new connection to that server. It fails neither with a cancellation nor with an error of the server, no failure is held against either, and it is not given the connection that was ended.
 
 A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. With `needsNoWait` it also takes one without a `WAIT`. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
 
