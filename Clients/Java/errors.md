@@ -90,7 +90,7 @@ Every exception the client throws for a database reason is one of these, each wi
 | `RequestTimeoutException`, a `CancelledException` | A statement's or a batch's own timeout passed. | Those of `CancelledException`. |
 | `PoolExhaustedException` | An acquire found every connection of the pool leased for its whole acquire timeout ([the pool](pooling.md#sizing-and-waiting)). | `maxSize()`, the pool's size.<br>`waited()`, how long it waited. |
 | `NoServerException` | None of several servers fitted a call within the time to choose one, or the addresses given are not of one group ([several servers](several-servers.md#when-no-server-fits)). | `code()`, one of the class's constants.<br>`isRetryable()`.<br>`waited()`, how long it waited.<br>`servers()`, each with its address, state and last failure. |
-| `BatchException` | A statement of a batch failed, or its `COMMIT` was refused, and nothing of the batch committed ([batches](transactions.md#batches)). | `index()`, the statement's.<br>`outcomes()`, the answers before it.<br>`failure()`, the failure, also its cause. |
+| `BatchException` | A statement of a batch failed, or its `COMMIT` was refused, and nothing of the batch committed but what a statement commits by itself ([batches](transactions.md#batches)). | `index()`, the statement's.<br>`outcomes()`, the answers before it.<br>`failure()`, the failure, also its cause. |
 
 The client refuses some calls before anything is sent:
 
