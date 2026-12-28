@@ -31,6 +31,8 @@
     "User/INSUFFICIENT_PRIVILEGE, nothing in doubt": "290000008100000000000800526566757365642e0016494e53554646494349454e545f50524956494c45474500",
     "Transient/STATEMENT_DRAINED, nothing in doubt": "240000008100000000000800526566757365642e011153544154454d454e545f445241494e454400",
     "Transient/BUSY": "160000008100000000000800526566757365642e010442555359",
+    "Cancellation/CANCELLED": "1b0000008100000000000800526566757365642e030943414e43454c4c4544",
+    "Cancellation/COMMIT_OUTCOME_UNKNOWN": "280000008100000000000800526566757365642e0316434f4d4d49545f4f5554434f4d455f554e4b4e4f574e",
     "User/INSUFFICIENT_PRIVILEGE": "280000008100000000000800526566757365642e0016494e53554646494349454e545f50524956494c454745",
     "User/AUTHENTICATION_FAILED": "270000008100000000000800526566757365642e001541555448454e5449434154494f4e5f4641494c4544"
   },
@@ -764,6 +766,199 @@
         {"query": "ROWS", "pauseMs": 1500, "then": {"outcome": "success", "rows": 400000}}
       ],
       "then": {"received": {"a": ["ROWS"]}}
+    },
+    {
+      "name": "a function whose failure comes from elsewhere",
+      "about": "The function's own write succeeded. Then a write it sent to another pool failed in a way that is sent again, which that pool did as often as it may. That says nothing of the first write, so the function does not run again.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"], "servers": ["a"]}},
+        "c": {"tells": {"epoch": 3, "flags": ["writes", "reads", "staleReads"], "group": 2, "servers": ["c"]}, "answers": {"WORK": ["Transient/BUSY, nothing in doubt"]}}
+      },
+      "run": [
+        {"function": ["WORK", {"url": "tcp://app:secret@{c}/other", "execute": "WORK"}], "then": {"outcome": "Transient/BUSY", "runs": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "c": ["WORK", "WORK", "WORK", "WORK", "WORK"]}}
+    },
+    {
+      "name": "a function whose own write is refused",
+      "about": "The one statement the function sent failed, and nothing of it took effect, so the function runs again.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["Transient/BUSY, nothing in doubt"], ["done"]]}}
+      },
+      "run": [
+        {"function": ["WORK"], "then": {"outcome": "success", "runs": 2}}
+      ],
+      "then": {"received": {"a": ["WORK", "WORK"]}}
+    },
+    {
+      "name": "own writes after a lost answer on a lease",
+      "about": "The pool sends nothing again there and its holder gets the failure. The pool notes all the same that nobody knows the position of the write, so the next read asks for current data.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": ["schema", "row", "position 9, current", "end of rows"]}}
+      },
+      "run": [
+        {"lease": ["WORK"]},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["ROWS", "ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}, {"maxStalenessMs": 5000, "minPosition": 9}]}}
+    },
+    {
+      "name": "own writes after a lost answer on one address",
+      "about": "The URL turns following off, so the pool sends nothing again. The server still tells of a group, and may only read a moment later, so the next read asks for current data.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop?direct=true",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["(close)"]}}
+      },
+      "run": [
+        {"execute": "WORK"},
+        {"query": "ROWS", "read": {"reads": "nearest", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK", "ROWS"]}, "declared": {"a": [null, {"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
+      "name": "own writes after rows that broke off",
+      "about": "The statement is no declared read, so it may have written although it returns rows. Its outcome is unknown when the connection ends before its last row, it is not sent again, and the next read asks for current data.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["schema", "row", "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"query": "WORK", "then": {"outcome": "unknown", "rows": 1}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
+      "name": "a question of the application whose answer is lost",
+      "about": "The application asks what became of the transaction. An answer that was lost or says that the server is busy tells nothing, so the client asks again. It never fails with another transaction's id, such as that of the question.",
+      "section": "a-lost-commit",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads", "outcomes"]}, "needsNoWait": true, "answers": {"COMMIT": ["(close)"], "SHOW": [["schema of an outcome", "unknown", "end of rows"], ["(close)"], ["Transient/BUSY, nothing in doubt"], ["schema of an outcome", "committed", "end of rows"]]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "unknown", "runs": 1}},
+        {"transactionOutcome": {"ageMs": 5000}, "then": {"outcome": "success", "answer": "committed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT", "SHOW", "SHOW", "SHOW", "SHOW"]}}
+    },
+    {
+      "name": "an address that leads to another server",
+      "about": "The given address leads to a server that only reads from now on, as one of a balancer may. The second of the two writes opens a connection there and learns of it. The idle connections that reached the first server stay that server's, so no read is given one and none runs in circles until its time is over.",
+      "section": "pools-and-watches",
+      "url": "tcp://app:secret@{x}/shop",
+      "servers": {
+        "x": {"leadsTo": "a"},
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"waitMs": 300}, "done"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "success"}},
+        {"leads": {"x": "b"}},
+        {"together": [{"execute": "WORK", "then": {"outcome": "success"}}, {"execute": "WORK", "then": {"outcome": "success"}}]},
+        {"query": "ROWS", "read": {"reads": "read-only"}, "withinMs": 1000, "then": {"outcome": "success", "rows": 1}},
+        {"query": "ROWS", "read": {"reads": "read-only"}, "withinMs": 1000, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK", "WORK", "WORK"], "b": ["ROWS", "ROWS"]}}
+    },
+    {
+      "name": "a statement that takes long to send",
+      "about": "The server takes its bytes so slowly that a Ping waits behind them for longer than a Pong may take. Bytes that leave show that the server is there, so the client keeps the connection.",
+      "section": "timers",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "readsBytesPerSecond": 2097152}
+      },
+      "run": [
+        {"execute": "WORK", "parameterBytes": 4194304, "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"]}}
+    },
+    {
+      "name": "a process that stands still",
+      "about": "A laptop that sleeps, a debugger or a long garbage collection holds the client while it awaits an answer. When it goes on, the time for a Pong is over before it could read anything, which says nothing about the server.",
+      "section": "timers",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["(deaf)", {"waitMs": 500}, "done"]}}
+      },
+      "run": [
+        {"execute": "WORK", "during": {"afterMs": 300, "standStillMs": 700}, "then": {"outcome": "success"}},
+        {"execute": "WORK", "during": {"afterMs": 300, "standStillMs": 700}, "then": {"outcome": "success"}},
+        {"execute": "WORK", "during": {"afterMs": 300, "standStillMs": 700}, "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK", "WORK", "WORK"]}}
+    },
+    {
+      "name": "own writes after a write behind a COMMIT",
+      "about": "The COMMIT told its position and ended the transaction, so the next statement committed by itself. Its answer was lost, which the position before it says nothing of.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"COMMIT": ["position 7, current", "done, no transaction"], "MORE": ["(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"lease": ["BEGIN TRANSACTION", "WORK", "COMMIT", "MORE"]},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT", "MORE"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
+      "name": "own writes after an answer whose code says that the outcome is unknown",
+      "about": "The error does not say whether anything is in doubt, and its code does. So the write may have taken effect, and the next read asks for current data.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["Cancellation/COMMIT_OUTCOME_UNKNOWN"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK"},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
+      "name": "own writes after rows whose call was cancelled",
+      "about": "The caller cancels while the rows of a statement that may write arrive, and the connection ends. Whatever the caller is told, the next read asks for current data.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["schema", "row", {"waitMs": 300}, "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"query": "WORK", "cancelAfterMs": 100},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
+      "name": "own writes after rows the application left",
+      "about": "The application takes the first row of a statement that may write and leaves the others. The client then cancels it, reads its answer to the end or closes the connection, and the next read asks for current data in each case.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["schema", "row", {"waitMs": 100}, "Cancellation/CANCELLED"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"query": "WORK", "leaveAfterRows": 1, "then": {"rows": 1}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
     }
   ]
 }

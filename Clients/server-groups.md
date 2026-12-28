@@ -120,11 +120,12 @@ A pool that follows a group sets flag [`0x08`](../Protocol/requests.md#flags) on
 - **After a row.** A statement or a declared read that handed a row to the application is never sent again. It fails, or its outcome is unknown, as the table says.
 - **Written.** A request counts as written from its first byte, since a client cannot know how much of it arrived. A transaction counts as not written until its `BEGIN` is.
 - **Where.** The attempt [chooses](#choosing-a-server) anew, and the server of the one that ended goes last. After a `Conflict` or a `ResourcePressure` it does not, since they say nothing about the server.
-- **How often.** At most 5 attempts, with the pauses of [retrying transactions](conventions.md#retrying-transactions). The first pause is left out when another server that fits is already known. An attempt of which nothing was written counts as none. Such attempts in a row share one time to choose a server, and the call fails when it ends.
+- **How often.** At most 5 attempts, with the pauses of [retrying transactions](conventions.md#retrying-transactions). The first pause is left out when another server that fits is already known. An attempt of which nothing was written counts as none. Such attempts in a row share one time to choose a server, and the call fails when it ends. The first of them is followed by the next at once. After the second in a row comes the first pause, and the pauses grow from there, since a server may end each session as it begins.
 - **A batch** is one transaction and one request, so the table treats it as one statement. A client that sends it as `BEGIN`, its statements and `COMMIT` sends it again when it failed before `COMMIT` was written, and otherwise its outcome is unknown.
 - **A server that stops** ends its statements with [`STATEMENT_DRAINED`](../MqlReference/errors.md#statement_drained) before anything of them was committed, and answers the requests it never started so too, when the client asked for [`StatementDrained`](../Protocol/connection.md#features). Every client asks for it on every `Connect`, so such work is sent again. What has no answer when the session ends is as the table says.
+- **A function given a connection without a transaction**, where a client offers one, has statements that commit one by one. It runs again only when it sent one statement there, that statement failed, and its failure ended the function. A failure from elsewhere, such as another pool's, decides nothing, however alike it looks. A transaction function is another matter: its attempt is rolled back first, so it runs again by the failure that [decides the attempt](conventions.md#retrying-transactions), which may come from elsewhere.
 - **Never sent again:** what runs on a lease, in a transaction begun by hand or on a single connection.
-- **One time limit.** A caller's timeout covers choosing, pauses and repeats together. Nothing is sent again after the caller cancelled.
+- **One time limit.** A caller's timeout covers choosing, pauses and repeats together. Nothing is sent again after the caller cancelled. A pause ends when the pool closes, and the call then fails as for a closed pool, whatever was decided about it before.
 
 ### A lost COMMIT
 
@@ -151,7 +152,7 @@ It fails so too when the server does not answer outcomes, or the settling time e
 
 It does the same when the answer says that the outcome is in doubt. When the caller cancels meanwhile, the function fails with `TransactionOutcomeUnknown` too, since a cancellation would say that nothing happened.
 
-An application asks the same by the client's own [method](#options-in-each-language), with the id `TransactionOutcomeUnknown` carries and the age of the transaction. It has to give an age that is never too short. Without one, the answer is `unknown` for a transaction the server has no trace of.
+An application asks the same by the client's own [method](#options-in-each-language), with the id `TransactionOutcomeUnknown` carries and the age of the transaction. It has to give an age that is never too short. Without one, the answer is `unknown` for a transaction the server has no trace of. The question changes nothing, so the client asks again when its answer is lost or has the class `Transient`, until the settling time ends. Then it fails with `TransactionOutcomeUnknown` and the id that was asked about, never with that of the question's own transaction.
 
 ## When another server takes over
 
@@ -223,7 +224,7 @@ A list that no `Up` server has had for two heartbeats is replaced by the newest 
 
 A server is known by its id, which its own reports name as `self`. A given address has no id until a server answers there. For each server the client keeps the given addresses that led to it, in the order it found them, and after them the one the list names. It uses the one that answered last. When a check fails there, or the server refuses the client, on a call's connection too, it turns to the next in that order, and after the last to the first. A failure at another address than the one in use, as of a check that began before the server answered elsewhere, turns to nothing.
 
-A given address belongs to the server that answered there last, also when the connection was opened for another one before the address led elsewhere. So it is never the given address of two servers.
+A given address belongs to the server that answered there last, also when the connection was opened for another one before the address led elsewhere. So it is never the given address of two servers. A pool keeps its idle connections by server and not by address for the same reason: one to the server that answered there before serves no call to the one that does now.
 
 Whether the list names a server goes by its id in the list the client holds, whenever it is asked. A server the list names is never forgotten.
 
@@ -265,7 +266,7 @@ Timers use a clock that never goes back.
 | Timer | Value |
 |---|---|
 | Heartbeat | A Ping on each watch as soon as it is open and then every 10 s, which also measures the round trip. The first value is the average, and each later one weighs 0.2. |
-| Liveness | A connection that awaits an answer sends a Ping every 10 s, and at once when its server becomes `Suspect`. When nothing arrives within 5 s, neither the Pong nor anything else, the client closes the connection. A Pong waits behind the rows on their way, so whatever arrives begins the 5 s anew. Time in which the client reads nothing, since the application has not taken the rows it has, does not count. |
+| Liveness | A connection that awaits an answer sends a Ping every 10 s, and at once when its server becomes `Suspect`. When nothing moves for 5 s, the client closes the connection. The Ping waits behind the statement being sent and the Pong behind the rows on their way, so bytes that leave ahead of the Ping and bytes that arrive begin the 5 s anew. What the client sends behind the Ping proves nothing, since it may leave although the server is silent. Time in which the client reads nothing, since the application has not taken the rows it has, does not count. Nor does time in which the client's process stood still, as when a laptop sleeps: it counts the 5 s in steps of which none counts for more than its length, or reads what waits before it decides. |
 | Opening | The [defaults](conventions.md#defaults) for TCP, TLS and the Connect answer, within the time to choose a server. |
 | A check | 5 s until its `Connect` is written, and then 30 s for the answer, the server's own limit for a sign-in. A server that many clients sign in to at once is slow, and one that gives up early only comes back to the end of the queue. |
 | Gap between checks | 0.5 s at least from the start of one check of a server to the start of the next. |
@@ -316,9 +317,11 @@ A pool keeps, for each database, the highest `mnemic.position` of all answers, e
 
 The position of a write is unknown in each of these cases:
 
-- Its answer was lost, or the caller stopped waiting for it by a timeout or a cancellation.
-- The answer is in doubt, with `outcome` 1.
+- Its answer was lost, or the caller stopped waiting for it by a timeout or a cancellation, or left some of its rows unread.
+- The answer is in doubt, with `outcome` 1, or its code is [`COMMIT_OUTCOME_UNKNOWN`](../MqlReference/errors.md#commit_outcome_unknown).
 - The answer reports success without a position. The server leaves it out when it cannot tell it in time. That goes for each answer to a statement that is not a declared read, since the client cannot know that it wrote nothing. Inside a transaction only the answer to its `COMMIT` counts. The client's own question about a lost `COMMIT` writes nothing.
+
+That holds whoever sent the write: the pool, a function that caught the failure, or the holder of a lease. It holds with `direct` too when the server tells of a group, since that server may only read a moment later.
 
 The pool then sends declared reads as current until an answer says `mnemic.current`, to a statement it sent after it knew of the loss. An answer to a statement already under way may not cover the write, and neither may one to a statement sent in the same millisecond.
 

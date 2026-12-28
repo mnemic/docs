@@ -452,23 +452,32 @@ An answer that is a list of lists is one answer for each time the statement arri
 | `name`, `about`, `section` | As in `group-rules.json`. |
 | `url` | The URL the pool is made with. `{a}` stands for the address of server `a`, `127.0.0.1` and the port it listens on. |
 | `ownWrites` | `false` where the pool is made with own writes turned off. |
-| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. A list holds one for each `Connect` with a database, `null` for a Connect-Ok, the last for every later one. `leastAgeMs` is the least `AGE` a [question about a transaction](../Clients/server-groups.md#a-lost-commit) must give, 1 when left out. The id of a server is its letter. |
+| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. A list holds one for each `Connect` with a database, `null` for a Connect-Ok, the last for every later one. `leastAgeMs` is the least `AGE` a [question about a transaction](../Clients/server-groups.md#a-lost-commit) must give, 1 when left out. The id of a server is its letter. `needsNoWait` is `true` where a question about a transaction may leave out its `WAIT`, as an application's may. `readsBytesPerSecond` is the most the server reads from each connection in a second, with a receive buffer of 64 KiB. An entry with `leadsTo` is an address and no server: a new connection there reaches the server it names, and stays with it. |
 | `run` | What the application does, one step after another. |
 | `then` | `received`: the statements each server received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. `declared`: for the same statements, the bounds each was sent with as a declared read, with `minPosition` `null` for none, or `null` for a statement that is no declared read. |
 
-A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. A `query` may have `read`, what the call itself asks for: `reads`, `stalenessMs` and `after`, a position as text. `during` makes a change so many milliseconds after the call began, while it runs. `cancelAfterMs` is when the caller cancels. With `pauseMs`, the application of a `query` takes its first row and then none for so many milliseconds. `withinMs` bounds the call's time. The step's `then` holds what the call gave:
+A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. The others are:
+
+- `function`: a function the application gives the pool, for the server that takes writes, which executes the statements listed on the connection it is given. An object among them is a statement on another pool, made with its `url` for that statement, whose failure the function lets through.
+- `lease`: a connection the application takes from the pool, on which it executes the statements listed before it gives the connection back.
+- `transactionOutcome`: the application asks what became of the transaction whose outcome the last step left unknown, by the client's own method and with an age of `ageMs`.
+- `leads`: the address named leads to another server from now on. The connections it has stay as they are.
+- `together`: the steps listed, all at the same time.
+
+`parameterBytes` gives an `execute` a parameter `Big` that holds so many bytes, which makes its request long and changes nothing else. A `query` may have `read`, what the call itself asks for: `reads`, `stalenessMs` and `after`, a position as text. `during` makes a change so many milliseconds after the call began, while it runs. With `standStillMs` in place of `change`, the client's whole process stands still for so long, its timers and its reading too, whether the scripted servers do or not. `cancelAfterMs` is when the caller cancels. With `pauseMs`, the application of a `query` takes its first row and then none for so many milliseconds. With `leaveAfterRows` it takes so many rows and leaves the others, as an application that breaks off its loop does. `withinMs` bounds the call's time. The step's `then` holds what the call gave, and what it leaves out is not compared:
 
 | Member | Meaning |
 |---|---|
 | `outcome` | `success`, `unknown`, the error for a transaction whose outcome is unknown, `connection`, the failure of the connection, `cancelled`, `refused`, the client's own refusal of an argument, `<Class>/<CODE>`, the server's error, or a code of the client's [errors](../Clients/server-groups.md#errors). |
-| `runs` | How often the transaction function's work ran. |
+| `runs` | How often the function's work ran, a transaction function's too. |
 | `rows` | How many rows the application was handed. |
 | `position` | The pool's position, as text. |
+| `answer` | The answer to `transactionOutcome`: `committed`, `not-committed`, `running` or `unknown`. |
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
 
-A client that checks one server at a time leaves out "a dead and a silent address delay nothing".
+A client that checks one server at a time leaves out "a dead and a silent address delay nothing". One that runs one call at a time leaves out "an address that leads to another server", the one with `together`. One whose player cannot hold its own process leaves out "a process that stands still", and one that sends no Ping may leave out both that one and "a statement that takes long to send".
 
-A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
+A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. With `needsNoWait` it also takes one without a `WAIT`. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
 
 A server sends a frame named after `STATEMENT_DRAINED` only when the `Connect` asked for `StatementDrained`, and otherwise leaves it out.
 

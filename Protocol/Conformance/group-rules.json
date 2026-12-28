@@ -2585,6 +2585,26 @@
         {"at": 10007, "failed": {"server": "b", "by": "credentials"}, "then": {"group": "Following", "states": {"b": "Refused"}, "writable": "a", "check": []}},
         {"at": 10008, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}}
       ]
+    },
+    {
+      "name": "a suspect server is checked at once",
+      "about": "A watch was refused for now, so the next one waits. Then a connection in use ends, and the server is Suspect: it is checked at that moment, and not when the wait is over.",
+      "section": "events",
+      "rules": ["failure-makes-suspect", "busy-check-waits"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {}},
+        {"at": 2000, "failed": {"server": "a", "by": "watchEnded"}, "then": {"check": ["a"]}},
+        {"at": 2003, "failed": {"server": "a", "by": "connectBusy"}, "then": {"states": {"a": "Up"}, "check": []}},
+        {"at": 2503, "wait": true, "then": {"check": ["a"]}},
+        {"at": 2504, "failed": {"server": "a", "by": "connectBusy"}, "then": {"states": {"a": "Up"}, "check": []}},
+        {"at": 3100, "failed": {"server": "a", "by": "ended"}, "then": {"states": {"a": "Suspect"}, "check": ["a"], "probe": ["a"]}},
+        {"at": 3101, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}, "check": []}},
+        {"at": 3601, "wait": true, "then": {"check": ["a"]}}
+      ]
     }
   ]
 }
