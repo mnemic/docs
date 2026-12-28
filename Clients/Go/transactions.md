@@ -339,7 +339,9 @@ Every statement is checked before anything is sent, its arguments and its length
 - `Results` hold the answers before it.
 - `Err`, which the error wraps, is the failure. When the server answered the `ROLLBACK` with an error, `Err` joins that error to it.
 
-A batch does not run again on its own, except on a pool of [several servers](several-servers.md#when-another-server-takes-over), which sends one again that certainly had no effect. `BatchOptions` takes its `Isolation`. An empty batch returns an empty slice and sends nothing, not even its `BEGIN TRANSACTION`. A pool's empty batch leases no connection, so it succeeds at once, even on a pool that was closed or whose every connection is leased ([batches](../conventions.md#batches)).
+A batch does not run again on its own, except on a pool of [several servers](several-servers.md#when-another-server-takes-over), which sends one again that certainly had no effect. That holds for a batch whose statements all begin with `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`. Any other statement may save something by itself, as a `COMMIT` or a `GRANT` among them does, so such a batch is sent again only when nothing of it was written. What it saved itself stays, also when it returns a `*mnemic.BatchError` ([what is sent again](../server-groups.md#what-is-sent-again)).
+
+`BatchOptions` takes its `Isolation`. An empty batch returns an empty slice and sends nothing, not even its `BEGIN TRANSACTION`. A pool's empty batch leases no connection, so it succeeds at once, even on a pool that was closed or whose every connection is leased ([batches](../conventions.md#batches)).
 
 ## Unknown commit outcomes
 
