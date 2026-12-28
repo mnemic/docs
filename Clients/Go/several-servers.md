@@ -282,7 +282,7 @@ func main() {
 }
 ```
 
-The answer's `Outcome` is `TxCommitted`, `TxNotCommitted`, `TxRunning` or `TxOutcomeUnknown`, whose `Reason` then says why. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. With an age of 0, the answer is `TxOutcomeUnknown` for a transaction the server has no trace of. The pool repeats a question whose answer is lost for as long as the `SettleTimeout`, and then fails with a `*mnemic.TxOutcomeUnknownError` that names the same transaction.
+The answer's `Outcome` is `TxCommitted`, `TxNotCommitted`, `TxRunning` or `TxOutcomeUnknown`, whose `Reason` then says why. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. With an age of 0, the answer is `TxOutcomeUnknown` for a transaction the server has no trace of. The pool repeats a question whose answer is lost, or that the server refuses for a moment, for as long as the `SettleTimeout`, and then fails with a `*mnemic.TxOutcomeUnknownError` that names the same transaction. When the pool closes while `RunTx` or `TransactionOutcome` asks, the call ends at once with that error, for which `errors.Is(err, mnemic.ErrPoolClosed)` holds too.
 
 > [!IMPORTANT]
 > Never repeat a write whose outcome is unknown without asking first. It may have committed, and would then take effect twice.
