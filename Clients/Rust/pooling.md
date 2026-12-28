@@ -50,6 +50,7 @@ at most 16 connections
 - A statement the client refuses, such as one with a value it cannot bind, is refused before the call waits for a lease. So a pool whose connections are all leased, or a server that is down, never hides the refusal.
 - Every connection of a pool opens with the same `Config`, with the same server, database, user, password, TLS settings and [session parameters](#session-parameters), and two pools never share one. A pool of [several servers](several-servers.md) keeps connections to each.
 - A `Pool` is a handle that clones cheaply, and it opens connections as leases need them.
+- With one server, a statement or a batch is sent once, and `transaction` runs its closure again by [its rule](transactions.md#when-transactions-collide). A pool of [several servers](several-servers.md#when-another-server-takes-over) sends again what certainly had no effect.
 - A pool is made inside a tokio runtime, whose tasks give leases back and close idle connections. `mnemic::blocking::Pool` is the same for the blocking API, with a thread of its own for that.
 
 ## Leasing a connection

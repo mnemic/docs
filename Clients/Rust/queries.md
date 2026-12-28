@@ -58,7 +58,7 @@ A query without a `SELECT` returns every field and the `Meta` column, which hold
 
 ### Details
 
-- `next` reads the next row, or `None` once the answer ended, and an error that ends the answer is the last item. `collect()` reads every row left into a `Vec`.
+- `next` reads the next row, or `None` once the answer ended, and an error that ends the answer is the last item. A write whose rows end so [may have committed](transactions.md#unknown-commit-outcomes). `collect()` reads every row left into a `Vec`.
 - A `mnemic::Row` holds the columns in their order. `get` reads one by name or position as a Rust type, `value` gives its `mnemic::Value`, `names` names the columns and `iter` walks names and values together.
 - `execute` returns once the answer ended. Its `Outcome`'s `kind()` says what the statement reports, as the table below shows. `Rows::outcome()` is the same once a query's rows ran out.
 
@@ -570,7 +570,7 @@ The sample server runs no plugin that sets values, so each answer carries none. 
 
 ### Details
 
-- The handler is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- The handler is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement the client [sends again](several-servers.md#when-another-server-takes-over) is reported for each of its answers, and one whose connection ended before its answer is not.
 - It is called before the call that sent the statement returns, or before its rows end. `succeeded` is false for an error the server answered.
 - It is called where the client reads the connection, which waits for it. So it returns quickly. What it panics with is dropped. A statement it sends on that connection is refused with an `Error::Refused`, and in the blocking API a call whose timeout passes stops waiting for the handler.
 - A `PoolConfig`'s `Config` gives it to every connection of its pool, which call it side by side.

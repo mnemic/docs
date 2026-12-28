@@ -72,7 +72,7 @@ One address that answers is enough, since a server tells the client of the other
 | `with_direct` | `direct` | false | Stays on the one address given, whatever its group. |
 | `with_group` | `group` | none | Refuses the servers of any other group. |
 | `with_certificate_fingerprints` | `fingerprint` | none | The [fingerprints](connecting.md#a-servers-own-certificate) to trust. A server's certificate must match one of them. |
-| `with_select_timeout` | none | 15 s | How long a call waits for a server that fits. |
+| `with_select_timeout` | none | 15 s | How long a call waits for a server that fits, and how long it goes on while [another server takes over](#when-another-server-takes-over). |
 
 These are methods of the `PoolConfig` alone:
 
@@ -192,13 +192,22 @@ It prints:
 [Shop].[Lines] 6
 ```
 
-`Connection::connect` with several addresses chooses one server by the `Config`'s `Reads` in the same way, and the connection stays on it. `Lease::server_address` says which server a lease is on. Nothing that runs on a lease, on a connection or in a transaction begun with `begin` is sent again.
+- `Lease::server_address` says which server a lease is on, as a `ServerAddress`.
+- `Connection::connect` with several addresses chooses one server by the `Config`'s `Reads` in the same way, and the connection stays on it.
+- Nothing that runs on a lease, on a connection or in a transaction begun with `begin` goes to another server. A lease's or a connection's `transaction` runs its closure again where it is, as [with one server](transactions.md#when-transactions-collide).
 
 ## When another server takes over
 
-A pool sends a statement again when the first sending certainly had no effect, up to five times in all, and on another server when there is one ([what is sent again](../server-groups.md#what-is-sent-again)). `transaction` runs its closure again. When the answer to its `COMMIT` is lost, it asks the servers what became of the transaction, and returns as if the answer had arrived.
+A pool hides the change from your calls. Its `transaction`, its declared reads and the writes a server refused wait until another server takes writes, and go on there at once. A change that is over within the select timeout, 15 s, shows as a call that took longer, and not as an error:
 
-What stays unknown is an `Error::TransactionOutcomeUnknown`: a statement whose answer was lost, or a `COMMIT` no server could tell about within the settle timeout. Ask about it later by the transaction's id and how long ago it began:
+- A statement or a batch is sent again when the first sending certainly had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). `transaction` runs its closure again.
+- When the answer to the `COMMIT` of `transaction` is lost, the pool asks the servers what became of it, and returns as if the answer had arrived.
+- The attempts and the waits of a `RetryPolicy` are for transactions that collide, and a change uses up none of them. With `with_max_attempts(1)`, a closure that ran never runs again, for a change neither.
+- When the change takes longer, the call fails with an [`Error::NoServer`](#when-no-server-fits), whose `source()` is the failure of its last attempt. When a server fits again but keeps failing the call, it fails with that failure itself.
+- When the server before froze or was cut off, the pool asks it whether it is still there as soon as it hears of the new one. After 2 seconds without an answer it gives up what is under way there, which then goes on as above.
+- A time limit of your own ends a call whatever time is left. So give `Statement::with_timeout` and `TransactionOptions::with_timeout` more time than a change takes.
+
+What stays unknown is an `Error::TransactionOutcomeUnknown`: a statement whose answer was lost or whose rows broke off, or a `COMMIT` no server could tell about within the settle timeout. A declared read is never one, since it can be repeated. Ask about an unknown outcome later by the transaction's id and how long ago it began:
 
 ```rust title="src/main.rs"
 use std::env;
@@ -244,7 +253,9 @@ It prints:
 saved: true
 ```
 
-The answer is a `TransactionOutcome`: `Committed`, `NotCommitted`, `Running`, or `Unknown` with the server's reason. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. With `None`, the answer is `Unknown` for a transaction the server has no trace of. The pool repeats a question whose answer is lost for as long as the settle timeout, and then fails with an `Error::TransactionOutcomeUnknown` that names the same transaction. Closing the pool ends a question at once with the same error, whether the application asked it or the pool itself after a lost `COMMIT`.
+The answer is a `TransactionOutcome`: `Committed`, `NotCommitted`, `Running`, or `Unknown` with the server's reason. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. With `None`, the answer is `Unknown` for a transaction the server has no trace of.
+
+The pool repeats a question whose answer is lost until the settle timeout ends, also while an answer is on its way, and then fails with an `Error::TransactionOutcomeUnknown` that names the same transaction. Closing the pool ends a question at once with the same error, whether the application asked it or the pool itself after a lost `COMMIT`. On a pool that is closed already, `transaction_outcome` fails as every call does, with an `Error::Refused`.
 
 > [!IMPORTANT]
 > Never repeat a write whose outcome is unknown without asking first. It may have committed, and would then take effect twice.
@@ -257,7 +268,7 @@ Dropping the future of a call, as a timeout around it does, leaves nothing behin
 
 ## When no server fits
 
-A call that finds no server within the select timeout fails with an `Error::NoServer`. Its `code()` says why, its `kind()` is the same as an enum, and `is_retryable()` says whether waiting may help:
+A call that finds no server within the select timeout fails with an `Error::NoServer`. Its `code()` says why, its `kind()` is the same as an enum, and `is_retryable()` says whether waiting may help. Its `source()` is the failure of the call's last attempt, when it had one:
 
 | `code()` | When |
 |---|---|

@@ -99,14 +99,18 @@ Two transactions that write the same data at once cannot both commit: the second
 |---|---|
 | None: the closure returned `Ok` and `COMMIT` succeeded | Returns the closure's value. |
 | An error of class `Conflict`, `Transient` or `ResourcePressure`, which `is_retryable()` reports | Runs the closure again after a short random wait, up to 5 attempts by default, and then returns the last failure. |
-| The connection ending before `COMMIT` was written, including a `SESSION_TERMINATED` notice | On a pool, runs the closure again on a new lease. On a connection, returns the `Error::Connection` or the `Error::Server`. |
+| The connection ending before `COMMIT` was written, including a `SESSION_TERMINATED` notice | On a pool, runs the closure again on a new lease, as one of the same attempts. On a connection, returns the `Error::Connection` or the `Error::Server`. |
 | Any other error, including one of the program's own type | Rolls back and returns it. |
 | The connection ending after `COMMIT` was written and before its answer | Returns the `Error::Connection`. The outcome is unknown, since the transaction may have committed, so nothing runs again. |
-| A `ROLLBACK` that fails after a failed attempt | Closes the connection and returns an `Error::RollbackFailed`, whose `failure()` is the attempt's and `rollback()` the rollback's. |
+| A `ROLLBACK` the server answers with an error, after a failed attempt | Closes the connection and returns an `Error::RollbackFailed`, whose `failure()` is the attempt's and `rollback()` the rollback's. |
+
+A `ROLLBACK` lost with its connection is no failure of its own, since the end of a session rolls its transaction back. The attempt then ends as its own failure says: a pool runs the closure again on a new lease after a `Conflict`, and a connection returns the `Conflict`.
+
+A pool that works with [several servers](several-servers.md#when-another-server-takes-over) goes on in two more cases. It counts no attempt that ended because its server changed or went away, and it asks what became of a `COMMIT` that got no answer.
 
 Every Mnemic client retries by this rule ([retrying transactions](../conventions.md#retrying-transactions)). A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `transaction` runs again.
 
-The closure may run more than once, so read what it decides on inside the transaction and set what it hands back afresh on every run. Leave effects outside the database, such as sending an email, until `transaction` returned. `TransactionOptions` chooses the isolation and how often and how long the client waits between attempts:
+The closure may run more than once, so read what it decides on inside the transaction and set what it hands back afresh on every run. Leave effects outside the database, such as sending an email, until `transaction` returned. `TransactionOptions` chooses the isolation, how often the closure runs, how long the client waits between attempts, and the time for all of it together:
 
 ```rust title="src/main.rs"
 use std::env;
@@ -125,7 +129,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .with_max_attempts(10)
                 .with_initial_delay(Duration::from_millis(20))
                 .with_max_delay(Duration::from_millis(500)),
-        );
+        )
+        .with_timeout(Duration::from_secs(30));
     let sku = "CMP-1101";
     let reserved = shop
         .transaction(options, async |tx| -> mnemic::Result<bool> {
@@ -177,6 +182,7 @@ reserved one keyboard: true
 - `Isolation::Default` begins the transaction at the default, `SNAPSHOT` ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), `Isolation::Snapshot` names `SNAPSHOT`, and `Isolation::Serializable` asks for serializable isolation. A serializable `COMMIT` can also fail with a `Conflict`, which a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
 - A `RetryPolicy` waits a random time up to its initial delay, 20 ms by default, after the first failed attempt. The ceiling doubles after each attempt up to its maximum delay, 1 second by default.
 - Its attempts, 5 by default, count the first run, so `with_max_attempts(1)` runs the closure once.
+- `TransactionOptions::with_timeout` bounds the attempts and the waits together. When it passes, the statement that runs is cancelled, the transaction is rolled back, and `transaction` fails with an `Error::Cancelled` whose `reason()` is the timeout. It never cuts a `COMMIT` short, so nothing is left in doubt by it.
 - The first failure of a statement the closure sent decides, handled or not, since a statement that fails makes the transaction abort-only. A closure that handles a `Conflict` and returns its own error still runs again. Where no statement failed, the failure of `BEGIN TRANSACTION`, of the closure or of `COMMIT` decides.
 - First is by the order the statements were sent. A query whose rows end in a `Conflict` decides before a statement sent after it, also when the closure reads the rows only after that statement failed, or never reads them.
 - A statement the client refuses before sending it reached no session and aborts nothing. One refused for what it holds, such as a value it cannot bind, is the closure's own failure when the closure returns it. One refused because the connection had ended decides as the end of the connection when the closure returns it.
@@ -187,9 +193,68 @@ reserved one keyboard: true
 - `ROLLBACK_CLEANUP_FAILED` from any statement of the attempt stops it, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
 - Dropping the future of `transaction` stops it, and rolls back the transaction it was in.
 - On a connection, every statement other tasks send on it meanwhile belongs to the transaction.
-- The closure may borrow what its caller holds, also in a task that `tokio::spawn` runs, as a web server's handlers are. Each run begins with the values the closure was given. It cannot change a variable of its caller, so return what the program needs to know.
+- Each run begins with the values the closure was given. It cannot change a variable of its caller, so return what the program needs to know.
 - `mnemic::blocking::Connection::transaction` takes a closure that returns its result directly, and that may change its caller's variables.
 - The closure may end the transaction itself, with a `COMMIT` or `ROLLBACK` statement. The client then sends no `COMMIT` of its own and never runs the closure again, whatever fails after it, and returns what the closure returned.
+
+### In a task of its own
+
+The closure may borrow what its caller holds, also in a task that `tokio::spawn` runs, as a web server's handlers are. Here each task takes one item off the stock, through a pool the tasks share:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::{Pool, TransactionOptions, mql};
+
+/// Changes the stock of a product, and returns what is left.
+async fn change(pool: &Pool, sku: &str, by: i32) -> mnemic::Result<i32> {
+    pool.transaction(
+        TransactionOptions::default(),
+        async |tx| -> mnemic::Result<i32> {
+            let changed = tx
+                .execute(mql!(
+                    "UPDATE [Shop].[Products]
+                     SET ([Stock]: [Stock] + {by})
+                     WHERE [Sku] = {sku}
+                     RETURNING [Stock]"
+                ))
+                .await?;
+            changed.rows()[0].get("Stock")
+        },
+    )
+    .await
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = Pool::new(&env::var("MNEMIC_URL")?)?;
+
+    let skus = ["CMP-1101", "CMP-1102"].map(String::from);
+    let tasks = skus.clone().map(|sku| {
+        let pool = pool.clone();
+        tokio::spawn(async move { change(&pool, &sku, -1).await })
+    });
+    let mut taken = 0;
+    for task in tasks {
+        task.await??;
+        taken += 1;
+    }
+    println!("took {taken} items");
+
+    // Give both back to the stock.
+    for sku in &skus {
+        change(&pool, sku, 1).await?;
+    }
+    pool.close().await;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+took 2 items
+```
 
 ## A transaction step by step
 
@@ -247,7 +312,7 @@ UNIQUE_VIOLATION
 
 - The transaction's statements are sent only behind its successful `BEGIN`.
 - `commit` sends `COMMIT` only once every statement succeeded. After a failed statement it rolls back instead and returns that failure.
-- When the `ROLLBACK` it writes there, or after a `COMMIT` that failed, fails too, it closes the connection and returns an `Error::RollbackFailed`, as `transaction` does.
+- When the `ROLLBACK` it writes there, or after a `COMMIT` that failed, fails too, it closes the connection and returns an `Error::RollbackFailed`. Here that is also so for a `ROLLBACK` lost with its connection.
 - `commit` and `rollback` consume the transaction, so nothing is sent on it once it ended, and a transaction dropped while open is rolled back.
 - `query` returns its rows as they stream. The transaction commits only once they were read to their end, and rows dropped before that keep it from committing.
 - A lease's `begin` and `begin_with` return a transaction that borrows the lease ([the pool](pooling.md#leasing-a-connection)).
@@ -327,18 +392,21 @@ statement 1 failed, so nothing committed: Some("UNIQUE_VIOLATION")
 
 - Every statement is checked before anything is sent. The first statement that fails stops the batch: the client cancels the statements still unanswered, rolls the transaction back and returns an `Error::Batch`.
 - Its `step()` is `BatchStep::Statement` with the failing statement's position, `BatchStep::Begin` when `BEGIN TRANSACTION` failed or `BatchStep::Commit` when `COMMIT` did. Its `outcomes()` hold the answers before it, and its `error()` is the failure, which `code()` and `class()` read through.
-- A batch does not run again on its own, and `batch_with` takes its `Isolation`.
+- Its `rollback()` is the failure of the `ROLLBACK` when the server answered that one with an error, and otherwise `None`.
+- A batch does not run again on its own, except on a pool of [several servers](several-servers.md#when-another-server-takes-over) when it certainly had no effect. `batch_with` takes its `Isolation`.
 - An empty batch returns an empty `Vec` and sends nothing, not even its `BEGIN TRANSACTION`.
 
 ## Unknown commit outcomes
 
 `Error::TransactionOutcomeUnknown` says that a commit may have committed: running the work again may apply it twice. Its `code()` and `class()` are the ones the server answered, so code that decides by the code goes on doing so. Its `transaction_id()` names the transaction. The client reports it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with `Statement::with_commit_outcome`. A batch reports it in place of its `Error::Batch`, which says that nothing committed. `transaction` never runs its work again after one, and `is_retryable()` says no.
 
-A `COMMIT` written whose answer never came, as when the connection ended, is an `Error::Connection` whose `outcome()` is `RequestOutcome::Unknown`. Give the `Config` `with_unknown_commit_outcomes(true)`, and it is an `Error::TransactionOutcomeUnknown` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `cause()` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+A `COMMIT` written whose answer never came, as when the connection ended, is an `Error::Connection` whose `outcome()` is `RequestOutcome::Unknown`. Give the `Config` `with_unknown_commit_outcomes(true)`, and it is an `Error::TransactionOutcomeUnknown` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `cause()` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release. A pool that works with [several servers](several-servers.md#when-another-server-takes-over) reports so without the option, and its `transaction` asks first what became of the `COMMIT`.
 
 A batch gives that error too, never an `Error::Batch`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
 
-With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer is reported by the transaction it named. One sent beside another request is reported by the connection's failure, and so are rows the end cut short. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs.
+
+So a write outside a transaction whose connection ended before its answer, or among the rows of its `RETURNING`, is reported by the transaction it named. It is so whether `execute` collects the rows or `query` streams them, and the rows you were handed stay yours. A write sent beside another request is reported by the connection's failure. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
 
 On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 

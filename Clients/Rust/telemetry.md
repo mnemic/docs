@@ -112,7 +112,18 @@ The attributes follow OpenTelemetry's semantic conventions for database clients:
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
 
-A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the name `PoolConfig::with_name` gives. They also carry `db.system.name`, the `db.namespace` of its connections, and the `server.address` and `server.port` of the first server its `Config` names:
+A pool that works with [several servers](several-servers.md) reports how its calls fared too:
+
+| Metric | Unit | What it measures |
+|---|---|---|
+| `mnemic.client.server.wait_time` | s | How long each attempt of a call waited until a server fitted it, by `mnemic.client.access`: `read` for a declared read and `write` for everything else. One that found none has `error.type` `NoServer`. |
+| `mnemic.client.server.moves` | {move} | Attempts that went on at another server than the one before them. |
+| `mnemic.client.server.writable_changes` | {change} | Times another server took over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | Calls that failed with an [unknown outcome](transactions.md#unknown-commit-outcomes), and rows that broke off with one, of a pool with one server too. A `COMMIT` the pool asked about and got an answer for is none. |
+
+Beside those attributes they carry `db.system.name` alone, neither a server nor a database.
+
+The metrics of a pool's connections carry `db.client.connection.pool.name`, by default the host, port and database, or the name `PoolConfig::with_name` gives. They also carry `db.system.name`, the `db.namespace` of its connections, and the `server.address` and `server.port` of the first server its `Config` names:
 
 ```rust title="src/main.rs"
 use std::env;
@@ -176,7 +187,7 @@ mnemic db.client.operation.duration
 - `operation`, called once for each statement and batch, before it is sent, on the task or thread that sends it, and on a pool before the lease is waited for. So it can read the context the statement is sent in, as `mnemic-opentelemetry` reads the current span. Its `mnemic::telemetry::Operation` holds the attributes above, including `db.query.text`, which an implementation records only when its application opts in, and its `span_name()`.
 - `operation` returns a `Box<dyn OperationRecord>`, whose `end` the client calls exactly once, on whichever thread its answer ended on. It passes `None` when the operation succeeded and its failure otherwise, and an operation the program gave up, by dropping its future or its rows, ends with an `Error::Cancelled`.
 - `pool`, called once for each pool, with the `PoolInfo` that names it in metrics and a `PoolStatsSource`. That function reads the pool's `PoolStats` whenever a metric is collected, and returns `None` once the pool is gone.
-- `pool` returns a `Box<dyn PoolRecord>`, which is told of each connection opened, with how long it took, each lease's wait and how long it held its connection, and each lease that gave up waiting.
+- `pool` returns a `Box<dyn PoolRecord>`, which is told of each connection opened, with how long it took, each lease's wait and how long it held its connection, and each lease that gave up waiting. Its methods `server_waited`, `server_moved`, `writable_changed` and `outcome_unknown` are told what the metrics of several servers above measure. They do nothing unless you write them.
 
 This one prints each statement's operation and how it ended:
 
