@@ -9,6 +9,8 @@ The conformance kit is a set of files a client in any language tests itself agai
 | `results.json` | Statements a server answered, with the result schema payload, the row documents and the end of each answer, and what they decode to, and result schemas and rows a client must reject. | Decode the bytes and compare the schema and rows offline. Run the setup and each statement against a server and compare what comes back. Feed each malformed schema and row to the decoders and expect a protocol fault. |
 | `sessions.json` | Session scenarios: the frames a client sends and receives on its connections, step by step, and the outcome a client reaches after each step, both for what a server answers and for server frames a client must fault on or route around. | Replay each scenario against the client's protocol core, comparing the frames it writes and the outcomes it reports. Replay the server scenarios against a live server and compare what it answers. |
 | `urls.json` | Connection URLs a client accepts, with the parts it reads from each, its certificate fingerprint and session parameters among them, and URLs it refuses before it connects, with the rule each breaks. | Read each accepted URL and compare its parts. Read each refused URL and expect a refusal, by the same rule where the client names one. |
+| `group-rules.json` | Events of several servers that hold the same data, each at a time, and what a client then holds true of them. | Play each trace to the part of the client that keeps what it knows of the servers, without a socket or a clock, and compare after each step. |
+| `groups.json` | Scenarios of up to three scripted servers: what each tells and answers, what an application does, what it gets and what each server received. | Play each scenario to a pool on loopback, and compare what the application got and what each server received. |
 | `names.json` | Names with the bracketed text a client writes each as, names it refuses to write, bracketed texts with the name each reads as or the rule it breaks, and statements with what each `[` in them opens. | Write each name and compare the text, and refuse each refused name. Read each text as one name or refuse it. Scan each statement and compare what each `[` opens and where it ends. |
 | `fingerprints.json` | Certificates as PEM, each with its fingerprint, the SHA-256 of the `subjectPublicKeyInfo` bytes it holds. | Compute each certificate's fingerprint from its DER and compare it. |
 
@@ -226,8 +228,12 @@ The file holds two arrays of URLs read by the grammar of [connection URLs](conne
 | `scheme` | `tcp` or `tcps`, in lower case. |
 | `user` | The percent-decoded user name, or `null` when the URL has no user information. |
 | `password` | The percent-decoded password, `""` when the user information ends with its `:`, or `null` when it has no `:`. A client may read a missing password as an empty one, since a `Connect` carries the same bytes for both. |
-| `host` | The host as the URL writes it, an IPv6 address without its brackets. |
-| `port` | The port, `5150` when the URL names none. |
+| `host` | The host as the URL writes it, an IPv6 address without its brackets, the first one of a URL with several addresses. |
+| `port` | The port of that host, `5150` when the URL names none. |
+| `addresses` | Only on a URL of several addresses: all of them in the URL's order, as objects of `host` and `port`. |
+| `reads`, `direct`, `group` | Only on a URL that gives them: the text of `reads`, `direct` as `true` or `false`, and `group` as 36 lower-case characters. |
+| `stalenessMs` | Only on a URL with `staleness`: its number of milliseconds. |
+| `fingerprints` | Only on a URL with more than one fingerprint: all of them in the URL's order, written as `fingerprint` is, which holds the first. |
 | `database` | The percent-decoded database, `""` when the URL has no path or a lone `/`. |
 | `serverLevel` | Whether the URL opens a [server-level connection](connection.md#server-level-connections), its database being empty or only [white space](framing.md#white-space). |
 | `fingerprint` | The URL's certificate fingerprint as 64 upper-case hexadecimal digits, without its `:` separators, or `null` when the URL names none. |
@@ -238,7 +244,12 @@ Each entry of `refused` is a URL a client refuses before it opens any connection
 | `rule` | The URL |
 |---|---|
 | `scheme` | has a scheme other than `tcp` or `tcps`, in any case, or no `://` after it. |
-| `query` | holds a query that is not `fingerprint` and `set.` parameters alone: a `?` with nothing after it, an empty parameter, or a parameter whose name, as written, neither is `fingerprint` nor begins with `set.`, both in lower case. |
+| `query` | holds a query with anything but the parameters a URL has: a `?` with nothing after it, an empty parameter, or a parameter whose name, as written, is none of `fingerprint`, `reads`, `staleness`, `direct` and `group` and does not begin with `set.`, each in lower case. |
+| `address` | has more than 64 addresses, or the same one twice: one port, and hosts equal without regard to ASCII case or that are one IPv6 address. |
+| `reads` | has a `reads` whose value is none of the five. |
+| `staleness` | has a `staleness` that is not 1 to 9 ASCII digits and `ms`, `s`, `m` or `h`, or is outside `1ms` to `1h`. |
+| `direct` | has a `direct` other than `true` and `false`, or `direct=true` beside several addresses. |
+| `group` | has a `group` that is no GUID written `8-4-4-4-12`, or one of zeros alone. |
 | `fragment` | holds a `#`. |
 | `path` | has more than one path segment, including a `/` after the database. |
 | `at` | holds a second `@`. |
@@ -248,8 +259,8 @@ Each entry of `refused` is a URL a client refuses before it opens any connection
 | `host` | has an empty host, a host holding `[`, `]` or `%` outside brackets, or a bracketed host followed by something other than `:` and a port. |
 | `ipv6` | has a bracketed host that is no IPv6 address, including a `[` without its `]`, or that names a zone. |
 | `port` | has a `:` after its host followed by no port, by anything but 1 to 5 ASCII digits, or by a number outside 1 to 65535. |
-| `fingerprint` | has a `fingerprint` parameter whose value, percent-decoded, is not 64 hexadecimal digits with an optional `:` between two pairs, including an empty value and a parameter without `=`. |
-| `duplicate` | names the `fingerprint` parameter more than once. |
+| `fingerprint` | has a `fingerprint` parameter whose value, percent-decoded, is not 64 hexadecimal digits with an optional `:` between two pairs, including an empty value and a parameter without `=`, or has more than one fingerprint beside a single address, more than 64, or the same one twice. |
+| `duplicate` | names a parameter other than a `set.` one more than once. |
 | `tls` | is a `tcp` URL, its scheme in any case, with a `fingerprint` parameter. |
 | `set` | has a `set.` parameter without `=`, one whose name decodes to other than 1 to 127 bytes or holds a character other than an ASCII letter, a digit, `_` and `.`, one whose value decodes to more than 4,096 bytes, two whose names are equal without regard to case, or more than 64 of them. |
 
@@ -302,3 +313,97 @@ Each entry of `brackets` is a statement `text` with `opens`, one entry for each 
 - `end`, the offset right after the construct: the name's closing `]`, the marker's `]` or the `]` that closes the array. An offset counts UTF-16 code units. Every text is ASCII but the one that holds a no-break space (U+00A0) after a `:` and its `[`, which MQL does not skip as white space between tokens, so that `[` opens a name. That character is one UTF-16 code unit and one code point, and two UTF-8 bytes.
 
 A client passes when it writes each `written` name as its `text`, refuses each `refused` name, reads each `read` text as its name and refuses each `unread` text, and, where it scans statements, finds each `brackets` entry's `opens` from its `text`.
+
+## group-rules.json
+
+The file holds `timers`, the [timers](../Clients/server-groups.md#timers) the traces run by, in milliseconds, and `traces`. A trace plays events to the part of a client that keeps what it knows of the servers ([the rules](../Clients/server-groups.md#the-rules)). It has no socket and no clock: every step gives the time, so a trace has the same result in every language.
+
+A letter stands for a server: `a` has the id `a` and the address `a.test:5150`. A number stands for a group: `1` is `00000000-0000-4000-8000-000000000001`.
+
+| Member of a trace | Meaning |
+|---|---|
+| `name`, `about` | What the trace is called, unique in the file, and what it shows. |
+| `section` | The section of [several servers](../Clients/server-groups.md) it exercises, as the anchor. |
+| `given` | The addresses the application gave, in its order. |
+| `servers` | The servers every report of the trace lists, unless the report has its own. |
+| `options` | The application's settings, where they are not the defaults: `direct`, `group`, `ownWrites`, and `watches`, `false` for a client without background work. |
+| `steps` | The steps, in order. |
+
+A random draw is given. A `Down` server's checks wait the whole step, unless the trace has `random`, a number from 0.5 to 1 to multiply each step by. A choice between two servers has its `draw`.
+
+Each step has `at`, the milliseconds since the first step, one event, and `then`. The client first acts on every timer due up to `at` and then on the event, and `then` covers both:
+
+| Event | Meaning |
+|---|---|
+| `start` | The application makes its first call, which asks nothing yet. Always the first step. |
+| `report` | The client read a [report](server-groups.md#the-report) from the server `from`. When a check of that server runs, its Connect-Ok carried the report. |
+| `noReport` | The server's Connect-Ok carried no report, though the client asked. |
+| `failed` | Something failed on `server`, named in `by`: `opening`, a connection or a check that could not be opened, `ping`, a watch that got no Pong in time, `ended`, a connection that ended in use, `watchEnded`, a watch that ended while idle, `credentials`, a refused sign-in, or `certificate`, one the client does not trust. |
+| `pong` | The watch of `from` measured a round trip of `roundTripMs`. The first value is the average. |
+| `inUse` | The number of connections in use from now on, for each server named. |
+| `choose` | The call numbered `call` asks for a server: a write without `reads`, and a declared read with `reads` and, unless it is current, `stalenessMs`. `failedOn` lists the servers it already failed on. `draw` holds the two places drawn among the servers left to draw from, counted from 0 in the order of their ids. |
+| `position` | An answer from `database` carried `value` and `current`, or `lost` is `true`: the answer to a write was lost. |
+| `wait` | Nothing but time passed. |
+
+A `report` has the fields of the wire, those left out at these values:
+
+| Member | When left out |
+|---|---|
+| `group`, `instance`, `revision` | `1` |
+| `number` | One more than the last report of the same server and `instance`, `1` for the first. |
+| `epoch`, `flags` | Never left out. `flags` holds `writes`, `reads`, `staleReads` and `outcomes`, for the bits `0x01` to `0x08`. |
+| `stalenessMs` | `0`. `null` stands for unknown. |
+| `reason` | None. |
+| `servers` | The trace's `servers`. |
+| `writable` | The server itself when `flags` holds `writes`, otherwise none. |
+
+`then` names only what the step checks. A member it holds is compared whole:
+
+| Member of `then` | What the client holds |
+|---|---|
+| `group` | The group's [state](../Clients/server-groups.md#states). |
+| `states` | The state of each server named. The others are not compared. |
+| `writable` | The server a write would go to now, or `null`. |
+| `check` | Every server whose check began at this step, in the order of their ids. |
+| `ping` | Every server whose watch sent a Ping at this step, in that order. |
+| `chosen` | What each call was given at this step, by its number: a server, `wait`, `{"through": "b"}` for a connection to `b` that does not ask for `ServedHere`, or `{"error": "<code>"}`. It holds every call given something, and a call that goes on waiting is given nothing. |
+| `bounds` | What a declared read chosen at this step is sent with: `maxStalenessMs` and `minPosition`. |
+
+A client passes when every trace matches after every step. One without background work passes over the traces that hold `ping`, and plays those with `watches` set to `false`.
+
+## groups.json
+
+The file holds scenarios of up to three scripted servers on loopback, played to the client's pool. Beside its result, each says what every server received, which shows that nothing was sent twice.
+
+| Member of the file | Meaning |
+|---|---|
+| `times` | The timers the client is set to for the scenarios, in milliseconds, named as in `group-rules.json`. |
+| `answers` | What a server sends for a statement, by the statement's text up to its first space, unless the server's own `answers` say otherwise. |
+| `frames` | Whole frames in hexadecimal, by name. A frame whose opcode, its fifth byte, is `0x80` or more carries the request's identifier in the four bytes behind it, zero here. |
+| `scenarios` | The scenarios. |
+
+An answer is a list. Each entry is the name of a frame, `done`, which is `done, in the transaction` between `BEGIN` and `COMMIT` and `done, no transaction` elsewhere, `(close)`, which ends the connection, or an object:
+
+- `{"push": …}`: the server takes this report as its own and writes it as a ServerGroup on every connection that asked, on the one it answers too, before its next entry.
+- `{"change": {"b": …}}`: another server takes this report and pushes it.
+
+An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A server answers each Ping and ResetSession by itself.
+
+| Member of a scenario | Meaning |
+|---|---|
+| `name`, `about`, `section` | As in `group-rules.json`. |
+| `url` | The URL the pool is made with. `{a}` stands for the address of server `a`, `127.0.0.1` and the port it listens on. |
+| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. The id of a server is its letter. |
+| `run` | What the application does, one step after another. |
+| `then` | `received`: the statements each server received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. |
+
+A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. `during` makes a change so many milliseconds after the call began, while it runs. `withinMs` bounds the call's time. The step's `then` holds what the call gave:
+
+| Member | Meaning |
+|---|---|
+| `outcome` | `success`, `unknown`, the error for a transaction whose outcome is unknown, `connection`, the failure of the connection, `<Class>/<CODE>`, the server's error, or a code of the client's [errors](../Clients/server-groups.md#errors). |
+| `runs` | How often the transaction function's work ran. |
+| `rows` | How many rows the application was handed. |
+| `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
+
+A server writes Connect-Ok with its report when the `Connect` asked for `ServerGroup`. A client passes when every scenario gives what it says.

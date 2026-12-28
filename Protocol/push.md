@@ -1,10 +1,10 @@
 # Push frames
 
-Most frames a server sends answer a request, but a few it sends on its own: a change to documents a subscription watches, a new schema level of the bound database, an event a plugin emitted, the end of a subscription, and the end of the whole session. These push frames share the connection with the answers to requests. This page describes each one byte by byte, the ordering a client can rely on, and how a client validates them. What subscriptions are and how they behave is in [subscriptions](../MqlReference/subscriptions.md), and the [framing](framing.md) page defines frames and the notation used below.
+Most frames a server sends answer a request, but a few it sends on its own: a change to documents a subscription watches, a new schema level of the bound database, an event a plugin emitted, a change of the group of servers the server belongs to, the end of a subscription, and the end of the whole session. These push frames share the connection with the answers to requests. This page describes each one byte by byte, the ordering a client can rely on, and how a client validates them. What subscriptions are and how they behave is in [subscriptions](../MqlReference/subscriptions.md), and the [framing](framing.md) page defines frames and the notation used below.
 
 ## Delivery
 
-The push frames are ChangeNotification (`0x72`), SchemaChanged (`0x73`), PluginNotification (`0x74`), SubscriptionEnded (`0x76`), SessionTerminated (`0x75`) and SessionEnded (`0x77`). They carry no request identifier, and a push can arrive between any two frames of the stream, including between the ResultSchema and Row frames of an answer still streaming. A client routes a push by its opcode and its subscription identifier, never by the request it happens to be reading ([routing incoming frames](framing.md#routing-incoming-frames)).
+The push frames are ChangeNotification (`0x72`), SchemaChanged (`0x73`), PluginNotification (`0x74`), SubscriptionEnded (`0x76`), SessionTerminated (`0x75`), SessionEnded (`0x77`) and ServerGroup (`0x78`). They carry no request identifier, and a push can arrive between any two frames of the stream, including between the ResultSchema and Row frames of an answer still streaming. A client routes a push by its opcode and its subscription identifier, never by the request it happens to be reading ([routing incoming frames](framing.md#routing-incoming-frames)).
 
 - **Subscription identifiers.** The server assigns each subscription an identifier and names it, with the subscription's [kind](#subscription-kinds), in the [MqlOk](requests.md#mqlok) that answers its `SUBSCRIBE`: strict UTF-8, unique among the subscriptions the session holds. Every frame that carries an identifier, the MqlOk and each push, writes it behind a two-byte length and holds 1 to 255 bytes. An identifier of no bytes or of more than 255 is malformed in every one of them. A client treats it as opaque text and compares it byte for byte, and an MqlOk naming an identifier the client still routes is malformed.
 - **First push.** No push of a subscription precedes the MqlOk that answers its `SUBSCRIBE`, and the first can follow it at once. A client must start routing the subscription, with its kind, when it reads that MqlOk, before it reads the next frame.
@@ -157,3 +157,11 @@ A SessionEnded frame (`0x77`) is the last frame of a connection whose session a 
 | n | `code` | The stable code, strict UTF-8: always [`SESSION_ENDED`](../MqlReference/errors.md#session_ended). Any other code is malformed. |
 
 The body after the reason is laid out as an Error's body after its session-state byte. A client handles the frame as it handles a SessionTerminated: every request still unanswered, and every later one, fails with the frame's class, code and message, every subscription of the session ends with it, and a frame after it is malformed. None of the requests it fails ran, and none was sent inside a transaction, so the client may send them again on a new connection.
+
+## ServerGroup
+
+A ServerGroup frame (`0x78`) tells a client that asked what the server now knows of its [server group](server-groups.md): the servers that hold the same data, which one takes writes, and what this server serves. Its body is one [report](server-groups.md#the-report) and nothing else, at most 24,576 bytes.
+
+The server sends it only to a session whose `Connect` asked for `ServerGroup` ([features](connection.md#features)), after that `Connect`'s Connect-Ok, on a [server-level connection](connection.md#server-level-connections) too. A ServerGroup before a Connect-Ok, or on a session whose `Connect` that succeeded last did not ask for it, is malformed, and so is one whose report breaks a rule of its layout ([malformed reports](server-groups.md#malformed-reports)).
+
+The frame ends nothing and answers nothing. When the server writes one, and which of two reports is newer, is in [when reports arrive](server-groups.md#when-reports-arrive).

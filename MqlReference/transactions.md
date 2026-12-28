@@ -372,6 +372,38 @@ A caller can name an autocommit statement's transaction itself, so it knows the 
 
 On a server without a commit participant, the transaction id in an unknown outcome is for correlation and logs. No row carries it. To learn whether the write took effect, check your data by an idempotency key of your own.
 
+### Ask what became of a transaction
+
+`SHOW TRANSACTION OUTCOME` asks a server of a [server group](../Protocol/server-groups.md) whether a transaction committed, by the id its client knows:
+
+```sql
+-- fails with FEATURE_NOT_SUPPORTED on a server that belongs to no group
+SHOW TRANSACTION OUTCOME '0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13' OPTION(AGE '12s', WAIT '5s')
+```
+
+It returns one row:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Outcome` | `STRING` | `committed`, `not-committed`, `running` or `unknown`. |
+| `Position` | `INT64` (nullable) | For `committed`, the [position](../Protocol/server-groups.md#positions) that covers the commit, when the server knows it. |
+| `Reason` | `STRING` (nullable) | For `unknown`, why the server cannot tell, a stable code such as `RECORD_EXPIRED`, when it gives one. |
+
+| Option | Meaning |
+|---|---|
+| `AGE` | How long ago the client began the transaction, by its own clock. The server needs it to tell a transaction it never saw from one it forgot. Without it, a transaction the server has no trace of is `unknown`. |
+| `WAIT` | How long the server may wait for a running transaction to end, or for its own data to be complete enough to answer. It does not wait when the option is left out. |
+
+Both are a [duration](maintenance.md#set-show-and-reset) such as `'500ms'` or `'2m'`, up to `'1d'` for `AGE` and `'1m'` for `WAIT`. The options may come in either order.
+
+- `committed` and `not-committed` are final: every later question has the same answer. After `not-committed`, run the work again.
+- `running` says that the transaction may still commit. Ask again.
+- `unknown` says that no server of the group can tell. Check your data.
+
+The statement needs `Write` on the database, and it names a transaction of that database only. It is refused inside a migration and may run inside a transaction, whose own outcome is `running`. Ask the server that takes writes. Another server may refuse it with a code of its group's provider.
+
+A server that belongs to no group keeps no record of transactions and fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported). When the plugin that provides the group fails, the statement fails with [`HOOK_SERVERGROUP_FAILED`](errors.md#hook_servergroup_failed).
+
 ## Common mistakes
 
 <a id="pitfall-cancel-a-migration-with-abort-migration-a-transaction-with-rollback"></a>

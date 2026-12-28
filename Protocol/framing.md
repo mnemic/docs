@@ -88,6 +88,7 @@ Where a page calls text blank or only white space, white space is exactly the ch
 | `0x75` | SessionTerminated | Server to client | [Push frames](push.md#sessionterminated) |
 | `0x76` | SubscriptionEnded | Server to client | [Push frames](push.md#subscriptionended) |
 | `0x77` | SessionEnded | Server to client | [Push frames](push.md#sessionended), only to a session that asked for it ([features](connection.md#features)) |
+| `0x78` | ServerGroup | Server to client | [Push frames](push.md#servergroup), only to a session that asked for it ([features](connection.md#features)) |
 | `0x80` | Ok | Server to client | [Connect-Ok](connection.md#connect-ok) and [Reset-Ok](connection.md#reset-ok) |
 | `0x81` | Error | Server to client | [Requests](requests.md#error) |
 | `0xA2` | ResultEnd | Server to client | [Requests](requests.md#resultend) |
@@ -107,6 +108,7 @@ A client reads every frame the server sends in order and routes it by its opcode
 | Ok, Error, ResultSchema, Row, ResultEnd, MqlOk, StatementAnnotations | The request identifier in the body's first four bytes, to the request still awaiting its terminal answer ([answers](requests.md#answers)). |
 | ChangeNotification, PluginNotification, SubscriptionEnded | The subscription identifier in the body, to the subscription the `SUBSCRIBE` answer named ([push frames](push.md)). |
 | SchemaChanged | The connection's bound database. |
+| ServerGroup | The connection's server, whichever database it is bound to ([server groups](server-groups.md)). |
 | Pong | The oldest Ping that no Pong answered yet, whose payload it echoes ([heartbeat](connection.md#heartbeat)). |
 | SessionTerminated, SessionEnded | The whole connection: every request still unanswered fails with it, and it is the last frame, so a frame after it is malformed ([session termination](connection.md#session-termination)). |
 

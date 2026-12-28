@@ -51,6 +51,7 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[Keywords]`](#mnemickeywords), [`[Mnemic].[Functions]`](#mnemicfunctions) | The words MQL reads as keywords, and the functions the server looks up by name. |
 | [`[Mnemic].[ErrorCatalog]`](#mnemicerrorcatalog) | Every error code. |
 | [`[Mnemic].[ActiveQueries]`](#mnemicactivequeries), [`[Mnemic].[Sessions]`](#mnemicsessions), [`[Mnemic].[Transactions]`](#mnemictransactions) | The statements running, the connections open, and the transactions open. |
+| [`[Mnemic].[Servers]`](#mnemicservers) | The servers that hold the same data as this one, and which of them takes writes. |
 | [`[Mnemic].[Locks]`](#mnemiclocks), [`[Mnemic].[LockTimeoutsBySite]`](#mnemiclocktimeoutsbysite), [`[Mnemic].[MigrationDrains]`](#mnemicmigrationdrains) | Waits for locks, and the migrations waiting for statements to leave. |
 | [`[Mnemic].[Health]`](#mnemichealth), [`[Mnemic].[Metrics]`](#mnemicmetrics) | The database's faults and its counters. |
 | [`[Mnemic].[SlowQueries]`](#mnemicslowqueries), [`[Mnemic].[StatementStats]`](#mnemicstatementstats) | Recent slow statements, and running totals per kind of statement. |
@@ -559,6 +560,28 @@ One row for each open client connection, as PostgreSQL's `pg_stat_activity` has.
 | `LastActivityUtc` | `DATETIME` (nullable) | Its last activity. |
 
 A user without `UserAdmin` sees only the sessions of their own user name, and a session before its sign-in is hidden from them. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) sees every session.
+
+### `[Mnemic].[Servers]`
+
+One row for each server of this server's [server group](../Protocol/server-groups.md): the servers that hold the same data, where clients reach them and which one takes writes. It is empty on a server that belongs to none. The server alone never does, and a server plugin may provide a group.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ServerId` | `STRING` | The server's name in the group. |
+| `Host` | `STRING` | The host a client connects to, an IPv6 address without brackets. |
+| `Port` | `INT32` | The port a client connects to. |
+| `Fingerprint` | `STRING` (nullable) | The [fingerprint](../security.md#certificate-fingerprints) of its certificate, 64 hexadecimal digits, when the group gives it. |
+| `IsThisServer` | `BOOL` | Whether it is the server that answers. |
+| `TakesWrites` | `BOOL` | Whether the server that answers believes this one takes writes. |
+| `ServesReads` | `BOOL` (nullable) | Whether it answers reads of current data. This and the next four columns are `NULL` on every row but this server's own. |
+| `ServesStaleReads` | `BOOL` (nullable) | Whether it answers reads that allow data up to an age. |
+| `AnswersOutcomes` | `BOOL` (nullable) | Whether it answers [`SHOW TRANSACTION OUTCOME`](transactions.md#ask-what-became-of-a-transaction). |
+| `StalenessMs` | `INT64` (nullable) | How many milliseconds its data is behind at most, and `NULL` when it does not know. |
+| `Reason` | `STRING` (nullable) | Why it takes no writes, a stable code such as `MAINTENANCE`, when it gives one. |
+| `GroupId` | `GUID` | The group's identity. |
+| `Epoch` | `INT64` | A number that rises each time another server takes the writes. |
+
+Every user who may read the database sees every row, since a client needs the addresses to connect.
 
 ### `[Mnemic].[Transactions]`
 

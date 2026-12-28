@@ -23,6 +23,8 @@ An `ExecuteMql` frame (`0xA0`) carries one statement:
 | 4 if `flags` has `0x04` | `pageOffset` | Signed 32-bit offset of the page's first row, `0` to `2147483647`. |
 | 4 if `flags` has `0x04` | `pageLimit` | Signed 32-bit number of rows in the page, `1` to `2147483647`. |
 | 16 if `flags` has `0x10` | `txId` | The transaction the statement commits in on its own, as a GUID in RFC 9562 byte order ([GUID](values.md#guid)), never all zero ([named transactions](#named-transactions)). |
+| 4 if `flags` has `0x20` | `maxStalenessMs` | Unsigned 32-bit number of milliseconds the data may be behind, `0` to `3600000` ([declared reads](server-groups.md#declared-reads)). |
+| 8 if `flags` has `0x20` | `minPosition` | Signed 64-bit position the data must have reached, or `-1` for none ([positions](server-groups.md#positions)). |
 | 4 | `mqlLen` | Signed 32-bit byte length of `mql`, never negative. |
 | n | `mql` | The text of one MQL statement, strict UTF-8, sent as written. |
 | 2 | `paramCount` | Unsigned 16-bit number of parameters, including `0`. |
@@ -39,6 +41,7 @@ Nothing follows the last parameter. A body that breaks any rule of this page is 
 | `0x04` | Page | The answer carries only rows `[pageOffset, pageOffset + pageLimit)` of the statement's result, and the two page fields follow the flags ([paging](../MqlReference/queries.md#paging-a-statements-result)). |
 | `0x08` | Commit outcome | An [Error](#error) answering the request says whether its failure left a commit of the request in doubt, and names that commit's transaction ([unknown commit outcomes](#unknown-commit-outcomes)). |
 | `0x10` | Transaction id | The statement commits in the transaction `txId` names, which follows the page fields, or the flags without a page ([named transactions](#named-transactions)). |
+| `0x20` | Read | The statement only reads, from data as old as `maxStalenessMs` allows and at least at `minPosition`. The server refuses a statement that writes ([declared reads](server-groups.md#declared-reads)). Never with `0x10`. |
 
 Every other bit must be zero. None of the options changes what the statement computes. A request that asks for read sources or a page around a statement that reads no rows, such as a write, DDL, `SUBSCRIBE` or transaction control, is answered with [`User / FEATURE_NOT_SUPPORTED`](../MqlReference/errors.md#feature_not_supported) before the statement runs ([request options](../MqlReference/connecting.md#request-options)).
 
@@ -187,7 +190,7 @@ A client must take a subscription's identifier and kind from these fields, never
 
 ## StatementAnnotations
 
-A StatementAnnotations frame (`0xA6`) carries the values server plugins set on the answer to an ExecuteMql. The server sends it only to a session whose `Connect` asked for it ([features](connection.md#features)), and only when a plugin set a value. It comes at most once for a request, after the answer's rows and right before its terminal frame: a ResultEnd, an MqlOk or an Error. It ends nothing, so a client that asked reads the answer as one that did not, with the values beside it.
+A StatementAnnotations frame (`0xA6`) carries the values server plugins set on the answer to an ExecuteMql. The server sends it only to a session whose `Connect` asked for it ([features](connection.md#features)), and only when a plugin or the server set a value. It comes at most once for a request, after the answer's rows and right before its terminal frame: a ResultEnd, an MqlOk or an Error. It ends nothing, so a client that asked reads the answer as one that did not, with the values beside it.
 
 | Bytes | Field | Meaning |
 |---|---|---|
@@ -200,11 +203,11 @@ Each value:
 | Bytes | Field | Meaning |
 |---|---|---|
 | 1 | `nameLen` | Unsigned 8-bit byte length of `name`, `3` to `127`. |
-| n | `name` | `namespace.name` in ASCII: two parts joined by one dot, each a lower-case letter or `_` followed by lower-case letters, digits and `_`, at most 63 characters. The namespace is a session-parameter namespace of the plugin that set the value. |
+| n | `name` | `namespace.name` in ASCII: two parts joined by one dot, each a lower-case letter or `_` followed by lower-case letters, digits and `_`, at most 63 characters. The namespace is a session-parameter namespace of the plugin that set the value, or `mnemic`, which is the server's own ([positions](server-groups.md#positions)). |
 | 1 | `tag` | The value's type: `1` text, `3` integer, `5` flag. No other value is defined. |
 | 4 + n, 8 or 1 | `value` | Text: a signed 32-bit length from `0` to `256`, then that many bytes of strict UTF-8. Integer: a signed 64-bit integer. Flag: `0` for false or `1` for true. |
 
-The names of one frame are distinct, and its whole body, including `requestId`, is at most 4,096 bytes. The values come in the order each name was first set, and a value set again keeps its place and takes the later value. The protocol gives no name a meaning: each is the plugin's, and a client hands the values to the application beside the answer, as they came.
+The names of one frame are distinct, and its whole body, including `requestId`, is at most 4,096 bytes. The values come in the order each name was first set, and a value set again keeps its place and takes the later value. The protocol gives a meaning only to the names of the namespace `mnemic`, which come first and which no plugin can set ([positions](server-groups.md#positions)). Every other name is its plugin's, and a client hands the values to the application beside the answer, as they came.
 
 The server runs its plugins' annotators for every ExecuteMql it answers itself, including one it refuses before the statement runs, such as text that does not parse. A request refused over the [pending-request budget](#pending-request-budget) carries no values, and neither does an answer on a session that did not ask, though the plugins still run for it.
 
@@ -257,7 +260,8 @@ Any other byte is malformed. The policy each class implies, and every code, is i
 |---|---|
 | [`User / AUTHENTICATION_REQUIRED`](../MqlReference/errors.md#authentication_required) | An ExecuteMql before a `Connect` succeeded. |
 | [`User / NO_DATABASE_SELECTED`](../MqlReference/errors.md#no_database_selected) | A statement that needs a database on a [server-level connection](connection.md#server-level-connections). |
-| [`User / FEATURE_NOT_SUPPORTED`](../MqlReference/errors.md#feature_not_supported) | Read sources or a page asked for around a statement that reads no rows ([flags](#flags)). |
+| [`User / FEATURE_NOT_SUPPORTED`](../MqlReference/errors.md#feature_not_supported) | Read sources or a page asked for around a statement that reads no rows ([flags](#flags)), or a `minPosition` on a server without a group ([declared reads](server-groups.md#declared-reads)). |
+| [`User / INVALID_STATEMENT`](../MqlReference/errors.md#invalid_statement) | A statement that is no plain read in a request that declares a read ([declared reads](server-groups.md#declared-reads)). |
 | [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode) | A frame with an opcode the server does not take from a client. |
 | [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) | A Connect, ResetSession or ExecuteMql body that breaks its layout ([malformed frames](framing.md#malformed-frames)). |
 | [`User / TX_ABORTED`](../MqlReference/errors.md#tx_aborted) | A statement in a transaction the session lost ([pipelining and transactions](#pipelining-and-transactions)), or, to a session that asks for the refusal a lost transaction names, the class and code that loss names instead, when its cause gave one. |

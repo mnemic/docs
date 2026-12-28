@@ -15,6 +15,7 @@ Read them in this order, since each builds on the ones before it.
 - [Rows](rows.md): the row documents of a query result, with their nested objects, arrays, envelopes and pinned references.
 - [Result schema](result-schema.md): the description of a result's columns that comes before its rows.
 - [Push frames](push.md): the frames a server sends without a request, such as change notifications.
+- [Server groups](server-groups.md): what a server that shares its data with others tells a client that asks, the flag that declares a read, and positions.
 - [Conformance kit](conformance.md): vectors and session scenarios a client tests its encoding, decoding, answers and sessions against.
 
 ## A session in brief

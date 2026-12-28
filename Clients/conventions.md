@@ -5,6 +5,7 @@ Count on the same behaviour from a Mnemic client in every language, wherever you
 What an application can count on, in any language:
 
 - A connection URL that works with one client works with every client, and so does a fingerprint copied from the server's log ([connection URLs](#connection-urls), [certificate fingerprints](#certificate-fingerprints)).
+- With Mnemic Enterprise, a client given the addresses of a cluster finds the server that takes writes, follows it when another takes over, and sends reads where the application says ([several servers](server-groups.md)).
 - Opening a connection, the TLS handshake, the heartbeat, the pool and transaction retries start from the same values ([defaults](#defaults)).
 - A transaction function runs again on the same failures, and never after a `COMMIT` whose outcome is unknown ([retrying transactions](#retrying-transactions)).
 - A cancelled write that completed is reported with its outcome, never as cancelled ([cancellation](#cancellation)).
@@ -30,15 +31,18 @@ tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<va
 | User information | A user name, never empty, and after its first `:` a password, both percent-decoded. Without it, the client takes its credentials another way. |
 | Host | A host name, an IPv4 address, or an IPv6 address in brackets in any RFC 4291 text form (`[::1]`, `[::ffff:192.0.2.1]`), without a zone. The client races the addresses a host name resolves to, as RFC 8305 has it: IPv6 and IPv4 take turns, and the next attempt starts when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used and the others are closed. A platform whose socket resolves the name and chooses its address itself does that for it. |
 | Port | 1 to 65535, and 5150 when left out. |
+| Several addresses | Up to 64 of a host and a port, separated by commas, of servers that hold the same data ([several servers](server-groups.md#connect-to-several-servers)). |
 | Database | An empty path, or one percent-decoded segment, sent as it decoded, including any white space around a name. |
 | `fingerprint` | On a `tcps://` URL alone, a query parameter given at most once, named in lower case: the server certificate's [fingerprint](#certificate-fingerprints), percent-decoded, 64 hexadecimal digits in either case with an optional `:` between two pairs. |
+| `reads`, `staleness`, `direct`, `group` | Which server a declared read goes to, how old its data may be, whether the client stays on the one address given, and the only server group it accepts ([several servers](server-groups.md#connect-to-several-servers)). Each at most once, in lower case. |
 | `set.<name>` | On either scheme, up to 64 query parameters, `set.` in lower case: each a required [session parameter at connect](#session-parameters-at-connect), its name after `set.` and its value after the first `=`, both percent-decoded. A `+` is a plus sign, not a space. |
 
 A client refuses, before it opens a connection, a URL that breaks the grammar:
 
-- a query parameter that neither is `fingerprint` nor begins with `set.`, such as `?timeout=5`, `?SET.x=1` or a `?` with nothing after it;
+- a query parameter that is none of `fingerprint`, `reads`, `staleness`, `direct` and `group` and does not begin with `set.`, such as `?timeout=5`, `?SET.x=1` or a `?` with nothing after it;
 - a `set.` parameter without `=`, with an empty name, a name over 127 bytes, a name with a character other than an ASCII letter, a digit, `_` and `.`, or a value over 4,096 bytes, a name another gives too without regard to case, and more than 64 of them;
-- a fingerprint named twice, a fingerprint that is not 64 hexadecimal digits with an optional `:` between two pairs, and a fingerprint on a `tcp://` URL, which has no TLS to check it;
+- a value of `reads`, `staleness`, `direct` or `group` that is none of theirs, more than 64 addresses, an address given twice, and `direct=true` beside several addresses;
+- a `fingerprint` parameter given twice, more than one fingerprint beside a single address, a fingerprint that is not 64 hexadecimal digits with an optional `:` between two pairs, and a fingerprint on a `tcp://` URL, which has no TLS to check it;
 - a fragment, a second path segment, an empty user name (`tcp://:pw@host`), a zone, a malformed percent-encoding, and decoded text that is not UTF-8.
 
 A URL whose database is empty or holds only [white space](../Protocol/framing.md#white-space), by Unicode's White_Space set, including a no-break space or an ideographic space alone, opens a [server-level connection](../Protocol/connection.md#server-level-connections). A client tests that with the White_Space set exactly ([white space](#white-space)). The conformance kit's [`urls.json`](../Protocol/conformance.md#urlsjson) holds URLs to check both against, with the parts each reads as and the rule each refused one breaks: fingerprints in every spelling the grammar allows and in the spellings it refuses, and databases of each kind of white space, and of characters that are none.
@@ -281,6 +285,7 @@ The `error.type` of a failure the server did not answer is one of these values, 
 | `ConnectionFailed` | The connection could not be opened, its TLS handshake failed, or it ended before the answer, which leaves the outcome unknown, as when the rows held after a cancel passed their bound and the client closed it. Or it had already ended before the statement, by no fault, notice or bound. |
 | `ProtocolFault` | The client faulted the connection on a frame the protocol forbids ([malformed frames](../Protocol/framing.md#malformed-frames)), before the answer or before the statement. |
 | `PoolExhausted` | The pool leased no connection within its wait. |
+| `NoServer` | None of the servers of a group, or of the addresses given, fits the call within its wait ([errors](server-groups.md#errors)). |
 | `Refused` | The client refused the statement or a value before sending it, for what it holds, for a limit or on a handle the application finished, such as text that is not strict UTF-8 or a value outside its type's range. |
 | `_OTHER` | Any other failure, as the OpenTelemetry conventions name it. |
 

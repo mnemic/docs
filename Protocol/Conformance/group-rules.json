@@ -1,0 +1,172 @@
+{
+  "timers": {"heartbeatMs": 10000, "pongMs": 5000, "checkMs": 5000, "checkGapMs": 500, "downFirstMs": 500, "downMostMs": 10000, "refusedMs": 10000, "selectMs": 15000, "latencyWindowMs": 15, "staleFloorMs": 2000, "recalculateMs": 100},
+  "traces": [
+    {
+      "name": "one address tells of no group",
+      "about": "The client of a server alone does what it always did: no watch, no timer.",
+      "section": "states",
+      "given": ["a"],
+      "servers": ["a"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"group": "Finding", "check": ["a"]}},
+        {"at": 5, "noReport": "a", "then": {"group": "Single", "check": []}},
+        {"at": 6, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 30000, "wait": true, "then": {"group": "Single", "check": [], "ping": []}}
+      ]
+    },
+    {
+      "name": "one address leads to three servers",
+      "about": "The report of the only given address names two more, which are checked at once and then watched.",
+      "section": "events",
+      "given": ["a"],
+      "servers": ["a", "b", "c"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"group": "Finding", "check": ["a"]}},
+        {"at": 5, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads"]}, "then": {"group": "Following", "states": {"a": "Up", "b": "New", "c": "New"}, "writable": "a", "check": ["b", "c"]}},
+        {"at": 9, "report": {"from": "b", "epoch": 7, "flags": ["reads"], "writable": "a"}, "then": {"states": {"b": "Up", "c": "New"}, "check": []}},
+        {"at": 12, "report": {"from": "c", "epoch": 7, "flags": ["reads"], "writable": "a"}, "then": {"states": {"c": "Up"}, "writable": "a", "check": []}},
+        {"at": 13, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 10012, "wait": true, "then": {"ping": ["a", "b", "c"], "check": []}}
+      ]
+    },
+    {
+      "name": "an old writable server is passed over",
+      "about": "A server cut off from the others goes on saying that it takes writes, in an epoch that ended.",
+      "section": "who-takes-writes",
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a"}},
+        {"at": 40, "report": {"from": "b", "epoch": 8, "flags": ["writes"]}, "then": {"writable": "b"}},
+        {"at": 90, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "b", "states": {"a": "Up"}}},
+        {"at": 91, "choose": {"call": 1}, "then": {"chosen": {"1": "b"}}}
+      ]
+    },
+    {
+      "name": "a report that is not newer is ignored",
+      "about": "Within one start of a server the higher number is newer, and between two starts the report that arrived later.",
+      "section": "events",
+      "given": ["a"],
+      "servers": ["a"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes"], "number": 3}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "a", "epoch": 7, "flags": [], "number": 2}, "then": {"writable": "a"}},
+        {"at": 3, "report": {"from": "a", "epoch": 7, "flags": ["reads"], "instance": 2, "number": 1}, "then": {"writable": null, "states": {"a": "Up"}}},
+        {"at": 4, "report": {"from": "a", "epoch": 8, "flags": ["writes"], "instance": 2, "number": 2}, "then": {"writable": "a"}}
+      ]
+    },
+    {
+      "name": "two addresses of two groups",
+      "about": "Every call fails at once while the given addresses do not make one group, and works again when they do.",
+      "section": "states",
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"group": "Finding", "check": ["a", "b"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"group": "Following", "writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 3, "flags": ["writes"], "group": 2}, "then": {"group": "Split", "states": {"b": "Refused"}}},
+        {"at": 3, "choose": {"call": 1}, "then": {"chosen": {"1": {"error": "SERVERS_NOT_ONE_GROUP"}}}},
+        {"at": 10001, "wait": true, "then": {"check": []}},
+        {"at": 10002, "wait": true, "then": {"check": ["b"]}},
+        {"at": 10005, "report": {"from": "b", "epoch": 7, "flags": ["reads"], "instance": 2, "writable": "a"}, "then": {"group": "Following", "states": {"a": "Up", "b": "Up"}, "writable": "a"}},
+        {"at": 10006, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}}}
+      ]
+    },
+    {
+      "name": "another server takes over",
+      "about": "A connection to the writable server ends in use. A write waits, and goes on as soon as another server says that it takes writes.",
+      "section": "events",
+      "given": ["a"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a", "check": ["b"]}},
+        {"at": 3, "report": {"from": "b", "epoch": 7, "flags": ["reads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 1000, "failed": {"server": "a", "by": "ended"}, "then": {"states": {"a": "Suspect"}, "writable": null, "check": ["a"]}},
+        {"at": 1001, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": []}},
+        {"at": 1002, "report": {"from": "b", "epoch": 8, "flags": ["writes"]}, "then": {"writable": "b", "chosen": {"1": "b"}}},
+        {"at": 1004, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}, "writable": "b"}}
+      ]
+    },
+    {
+      "name": "no server takes writes in time",
+      "about": "A write waits 15 seconds for a server that takes writes, and then fails. The next one works once there is one.",
+      "section": "choosing-a-server",
+      "given": ["a"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["reads"], "reason": "MAINTENANCE"}, "then": {"writable": null, "check": ["b"]}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads"]}, "then": {"states": {"b": "Up"}}},
+        {"at": 100, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": []}},
+        {"at": 15099, "wait": true, "then": {"chosen": {}}},
+        {"at": 15100, "wait": true, "then": {"chosen": {"1": {"error": "NO_WRITABLE_SERVER"}}}},
+        {"at": 15101, "report": {"from": "b", "epoch": 8, "flags": ["writes"]}, "then": {"writable": "b"}},
+        {"at": 15102, "choose": {"call": 2}, "then": {"chosen": {"2": "b"}}}
+      ]
+    },
+    {
+      "name": "checks of a server that does not answer",
+      "about": "A server whose first check fails is checked again after half a second, then after twice as long each time.",
+      "section": "timers",
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a", "states": {"b": "New"}, "check": []}},
+        {"at": 5, "failed": {"server": "b", "by": "opening"}, "then": {"states": {"b": "Down"}, "check": []}},
+        {"at": 504, "wait": true, "then": {"check": []}},
+        {"at": 505, "wait": true, "then": {"check": ["b"]}},
+        {"at": 510, "failed": {"server": "b", "by": "opening"}, "then": {"states": {"b": "Down"}, "check": []}},
+        {"at": 1509, "wait": true, "then": {"check": []}},
+        {"at": 1510, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1515, "failed": {"server": "b", "by": "opening"}, "then": {"states": {"b": "Down"}, "check": []}},
+        {"at": 3514, "wait": true, "then": {"check": []}},
+        {"at": 3515, "wait": true, "then": {"check": ["b"]}},
+        {"at": 3520, "report": {"from": "b", "epoch": 7, "flags": ["reads"], "writable": "a"}, "then": {"states": {"b": "Up"}, "writable": "a"}}
+      ]
+    },
+    {
+      "name": "the writable server cannot be reached from here",
+      "about": "A write goes through another server while the writable one is named but does not answer, and directly once it does.",
+      "section": "choosing-a-server",
+      "given": ["b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["b"]}},
+        {"at": 1, "report": {"from": "b", "epoch": 7, "flags": ["reads"], "writable": "a"}, "then": {"states": {"a": "New", "b": "Up"}, "writable": null, "check": ["a"]}},
+        {"at": 2, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": []}},
+        {"at": 4000, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}, "chosen": {"1": {"through": "b"}}}},
+        {"at": 4500, "wait": true, "then": {"check": ["a"]}},
+        {"at": 4503, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a", "states": {"a": "Up"}}},
+        {"at": 4504, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}}}
+      ]
+    },
+    {
+      "name": "a declared read finds a server that is fresh enough",
+      "about": "The server is chosen by what it serves, the age of its data, its round trip and the connections in use.",
+      "section": "choosing-a-server",
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["a", "b", "c"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "stalenessMs": 1000, "writable": "a"}, "then": {}},
+        {"at": 3, "report": {"from": "c", "epoch": 7, "flags": ["staleReads"], "stalenessMs": 10000, "writable": "a"}, "then": {}},
+        {"at": 4, "pong": {"from": "a", "roundTripMs": 1}, "then": {}},
+        {"at": 5, "pong": {"from": "b", "roundTripMs": 4}, "then": {}},
+        {"at": 6, "pong": {"from": "c", "roundTripMs": 5}, "then": {}},
+        {"at": 10, "choose": {"call": 1, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"1": "b"}}},
+        {"at": 11, "choose": {"call": 2, "reads": "read-only", "stalenessMs": 1000}, "then": {"chosen": {"2": "b"}}},
+        {"at": 12, "choose": {"call": 3, "reads": "prefer-read-only"}, "then": {"chosen": {"3": "b"}}},
+        {"at": 13, "inUse": {"a": 3, "c": 1}, "then": {}},
+        {"at": 14, "choose": {"call": 4, "reads": "nearest", "stalenessMs": 30000, "draw": [0, 2]}, "then": {"chosen": {"4": "c"}}},
+        {"at": 15, "report": {"from": "b", "epoch": 7, "flags": [], "writable": "a"}, "then": {}},
+        {"at": 16, "choose": {"call": 5, "reads": "read-only"}, "then": {"chosen": {"5": "wait"}}},
+        {"at": 17, "choose": {"call": 6, "reads": "prefer-read-only"}, "then": {"chosen": {"6": "a"}}}
+      ]
+    }
+  ]
+}

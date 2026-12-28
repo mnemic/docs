@@ -7,20 +7,27 @@ A client talks to a Mnemic server over one long-lived connection. It opens a TCP
 A client is pointed at a server by a URL, which every client reads by the same grammar:
 
 ```
-url      = scheme "://" [ userinfo "@" ] host [ ":" port ] [ "/" [ database ] ] [ "?" query ]
+url      = scheme "://" [ userinfo "@" ] address *( "," address ) [ "/" [ database ] ] [ "?" query ]
+address  = host [ ":" port ]
 userinfo = user [ ":" password ]
 query    = param *( "&" param )
-param    = "fingerprint=" fingerprint / "set." name "=" value
+param    = "fingerprint=" fingerprint *( "," fingerprint ) / "set." name "=" value
+         / "reads=" reads / "staleness=" age / "direct=" ( "true" / "false" ) / "group=" guid
 ```
 
 | Part | Rule |
 |---|---|
 | `scheme` | `tcps` for TLS or `tcp` for plain TCP, in any case. |
 | `userinfo` | The user name, and after its first `:` the password, which may hold further `:`. Each is percent-decoded, and the user name is never empty. Without it the client takes its credentials another way. |
-| `host` | A host name or IPv4 address, or an IPv6 address in brackets in any text form of RFC 4291 section 2.2: eight groups, groups compressed with `::`, or six groups and an embedded IPv4 address (`[::1]`, `[2001:db8::1]`, `[::ffff:192.0.2.1]`), without a zone. It holds no `:`, `/`, `@`, `[`, `]` or `%` outside the brackets and is never empty. A client connects to every address a name resolves to, IPv6 and IPv4, in the order the resolver gives them, until one connects. On a platform whose socket resolves the name and chooses among its addresses itself, such as Cloudflare Workers, the connection that platform opens meets this rule. |
+| `address` | 1 to 64 addresses of servers that hold the same data, separated by commas, none given twice ([several addresses](../Clients/server-groups.md#connect-to-several-servers)). Each has a host and a port of its own. The user, the password, the database and the scheme are the same for all. |
+| `host` | A host name or IPv4 address, or an IPv6 address in brackets in any text form of RFC 4291 section 2.2: eight groups, groups compressed with `::`, or six groups and an embedded IPv4 address (`[::1]`, `[2001:db8::1]`, `[::ffff:192.0.2.1]`), without a zone. It holds no `:`, `,`, `/`, `@`, `[`, `]` or `%` outside the brackets and is never empty. A client connects to every address a name resolves to, IPv6 and IPv4, in the order the resolver gives them, until one connects. On a platform whose socket resolves the name and chooses among its addresses itself, such as Cloudflare Workers, the connection that platform opens meets this rule. |
 | `port` | 1 to 5 ASCII digits, `0` to `9`, naming 1 to 65535. Without the `:` and the port, the port is 5150. |
 | `database` | One path segment, percent-decoded. An empty path or a lone `/` opens a [server-level connection](#server-level-connections). |
-| `fingerprint` | On a `tcps` URL alone, a query parameter given at most once, its name in lower case: the [fingerprint](#transport) of the server's certificate, percent-decoded, 64 hexadecimal digits in either case with an optional `:` between two pairs. A client trusts the server by it in place of an authority, and a fingerprint its options give too must name the same bytes ([certificate fingerprints](../Clients/conventions.md#certificate-fingerprints)). |
+| `fingerprint` | On a `tcps` URL alone, a query parameter given at most once, its name in lower case: the [fingerprint](#transport) of the server's certificate, percent-decoded, 64 hexadecimal digits in either case with an optional `:` between two pairs. A client trusts the server by it in place of an authority, and a fingerprint its options give too must name the same bytes ([certificate fingerprints](../Clients/conventions.md#certificate-fingerprints)). A URL of several addresses may give up to 64 different ones, separated by commas after decoding: the server's must be one of them. |
+| `reads` | `writable`, `prefer-writable`, `read-only`, `prefer-read-only` or `nearest`, in lower case: which server a declared read goes to. `writable` when left out ([where a read goes](../Clients/server-groups.md#choose-where-reads-go)). |
+| `staleness` | How old the data of a declared read may be: 1 to 9 ASCII digits and `ms`, `s`, `m` or `h`, from `1ms` to `1h`. Reads are current when it is left out. |
+| `direct` | `true` or `false`, in lower case: whether the client stays on the one address given and follows no group. `false` when left out. `true` is refused on a URL of several addresses. |
+| `group` | The only server group the client accepts, a GUID of 32 hexadecimal digits in either case written `8-4-4-4-12`, never all zero. |
 | `set.` | On either scheme, up to 64 query parameters whose names begin with `set.` in lower case. Each gives a required [session parameter](#connectwithsessionparameters) the client sends at connect: its name is the percent-decoded text between `set.` and the first `=`, 1 to 127 ASCII letters, digits, `_` and `.`, and its value the percent-decoded text after that `=`, at most 4 096 bytes. A name the client's options give too must have the same value there, required there too ([session parameters at connect](../Clients/conventions.md#session-parameters-at-connect)). |
 
 Percent-decoding reads `%` and two hexadecimal digits, in either case, as one byte and every other character, a `+` among them, as its own UTF-8, and the bytes it gives must be strict UTF-8 ([strict UTF-8](framing.md#strict-utf-8)). The decoded user name, password and database go into the `Connect` frame as they are, and each `set.` name and value into a `ConnectWithSessionParameters`. A raw `@` in the user information, `/` in the database or `%` anywhere is therefore written `%40`, `%2F` and `%25`, a `?` or `#` in any of them `%3F` and `%23`, and a `&` in a `set.` parameter `%26`.
@@ -32,8 +39,11 @@ A client refuses these URLs before it opens any connection:
 - a `%` that two hexadecimal digits do not follow, or decoded text that is not strict UTF-8;
 - an empty host, or a bracketed host that is no IPv6 address or that names a zone (`[fe80::1%25eth0]`);
 - an empty `:port`, or a port outside 1 to 65535;
-- a query parameter that neither is `fingerprint` nor begins with `set.`, both in lower case as written (`?timeout=5`, a lone `?`, an empty parameter, `?FINGERPRINT=`, `?SET.x=1`);
-- a fingerprint named twice, or a fingerprint value that is not 64 hexadecimal digits with an optional `:` between two pairs, including an empty one;
+- a query parameter that is none of `fingerprint`, `reads`, `staleness`, `direct` and `group` and does not begin with `set.`, each in lower case as written (`?timeout=5`, a lone `?`, an empty parameter, `?FINGERPRINT=`, `?SET.x=1`);
+- more than 64 addresses, or an address given twice: the same port on hosts that are equal without regard to ASCII case or that are one IPv6 address;
+- a `reads`, `staleness`, `direct` or `group` given twice or whose value is none the table allows, and `direct=true` beside several addresses;
+- a `fingerprint` parameter given twice, or a fingerprint that is not 64 hexadecimal digits with an optional `:` between two pairs, including an empty one;
+- more than one fingerprint on a URL of one address, more than 64, or the same one twice;
 - a fingerprint on a `tcp` URL, which has no TLS to check it;
 - a `set.` parameter without its `=`, with an empty name, a name over 127 bytes or a value over 4 096 bytes once decoded, two `set.` names that differ only in case or not at all, or more than 64 of them.
 
@@ -45,6 +55,7 @@ The conformance kit's [`urls.json`](conformance.md#urlsjson) holds URLs a client
 | `tcp://app:p%40ss@[::1]:6000/` | `::1`, port 6000, a server-level connection with the password `p@ss` |
 | `tcps://app@db.example.com:5150/my%20db` | database `my db` as user `app`, the password given another way |
 | `tcps://app:s3cret@localhost/shop?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6` | `localhost`, port 5150, over TLS, trusting the server whose certificate has that fingerprint |
+| `tcps://app:s3cret@db1.example.com,db2.example.com:5151,[fd00::3]/shop?reads=prefer-read-only&staleness=5s` | whichever of the three servers answers, then the one that takes writes for a write, and one that only reads for a declared read |
 | `tcps://app@db.example.com/shop?set.slow_query_threshold=500ms` | database `shop` as user `app`, the session starting with a `slow_query_threshold` of 500 milliseconds |
 
 ## Transport
@@ -92,8 +103,9 @@ A successful `Connect` is answered with an Ok frame (`0x80`):
 | 2 | `protocolVersion` | Unsigned 16-bit protocol version: `1`. |
 | 2 | `serverVersionLen` | Unsigned 16-bit byte length of `serverVersion`. |
 | n | `serverVersion` | The server's release version, strict UTF-8, never empty or only [white space](framing.md#white-space): the release and the source revision it was built from, such as `1.0.0+bdc3c49…`, the same text as the `Version` column of [`[Mnemic].[Version]`](../MqlReference/system-collections.md). It is for diagnostics, never for choosing behaviour. |
+| n | `serverGroup` | Only in a session that asked for `ServerGroup` ([features](#features)) on a server that has one: the [report](server-groups.md#the-report) of its server group, to the end of the body. |
 
-Connect-Ok carries no [session state](requests.md#session-state): the session a successful `Connect` opens holds nothing, which is state `0`. A client must treat a Connect-Ok whose `protocolVersion` is not `1`, or whose layout is not exactly this one, as fatal and close the connection.
+Connect-Ok carries no [session state](requests.md#session-state): the session a successful `Connect` opens holds nothing, which is state `0`. A Connect-Ok that ends after `serverVersion`, on a session that asked, says that the server tells of no group. A client must treat a Connect-Ok whose `protocolVersion` is not `1`, or whose layout is not exactly this one, as fatal and close the connection.
 
 ### Connect refusals
 
@@ -177,7 +189,9 @@ A client asks for an answer that protocol version `1` does not give every client
 | `StatementDrained` | `1` | [`Transient / STATEMENT_DRAINED`](../MqlReference/errors.md#statement_drained) for a statement that the database stopped as it drained its statements, at a migration's start, a close of the database or a reopen of the server's own database. A session that does not ask reads [`Cancellation / CANCELLED`](../MqlReference/errors.md#cancelled) for it, with the message 1.0 gave it. |
 | `SessionEnded` | `2` | A [SessionEnded](push.md#sessionended) frame, classed [`Transient / SESSION_ENDED`](../MqlReference/errors.md#session_ended), when a server plugin ends the session ([sessions a server plugin ends](#sessions-a-server-plugin-ends)). A session that does not ask reads the [SessionTerminated](push.md#sessionterminated) frame, `Cancellation / SESSION_TERMINATED`, whose message names the plugin's reason. |
 | `LostTransactionRefusal` | `4` | The class and code the cause of a [lost transaction](requests.md#pipelining-and-transactions) names, for each statement of it until the session's `ROLLBACK`. A fenced database's rollback names the class and code its `COMMIT` fails with, such as the pair a server plugin gave, and an idle limit names none. A session that does not ask reads [`User / TX_ABORTED`](../MqlReference/errors.md#tx_aborted) for those statements, with the same message. |
-| `StatementAnnotations` | `8` | A [StatementAnnotations](requests.md#statementannotations) frame before the terminal frame of each ExecuteMql answer whose values a server plugin set. A session that does not ask reads its answers without them. |
+| `StatementAnnotations` | `8` | A [StatementAnnotations](requests.md#statementannotations) frame before the terminal frame of each ExecuteMql answer whose values a server plugin or the server set. A session that does not ask reads its answers without them. |
+| `ServerGroup` | `16` | The [report](server-groups.md#the-report) of the server's group at the end of its Connect-Ok, and a [ServerGroup](push.md#servergroup) frame when it changes, where the server has one. A session that does not ask is told of no group. |
+| `ServedHere` | `32` | Nothing else. The server serves the session itself and asks no session router ([routed sessions](#routed-sessions)). |
 
 A server of 1.0 reads no `features` and refuses a `Connect` that carries them with [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request), leaving the connection open. A client that asked sends its `Connect` again without the field, with a new request identifier, and its session reads what 1.0 answers. The .NET client asks for every feature it reads and does this.
 
@@ -208,10 +222,10 @@ The subscription identifiers of the new session may repeat identifiers the old s
 
 A server plugin may route the sessions of the server's listener to another server, which then serves them. The client sees no difference in the protocol: it keeps its connection and its frames, and the server relays them.
 
-- **When.** The server asks the plugin at each `Connect`, once the user signed in through the server's own users. A refused sign-in is answered as usual and goes nowhere. A user who administers the server, `sa`, is routed only when the operator allows it.
+- **When.** The server asks the plugin at each `Connect` that does not ask for `ServedHere` ([features](#features)), once the user signed in through the server's own users. A refused sign-in is answered as usual and goes nowhere. A user who administers the server, `sa`, is routed only when the operator allows it.
 - **The routed `Connect`.** It reaches the other server without its password, with every other field as the client sent it, including its session parameters, which that server checks as it checks those of any `Connect`. The other server's answer, a Connect-Ok or a refusal, reaches the client unchanged, except that a refusal reports the state of the session the connection still holds.
 - **What the plugin reads.** The parameters of the namespaces the plugin itself reserves on the server, the same whatever the user may learn of the database the `Connect` names. Other parameters stay unread until the server that binds the session checks them.
-- **The session.** Every later frame passes unchanged both ways, except that a Pong from the client is dropped and an opcode the protocol does not define is answered by the server the client reached. The values a [StatementAnnotations](requests.md#statementannotations) carries are those of the other server's plugins, and the server the client reached adds none. `[Mnemic].[Sessions]` lists the routed session on that server too. Requests pipelined behind the routed `Connect` reach the other server once it answered, in order.
+- **The session.** Every later frame passes unchanged both ways, except that a Pong from the client is dropped and an opcode the protocol does not define is answered by the server the client reached. The values a [StatementAnnotations](requests.md#statementannotations) carries are those of the other server's plugins, and the server the client reached adds none. The same holds for what a session is told of a [server group](server-groups.md): it is the other server's report. `[Mnemic].[Sessions]` lists the routed session on that server too. Requests pipelined behind the routed `Connect` reach the other server once it answered, in order.
 - **A repeated `Connect`.** It signs in on the server the client reached first, and a refused sign-in leaves the session as it was. The plugin then decides again. While the `Connect` waits, a CancelRequest still reaches the other server and a Ping is answered. A `Connect` that would bind the session's own database on another server ends the session with [SessionTerminated](push.md#sessionterminated) once every request is answered, since that database's schema level could be lower there. A server-level session rebinds instead, since its level is always 0. Any other repeated `Connect` rebinds as described in [rebinding](#rebinding).
 - **The end.** When the other server ends the session, the client reads that server's SessionTerminated, or its [SessionEnded](push.md#sessionended) when the client's `Connect` asked for it, as the session's last frame. Nothing follows it: a repeated `Connect` it overtakes is not answered and binds nothing, and a request sent behind that `Connect` never runs. When the route ends while no request is unanswered, the server sends its own SessionTerminated and closes the connection. When it ends while a request is unanswered, the server closes the connection without a frame, since the request's outcome is unknown ([closing](#closing)). The server's stop asks the other server to cancel each unanswered statement, and closes the connection without a frame if that server does not answer within the stop's grace. A request refused with [`REQUEST_QUEUE_FULL`](../MqlReference/errors.md#request_queue_full) while a `Connect` routed the session never reaches the other server, so once the requests before it are answered, a session with a transaction or migration open there ends with SessionTerminated.
 

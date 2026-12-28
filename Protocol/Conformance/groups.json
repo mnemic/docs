@@ -1,0 +1,169 @@
+{
+  "times": {"heartbeatMs": 200, "pongMs": 500, "checkMs": 1000, "checkGapMs": 20, "downFirstMs": 20, "downMostMs": 100, "refusedMs": 200, "selectMs": 2000, "settleMs": 1000},
+  "answers": {
+    "BEGIN": ["began"],
+    "COMMIT": ["done, no transaction"],
+    "ROLLBACK": ["done, no transaction"],
+    "WORK": ["done"],
+    "ROWS": ["schema", "row", "end of rows"]
+  },
+  "frames": {
+    "reset": "09000000800000000001000000",
+    "began": "23000000a300000000010200000000000000000000010193f2a17b5c7d118e2a91b7c4d05f1300",
+    "done, in the transaction": "13000000a3000000000102000000000000000000000000",
+    "done, no transaction": "13000000a3000000000002000000000000000000000000",
+    "schema": "16000000a500000000ff01010000000000010001020002004964",
+    "row": "0a000000a4000000000007000000",
+    "end of rows": "0f000000a2000000000000ffffffffffffffff",
+    "Transient/BUSY, nothing in doubt": "170000008100000000000800526566757365642e01044255535900",
+    "SessionTerminated": "2e000000751700546865207365727665722069732073746f7070696e672e031253455353494f4e5f5445524d494e41544544"
+  },
+  "scenarios": [
+    {
+      "name": "one address leads to three servers",
+      "about": "The given server only reads. The write goes to the server that takes writes.",
+      "section": "connect-to-several-servers",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["reads"], "writable": "c"}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads"], "writable": "c"}},
+        "c": {"tells": {"epoch": 7, "flags": ["writes"]}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": [], "b": [], "c": ["WORK"]}}
+    },
+    {
+      "name": "a dead and a silent address delay nothing",
+      "about": "Nothing listens at the first address and the second never answers. The third does the work.",
+      "section": "servers-that-misbehave",
+      "url": "tcp://app:secret@{a},{b},{c}/shop",
+      "servers": {
+        "a": {"dead": true},
+        "b": {"silent": true},
+        "c": {"tells": {"epoch": 7, "flags": ["writes"]}}
+      },
+      "run": [
+        {"execute": "WORK", "withinMs": 500, "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"b": [], "c": ["WORK"]}}
+    },
+    {
+      "name": "a change told by push",
+      "about": "Both servers tell of the change between two calls. The second write goes to the new server at once.",
+      "section": "events",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "success"}},
+        {"change": {"a": {"epoch": 8, "flags": ["reads"], "writable": "b"}, "b": {"epoch": 8, "flags": ["writes"]}}, "then": {"writable": "b"}},
+        {"execute": "WORK", "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["WORK"]}}
+    },
+    {
+      "name": "a refusal that nothing is in doubt after",
+      "about": "The server tells of the change right before it refuses the write, which is sent to the new server.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "Transient/BUSY, nothing in doubt"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["WORK"]}}
+    },
+    {
+      "name": "a transaction whose server ends the session",
+      "about": "The session ends inside the transaction, so nothing committed, and the function runs again on the new server.",
+      "section": "when-another-server-takes-over",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "SessionTerminated", "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 2}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK"], "b": ["BEGIN", "WORK", "COMMIT"]}}
+    },
+    {
+      "name": "a write whose answer was lost",
+      "about": "The connection ends after the write was sent. No server receives it a second time.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "unknown"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": []}}
+    },
+    {
+      "name": "a declared read cut before its first row",
+      "about": "The connection ends after the schema and before any row, so the read is sent to another reader.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop?reads=read-only&staleness=5s",
+      "countsAnswersAcross": ["b", "c"],
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": [["schema", "(close)"], ["schema", "row", "end of rows"]]}},
+        "c": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": [["schema", "(close)"], ["schema", "row", "end of rows"]]}}
+      },
+      "run": [
+        {"query": "ROWS", "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": [], "b or c": ["ROWS", "ROWS"]}}
+    },
+    {
+      "name": "a declared read cut after its first row",
+      "about": "A row was handed out, so the read is not sent again and the caller gets the end of the connection.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop?reads=read-only",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": ["schema", "row", "(close)"]}}
+      },
+      "run": [
+        {"query": "ROWS", "then": {"outcome": "connection", "rows": 1}}
+      ],
+      "then": {"received": {"a": [], "b": ["ROWS"]}}
+    },
+    {
+      "name": "two groups",
+      "about": "The addresses tell of two groups. The call fails at once and nothing is sent.",
+      "section": "errors",
+      "url": "tcp://app:secret@{a},{b}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes"], "servers": ["a"]}},
+        "b": {"tells": {"epoch": 3, "flags": ["writes"], "servers": ["b"], "group": 2}}
+      },
+      "run": [
+        {"execute": "WORK", "withinMs": 500, "then": {"outcome": "SERVERS_NOT_ONE_GROUP"}}
+      ],
+      "then": {"received": {"a": [], "b": []}}
+    },
+    {
+      "name": "no server takes writes, and then one does",
+      "about": "The write waits, and is sent once when a server begins to take writes.",
+      "section": "choosing-a-server",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["reads"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads"]}}
+      },
+      "run": [
+        {"execute": "WORK", "during": {"afterMs": 200, "change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": [], "b": ["WORK"]}}
+    }
+  ]
+}
