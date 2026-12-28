@@ -143,9 +143,9 @@ The first failure decides what happens next:
 
 | The failure that decides | What `RunTransactionAsync` does |
 |---|---|
-| Of class `Transient`, `Conflict` or `ResourcePressure`, from `BEGIN TRANSACTION`, a statement or `COMMIT` | Rolls back, waits a short random time and runs the function again, up to `MaxAttempts`, 5 by default. Then it throws the last failure. |
+| Of class `Transient`, `Conflict` or `ResourcePressure`, from `BEGIN TRANSACTION`, a statement or `COMMIT` | Rolls back, waits a short random time and runs the function again, up to `MaxAttempts`, 5 by default. Then it throws the last failure. On a `MnemicPool` with [several servers](several-servers.md), a `Transient` one is bounded by time instead. |
 | Of any other class, or your function's own exception | Rolls back and throws it. |
-| The connection ended before `COMMIT` was written, or the server's termination notice failed a request | Runs the function again on a new connection, since a session that ends rolls its transaction back. |
+| The connection ended before `COMMIT` was written, or the server's termination notice failed a request | Runs the function again on a new connection, since a session that ends rolls its transaction back. It counts as an attempt, except on a pool with several servers. |
 | A `COMMIT` written and never answered | Throws: the outcome is unknown, since it may have committed. It throws the connection's failure, or `TransactionOutcomeUnknownException` with [`ReportUnknownCommitOutcomes`](#unknown-commit-outcomes). |
 | A `COMMIT` answered with an unknown outcome | Throws `TransactionOutcomeUnknownException` and never runs again, whatever its class. |
 | A statement failed with `ROLLBACK_CLEANUP_FAILED`, an [engine fault](../../MqlReference/errors.md#engine-faults) | Throws, since the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |
@@ -166,9 +166,11 @@ The first failure decides what happens next:
 
 ## When a rollback fails
 
-When a `ROLLBACK` that was written fails, the session may still hold the transaction. The client then closes the connection, whose end rolls the transaction back, and throws a `TransactionCleanupException`. Catch it beside the transaction's other failures, and decide what to do by the [outcomes table](#run-a-transaction), as for the failure it answers as.
+When the server answers a `ROLLBACK` with an error, the session may still hold the transaction. The client then closes the connection, whose end rolls the transaction back, and throws a `TransactionCleanupException`. Catch it beside the transaction's other failures, and decide what to do by the [outcomes table](#run-a-transaction), as for the failure it answers as.
 
 A `TransactionCleanupException` is an `AggregateException`. Its first inner exception is the attempt's failure, followed by any settlement's failure and then the rollback's. It answers as the attempt's failure: its `Class` and `Code` are that failure's, a batch's first failure's for a batch, and null when the server did not answer that failure.
+
+A `ROLLBACK` whose connection ended before its answer is no failed one, since that end rolls the transaction back. `RunTransactionAsync` then goes on as the attempt's own failure says, on a new connection, and a batch throws its `MqlBatchException`. A transaction you began by hand still reports it.
 
 After the connection closed, a database opened with `OpenRemoteAsync` opens a new session from its pool for its next call. The database and what it handed out go on working, unless the closed session held state a `ROLLBACK` leaves: settings changed with `SET`, a subscription, or a transaction it joined. Then every later call throws `SessionClosedException`, whose `LostState` names what the session held, and you open the database again. A session a server plugin ended, which fails with `SESSION_ENDED` ([what to retry](errors.md#what-to-retry)), is replaced the same way.
 
@@ -182,7 +184,7 @@ A `COMMIT` written whose answer never came, as when the connection ended, throws
 
 With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another call on the same session is still waiting for its answer, since that call could begin or end a transaction before the statement runs. So an autocommit write whose connection ended is reported by the transaction it named, and one sent beside another call by the connection's failure. A read whose connection ended is reported so as well, since the client does not tell reads from writes. No commit carries its id.
 
-An autocommit write is reported as unknown also when the connection ends among the rows of its answer, as long as you get those rows all at once, or not at all, as from `ExecuteAsync` and `QueryAsync`. Rows you read as they arrive end with the connection's failure.
+An autocommit write is reported as unknown also when the connection ends among the rows of its answer, whether you get those rows all at once, as they arrive or not at all. The rows you already have say nothing about the commit.
 
 On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
@@ -232,7 +234,7 @@ HOM-3001: 8 in stock
 | Option | Default | What it does |
 |---|---|---|
 | `Isolation` | `SNAPSHOT`, the default ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)) | `TransactionIsolation.Snapshot` or `TransactionIsolation.Serializable`, whose `COMMIT` can also fail with a `Conflict` that running the function again cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)). |
-| `MaxAttempts` | 5 | How many times the function runs at most. `1` runs it once. |
+| `MaxAttempts` | 5 | How many times the function runs at most. `1` runs it once. On a pool with several servers, only the attempts that end with a `Conflict` or a `ResourcePressure` count, and the others have [a time](../server-groups.md#how-often-it-is-sent-again), unless it is `1`. |
 | `InitialDelay` | 20 milliseconds | The first ceiling of the random wait before an attempt after the first. |
 | `MaxDelay` | 1 second | The ceiling the wait's ceiling doubles up to. |
 
@@ -311,7 +313,7 @@ Statement 1 failed with UNIQUE_VIOLATION, after 1 that succeeded, so nothing com
 - The first statement that fails stops the batch with `MqlBatchException`. Its `StatementIndex` is the failed statement's position, `CompletedResults` the answers before it, and `InnerException` the failure.
 - The statements written after it are cancelled, those still unwritten are never sent, and the transaction rolls back, so nothing of the batch commits, also when the failure was a read.
 - A `COMMIT` whose outcome is unknown throws `TransactionOutcomeUnknownException` naming the batch's transaction, not `MqlBatchException`, since the batch may have committed ([unknown commit outcomes](#unknown-commit-outcomes)). One written whose answer never came throws `IOException` without `ReportUnknownCommitOutcomes`, and its message says that running the batch again may apply it twice.
-- A `ROLLBACK` that fails closes the connection, as a transaction function's does. The client throws a `TransactionCleanupException` whose first inner exception is the `MqlBatchException` and which answers as the batch's failure.
+- A `ROLLBACK` answered with an error closes the connection, as a transaction function's does. The client throws a `TransactionCleanupException` whose first inner exception is the `MqlBatchException` and which answers as the batch's failure.
 - An empty batch sends nothing and returns no answers.
 - A batch runs on the database's session, so it cannot run while a transaction is open on it. It is one operation in the client's [telemetry](telemetry.md#spans).
 - Its cancellation token stops it the same way and throws `OperationCanceledException`, unless the `COMMIT` already succeeded ([cancellation](cancellation.md#transactions-and-batches)).

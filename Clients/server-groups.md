@@ -177,7 +177,7 @@ An application asks the same by the client's own [method](#options-in-each-langu
 
 ## When another server takes over
 
-A change can be planned, as for maintenance, or come when a server dies. Until another server takes writes, the one before may refuse them, end its connections or answer nothing. A pool's transaction functions, declared reads and the writes a server refused wait for the change and go on by themselves, for up to 15 s ([how often](#how-often-it-is-sent-again)). An application sees no error of a change that is over sooner, unless the outcome of a write is unknown. Give a call a timeout longer than a change takes.
+A change can be made on purpose, as for maintenance, or come when a server dies. Until another server takes writes, the one before may refuse them, end its connections or answer nothing. A pool's transaction functions, declared reads and the writes a server refused wait for the change and go on by themselves, for up to 15 s ([how often](#how-often-it-is-sent-again)). An application sees no error of a change that is over sooner, unless the outcome of a write is unknown. Give a call a timeout longer than a change takes.
 
 - **A transaction is open.** The server refuses its next statement with a retryable class or ends the connection. A transaction function runs again on the new server. A transaction begun by hand gets the error.
 - **A database is not ready.** A server that says it serves reads may refuse one for a moment, with the class `Transient`, while it opens the database again. A declared read goes to another server that fits, and else asks the same one until it is ready.

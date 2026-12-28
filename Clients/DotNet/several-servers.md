@@ -138,6 +138,8 @@ With one address and no group, a call opens the address itself, and its failure 
 
 The pool sends a statement again only when it can know that the first had no effect. When the answer to a write is lost, the call throws `TransactionOutcomeUnknownException`, whose `TransactionId` names the transaction. `RunTransactionAsync` asks what became of its transaction by itself, for up to `MnemicPoolOptions.SettleTimeout`.
 
+While another server takes over, the pool sends such work again for as long as `SelectTimeout` allows, counted from the end of the first attempt. So your calls see nothing of a change made for maintenance, and nothing of a server that died when the next one takes over in time. `TransactionOptions.MaxAttempts` counts only conflicts and a lack of resources here, and `MaxAttempts = 1` still runs a function once ([how often](../server-groups.md#how-often-it-is-sent-again)).
+
 For a lone statement, ask with `pool.TransactionOutcomeAsync(id, age)`. The `age` is how long ago the statement was sent, and must never be too short: with one that is, the server may answer `PoolTransactionState.NotCommitted` for a transaction it has forgotten ([a lost COMMIT](../server-groups.md#a-lost-commit)). On a server without a group it fails with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported).
 
 A function given to `RunAsync` runs again only when it sent one statement. After two, only you can tell whether the first may run twice.
