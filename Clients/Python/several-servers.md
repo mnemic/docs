@@ -169,9 +169,7 @@ It prints:
 
 ## When another server takes over
 
-A pool sends a statement again when the first sending certainly had no effect, up to five times in all, and on another server when there is one ([what is sent again](../server-groups.md#what-is-sent-again)). `run_transaction` runs its function again. When the answer to its `COMMIT` is lost, it asks the servers what became of the transaction, and returns as if the answer had arrived.
-
-In a server group, `run_transaction` runs its function again only when a statement of the transaction failed, its `COMMIT` included, or its connection ended. An error the function raises for a reason of its own, such as a failure in another database, rolls the transaction back and goes to you.
+A pool sends a statement again when the first sending certainly had no effect, up to five times in all, and on another server when there is one ([what is sent again](../server-groups.md#what-is-sent-again)). `run_transaction` runs its function again as it does on one server ([when transactions collide](transactions.md#when-transactions-collide)). When the answer to its `COMMIT` is lost, it asks the servers what became of the transaction, and returns as if the answer had arrived.
 
 What stays unknown is a `TransactionOutcomeUnknownError`: a statement whose answer was lost, or a `COMMIT` no server could tell about within the `settle_timeout`. Ask about it later by the transaction's id and how many seconds ago it began:
 
