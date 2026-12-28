@@ -160,7 +160,9 @@ With one address and no group, a call opens the address itself and fails as `con
 
 ## When the outcome is unknown
 
-The client sends a statement again only when it knows that the first had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). When the answer to a write is lost, the call fails with `MnemicTransactionOutcomeUnknownError`, whose `txId` names the transaction. `transaction` asks what became of its own by itself, for up to `settleTimeoutMs`, and then returns the function's value, runs it again or fails the same way.
+The client sends a statement again only when it knows that the first had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). When the server that takes writes goes away or another takes over, it does so for up to `selectTimeoutMs`, and at once where another server fits ([how often](../server-groups.md#how-often-it-is-sent-again)). A transaction function runs again as long. Its `retry` option holds for attempts that ended in a `Conflict` or a `ResourcePressure`, but with `retry: false` or one attempt a function that ran never runs again.
+
+When the answer to a write is lost, the call fails with `MnemicTransactionOutcomeUnknownError`, whose `txId` names the transaction. `transaction` asks what became of its own by itself, for up to `settleTimeoutMs`, and then returns the function's value, runs it again or fails the same way.
 
 For any other, ask with `transactionOutcome`. Its second argument is how many milliseconds ago the transaction began, counted at the time of the call. It must never be too short, since the server may then answer `not-committed` for one it has forgotten:
 

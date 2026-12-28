@@ -47,7 +47,8 @@ A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pin
 
 - A statement the client refused before sending it, such as one with a `bigint` outside the INT64 range, reached no session. It is the function's own failure when the function throws it, and it stops no commit when the function catches it.
 - The client sends `ROLLBACK` only while the session still holds the transaction, as the server's last answer reports it. A refused `COMMIT` has already ended the transaction, and a connection that ended has rolled it back.
-- When a `ROLLBACK` that was written fails, the client closes the connection, whose end rolls the transaction back. It throws a `MnemicRollbackFailedError`, an `AggregateError` whose `errors` hold the failure first and the rollback's after it, also as its `failure` and its `rollback`. Its `cause` is the failure.
+- A `ROLLBACK` lost with its connection is no failure of its own, since the end of a session rolls its transaction back.
+- When the server answers a `ROLLBACK` with an error, the client closes the connection, whose end rolls the transaction back. It throws a `MnemicRollbackFailedError`, an `AggregateError` whose `errors` hold the failure first and the rollback's after it, also as its `failure` and its `rollback`. Its `cause` is the failure.
 - A `MnemicRollbackFailedError` answers as the failure would: its `errorClass` and `code` are the failure's, `null` when the server reported none, and `isRetryableError` judges it by the failure.
 
 ## When transactions collide
@@ -107,6 +108,7 @@ Reserved one mouse.
 
 - The first wait is a random time from zero up to `initialDelay` milliseconds, 20 by default. The ceiling doubles with each attempt, to at most `maxDelay`, 1,000 by default. After `maxAttempts` attempts, 5 by default, the client throws the last failure. `retry: false` runs the function once.
 - `isolation` is `snapshot`, `SNAPSHOT`, the default, which `BEGIN TRANSACTION` gives when no isolation is named ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), or `serializable`. A serializable transaction's `COMMIT` can also fail with a `Conflict` that a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
+- A client of several servers counts only the attempts that ended in a `Conflict` or a `ResourcePressure`. While the servers change it runs the function again for up to `selectTimeoutMs`, however often that is ([what runs again](several-servers.md#when-the-outcome-is-unknown)).
 - `isRetryableError` tells whether a failure is of a class the client retries: `Transient`, `Conflict` or `ResourcePressure`.
 - The function may end the transaction itself, with a `COMMIT` or `ROLLBACK` statement. The client then sends no `COMMIT` of its own and never runs the function again, whatever fails after it, and the promise settles as the function's did.
 - When the function threw an error, that error is what the client throws once it stops.
