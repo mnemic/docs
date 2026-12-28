@@ -93,6 +93,7 @@ The attributes follow OpenTelemetry's semantic conventions for database clients:
 | `ConnectionFailed` | The connection could not be opened, or it ended before the answer, as when the rows held after a cancel passed their bound. Or it had ended before the statement in any other way: its stream ending, the transport failing, a reset the server refused, those held rows, or the program closing it. |
 | `ProtocolFault` | The client faulted the connection on a frame the protocol forbids, before the answer or before the statement. |
 | `PoolExhausted` | The pool leased no connection within its wait. |
+| `NoServer` | No server fits the call among [several servers](several-servers.md#when-no-server-fits). |
 | `Refused` | The client refused the statement or a value before sending it: a value it cannot bind, a frame over the limit in force, a connection that used every request identifier and has not ended, or a closed pool. The statement is a span and a duration all the same. |
 | `_OTHER` | Any other failure. |
 
@@ -111,7 +112,7 @@ The attributes follow OpenTelemetry's semantic conventions for database clients:
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
 
-A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the name `PoolConfig::with_name` gives. They also carry `db.system.name` and the `db.namespace`, `server.address` and `server.port` of its connections:
+A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the name `PoolConfig::with_name` gives. They also carry `db.system.name`, the `db.namespace` of its connections, and the `server.address` and `server.port` of the first server its `Config` names:
 
 ```rust title="src/main.rs"
 use std::env;

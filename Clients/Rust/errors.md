@@ -86,6 +86,8 @@ Every failure is a `mnemic::Error`. Its variant says where the failure arose and
 | `Error::Protocol` | A frame from the server broke the protocol, and the connection closed. | `category()`, the rule the frame broke, `message()`, and `outcome()` for the statement it failed. |
 | `Error::Refused` | The client refused to do something before it sent anything for it ([what the client refuses](#what-the-client-refuses)). | `message()`, and `rule()`, the rule a URL or a name broke, such as `port` or `empty`. |
 | `Error::PoolExhausted` | A pool leased no connection within its wait ([the pool](pooling.md#sizing-and-waiting)). | `address()`, `database()`, `max_connections()` and `waited()`. |
+| `Error::NoServer` | A call found no server that fits it among [several servers](several-servers.md#when-no-server-fits). | `code()`, such as `NO_WRITABLE_SERVER`, and `kind()`, the same as an enum. `class()` and `is_retryable()`, whether waiting may help. `waited()`, and `servers()`, what the client knew of each. |
+| `Error::TransactionOutcomeUnknown` | A commit may have taken effect, and no answer says whether it did ([when another server takes over](several-servers.md#when-another-server-takes-over)). A pool of several servers reports it, and any connection whose `Config` sets `with_unknown_commit_outcomes` ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)). | `transaction_id()`. `server_error()`, the server's error, or one with the code `COMMIT_OUTCOME_UNKNOWN` when no answer came. `cause()`, the connection's failure then. |
 | `Error::Batch` | A batch stopped at its first failure ([batches](transactions.md#batches)). | `step()`, `outcomes()` and `error()`. |
 | `Error::RollbackFailed` | A transaction's `ROLLBACK` failed after its attempt failed ([transactions](transactions.md#when-transactions-collide)). | `failure()`, the attempt's, and `rollback()`. |
 
@@ -96,7 +98,7 @@ Every failure is a `mnemic::Error`. Its variant says where the failure arose and
 - the failure a batch stopped at
 - the failure of the attempt an `Error::RollbackFailed` ended, which the error reports first, as its telemetry does.
 
-Every other failure holds none, and they return `None` and `false`.
+An `Error::NoServer` holds none, and they return its own code and class. Every other failure holds none, and they return `None` and `false`.
 
 ## What the client refuses
 
@@ -110,7 +112,7 @@ An `Error::Refused` reached no server. The client refuses to:
 
 ## What to retry
 
-An error whose `is_retryable()` holds, of class `Conflict`, `Transient` or `ResourcePressure`, may succeed when the whole transaction runs again. `transaction` runs the whole transaction again for you, by the rule in [when transactions collide](transactions.md#when-transactions-collide). `execute` runs nothing again, so run a single statement again yourself. Every other class needs a change to the statement, the data or the server first ([should I retry?](../../MqlReference/errors.md#should-i-retry)).
+An error whose `is_retryable()` holds, of class `Conflict`, `Transient` or `ResourcePressure`, may succeed when the whole transaction runs again. `transaction` runs the whole transaction again for you, by the rule in [when transactions collide](transactions.md#when-transactions-collide). `execute` runs nothing again on one server, so run a single statement again yourself. On a pool of [several servers](several-servers.md#when-another-server-takes-over) it sends a statement again when the first sending certainly had no effect. Every other class needs a change to the statement, the data or the server first ([should I retry?](../../MqlReference/errors.md#should-i-retry)).
 
 ## See also
 

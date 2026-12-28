@@ -76,13 +76,15 @@ tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<va
 - The port is `5150` when the URL names none.
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it, and any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns, and starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used.
-- `fingerprint`, a query parameter given at most once, trusts a server's own certificate by its fingerprint, on a `tcps` URL alone ([a server's own certificate](#a-servers-own-certificate)).
+- `fingerprint`, a query parameter that names one server's certificate, trusts that certificate by its fingerprint, on a `tcps` URL alone ([a server's own certificate](#a-servers-own-certificate)).
+- A URL may name several servers that hold the same data, separated by commas, and say with `reads`, `staleness`, `direct` and `group` how to use them ([several servers](several-servers.md#give-the-addresses)).
 - `set.` parameters, such as `?set.slow_query_threshold=500ms`, start the session with their values, on either scheme ([session parameters at connect](#session-parameters-at-connect)).
 - A user name, password or database name that holds a character a URL reserves, such as a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded. `Config::with_credentials` and `Config::with_database` take such a name as it is.
 
 The client refuses a URL that breaks the grammar before it sends anything, with an `Error::Refused` whose `rule()` names the rule the URL broke ([URLs](../../Protocol/connection.md#urls)). Such a URL has one of these:
 
-- a query other than one `fingerprint` and `set.` parameters, or a fingerprint on a `tcp` URL
+- a query parameter other than `fingerprint`, `reads`, `staleness`, `direct`, `group` and `set.` with a parameter's name
+- a fingerprint named twice, of another form or on a `tcp` URL
 - a `set.` parameter without `=`, with an empty name, a name over 127 bytes or a value over 4,096 bytes, named twice without regard to case, or more than 64 of them
 - a `set.` name with a character other than an ASCII letter, a digit, `_` and `.`
 - a fragment, a second path segment or a second `@`

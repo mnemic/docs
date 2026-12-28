@@ -48,7 +48,7 @@ at most 16 connections
 
 - A query's lease is held until its rows run out or are dropped, and a subscription's until it ends ([subscriptions](subscriptions.md)).
 - A statement the client refuses, such as one with a value it cannot bind, is refused before the call waits for a lease. So a pool whose connections are all leased, or a server that is down, never hides the refusal.
-- Every connection of a pool opens with the same `Config`, with the same server, database, user, password, TLS settings and [session parameters](#session-parameters), and two pools never share one.
+- Every connection of a pool opens with the same `Config`, with the same server, database, user, password, TLS settings and [session parameters](#session-parameters), and two pools never share one. A pool of [several servers](several-servers.md) keeps connections to each.
 - A `Pool` is a handle that clones cheaply, and it opens connections as leases need them.
 - A pool is made inside a tokio runtime, whose tasks give leases back and close idle connections. `mnemic::blocking::Pool` is the same for the blocking API, with a thread of its own for that.
 
@@ -115,7 +115,7 @@ A `PoolConfig`'s `Config` holds the session parameters every connection of the p
 
 | `PoolConfig` method | Default | What it does |
 |---|---|---|
-| `with_max_connections` | 16 | The most connections the pool holds, leased and idle together. |
+| `with_max_connections` | 16 | The most connections the pool holds to one server, leased and idle together. |
 | `with_acquire_timeout` | 10 s | How long a lease waits for a connection when every one is leased. Zero fails at once. |
 | `with_idle_timeout` | 5 min | How long an idle connection is kept. `None` keeps it. |
 | `with_health_check` | on | Whether a reused connection is probed with a Ping before it is leased. |
@@ -174,4 +174,5 @@ Opening a new connection for a lease is bounded by the configuration's own bound
 
 - [Client conventions](../conventions.md#connection-pools) — the pool every client keeps
 - [Connecting](connecting.md) — the `Config` each connection opens with
+- [Several servers](several-servers.md) — a pool that finds the server that takes writes
 - [Transactions](transactions.md) — transactions on leased connections

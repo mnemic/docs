@@ -306,7 +306,7 @@ HOM-3001: Pour-over coffee set, 540
 - `mql!`, `Statement` and `StatementBuilder` write statements. Their values are parameters, and their names are bracketed by MQL's rule ([queries](queries.md)).
 - `#[derive(FromRow)]` reads rows into structs and enums of your own, refusing a row of another shape ([your own types](types.md)). `mnemic-codegen` writes the same types from a database's catalog ([code generation](codegen.md)).
 - A statement's timeout, and dropping its future or its rows, cancel it on the server ([cancellation](cancellation.md)).
-- `mnemic::Pool::new(url)` keeps connections to one database and lends one to each unit of work ([the pool](pooling.md)).
+- `mnemic::Pool::new(url)` keeps connections to one database and lends one to each unit of work ([the pool](pooling.md)). Given one or more servers of a group, it finds the one that takes writes ([several servers](several-servers.md)).
 - `transaction(options, work)` and `batch(statements)` run statements as one atomic unit ([transactions](transactions.md)).
 - `subscribe(statement)` delivers the notifications of a `SUBSCRIBE` statement ([subscriptions](subscriptions.md)).
 - <a id="the-protocol-core"></a>`mnemic::protocol`, the crate `mnemic-protocol`, is the client's core without its sockets. It holds the frames, the values and the rules that keep a session consistent, which a program with a transport of its own drives ([the protocol core](protocol-core.md)).
@@ -328,6 +328,7 @@ A statement or a sign-in the server refuses fails with an `Error::Server`, and i
 - [Subscriptions](subscriptions.md): notifications of committed changes, of the documents a document references, and of plugin events.
 - [Temporal collections](temporal.md): versions valid over time, reading the past, and scheduling a change.
 - [The pool](pooling.md): leasing connections, resetting sessions and sizing the pool.
+- [Several servers](several-servers.md): a pool of several servers that hold the same data, where reads go, and what happens when another server takes over.
 - [Cancellation](cancellation.md): timeouts, dropped futures and rows, and what a cancelled write reports.
 - [Telemetry](telemetry.md): OpenTelemetry spans and metrics, and telemetry of your own.
 - [Code generation](codegen.md): `mnemic-codegen`, which writes the same types from a database's catalog, schema levels, and keeping them current.
