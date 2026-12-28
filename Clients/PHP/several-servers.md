@@ -226,7 +226,7 @@ The pool sends a statement again only when it knows that the first had no effect
 
 When the answer to a write is lost, the call fails with a `TransactionOutcomeUnknownException`, whose `transactionId` names the transaction. `runTransaction` asks what became of its own by itself, for up to `settleTimeout`, and then returns the closure's value, runs it again or fails the same way.
 
-For any other, ask with `transactionOutcome`. It asks again when the answer is lost, for up to `settleTimeout`. Its `age` is how many seconds ago the transaction began. It must never be too short, since the server may then answer `not-committed` for one it has forgotten:
+For any other, ask with `transactionOutcome`. For up to `settleTimeout` it waits for a server that takes writes, and asks again when the answer is lost. Then it fails with a `TransactionOutcomeUnknownException` of that transaction. Its `age` is how many seconds ago the transaction began. It must never be too short, since the server may then answer `not-committed` for one it has forgotten:
 
 ```php title="outcome.php"
 <?php
