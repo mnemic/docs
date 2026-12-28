@@ -297,10 +297,10 @@ The report in a new connection's own Connect-Ok is taken like any other. When th
 
 ### Pools and watches
 
-- **One pool for each server**, of the [size](conventions.md#defaults) the application set for an address. At most 2 connections are being opened to one server at once, so a takeover does not bring every client to one server's sign-in in the same moment.
+- **One pool for each server**, of the [size](conventions.md#defaults) the application set for an address. At most 2 connections are being opened to one server at once, so a takeover does not bring every client to one server's sign-in in the same moment. A check, whose connection becomes the watch, does not count among them.
 - **One watch for each server and pool.** It is a [server-level connection](../Protocol/connection.md#server-level-connections) that asks for `ServerGroup` and `ServedHere` and gives no session parameters. It counts toward the server's [connection limit](../configuration.md), 1,000 by default.
 - **A call moves with the group.** A call that has no connection yet gives up a server that stops fitting and chooses again at once. It does so too when its server moved to another address, and is told the new one. When the server it had lost the right to take writes, which its own report or a higher epoch says, the time to choose a server starts again, once for each attempt. A server that failed starts nothing again. A call that has its connection stays there.
-- **A full pool** fails with `PoolExhausted`, since that is the application's own limit. The time a call waits for a place there and the time to choose a server run together. When the second ends first, the call fails with `PoolExhausted` too, for no server failed it.
+- **A full pool** fails with `PoolExhausted`, since that is the application's own limit. The time a call waits for a place there and the time to choose a server run together. When the second ends first, the call fails with `PoolExhausted` too, for no server failed it. A call refused there for another reason, such as a group that is `Split`, fails with that reason.
 
 **Without background work.** PHP without an event loop and Cloudflare Workers keep no watch and send no Ping. They read the report of each Connect-Ok, and of any push a connection holds when it is used.
 
