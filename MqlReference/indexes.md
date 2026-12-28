@@ -487,6 +487,7 @@ CREATE INDEX ON [Shop].[Carts] ([ExpiresAt]) WITH EXPIRY WITH (ONLINE = ON);
 - **Deletion is eventual.** A background worker runs once per second by default, and tries up to 128 rows per index each time. It checks each row's current key, filter and the index again before it deletes. A row whose key was moved forward, or whose index was dropped, stays, and a row it cannot delete holds back no other.
 - **An expired row is deleted as `DELETE` would delete it**, firing its triggers and applying foreign keys, seals and materialized views. On a temporal collection expiry ends the current version and keeps the history.
 - **The policy lasts.** It survives reopening, renames and `INCLUDE` rebuilds, and `ABORT MIGRATION` restores it, also for an index a field drop removed. `DROP INDEX` removes it. To change a lifetime, drop the index and create it again.
+- **Expiry gives way to your transactions.** A transaction that needs a row being deleted, or its data page, does not fail because of it: the server deletes the row later. If your transaction gives the row a new time first, or a new reference that holds it, the row stays. A row on a page that is written all the time can expire late.
 - **Expiry runs every second** on the standalone server ([limits and background work](../configuration.md#limits-and-background-work)). Shutting down cancels pending expiry work and waits for it.
 - `EXPIRY` and `TTL` are keywords, so a field of that name is always written in brackets, as `[Expiry]`.
 
