@@ -393,7 +393,9 @@ A `COMMIT` written whose answer never came, as when the connection ended, raises
 
 A batch raises that failure too, never a `BatchError`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
 
-With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its whole answer arrived is reported by the transaction it named, also when some of its rows had arrived and however you read them. One sent beside another request is reported by the connection's failure. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its whole answer arrived is reported by the transaction it named, also when some of its rows had arrived and however you read them. One sent beside another request is reported by the connection's failure.
+
+A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
 
 On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 

@@ -247,7 +247,7 @@ NO_SERVER_ANSWERED True
 127.0.0.1:2 Down
 ```
 
-`waited` says how many seconds the call waited, and `servers` holds what the client knew of each server, as the pool's `servers` does at any time: its `id`, `address`, `state`, whether it `takes_writes`, how old its data may be, its `round_trip` and its last `failure`. The error's text names them all, and ends with `Nothing was sent.` when nothing of the call reached a server. When an attempt of the call failed before, that failure is the error's `__cause__`.
+`waited` says how many seconds the call waited, and `servers` holds what the client knew of each server, as the pool's `servers` does at any time. That is its `id`, `address`, `state`, whether it `takes_writes`, how old its data may be, its `round_trip` and its last `failure`. The error's text names them all, and ends with `Nothing was sent.` when nothing of the call reached a server. When an attempt of the call failed before, that failure is the error's `__cause__`.
 
 Three limits can end a call that waits:
 
