@@ -59,7 +59,7 @@ Two transactions that write the same data at once cannot both commit: the second
 | A `MnemicError` of class `Conflict`, `Transient` or `ResourcePressure` | Waits a short random time and runs the function again, up to `maxAttempts` attempts in all. |
 | A `MnemicError` of any other class, such as [`TX_ABORTED`](../../MqlReference/errors.md#tx_aborted), whose class is `User` | Throws it at once. |
 | The end of the connection before the `COMMIT` was written: a `MnemicConnectionError`, or the [`SESSION_TERMINATED`](../../MqlReference/errors.md#session_terminated) error | Runs the function again on a new connection, since a session that ends rolls its transaction back. |
-| A `MnemicConnectionError` whose `outcome` is `unknown`, after the `COMMIT` was written | Throws it, since the transaction may have committed. |
+| A `MnemicConnectionError` whose `outcome` is `unknown`, after the `COMMIT` was written | Throws it, since the transaction may have committed. A client of [several servers](several-servers.md#when-the-outcome-is-unknown) asks first what became of it. |
 | The function's own error of no retryable class, such as a `TypeError` or its signal's `AbortError` | Throws it at once. |
 | A `MnemicRollbackFailedError` | Throws it at once. |
 | [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/errors.md#engine-faults), an engine fault, from any statement of the attempt | Throws it at once, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |

@@ -67,6 +67,7 @@ The instrumentation scope is `@mnemic/client`, with the client's release as its 
 | `ConnectionFailed` | A `MnemicConnectionError` for any other reason: the connection could not be opened, or it ended. |
 | `ProtocolFault` | A `MnemicProtocolError`: a server frame broke the protocol. |
 | `PoolExhausted` | The pool leased no connection within `acquireTimeout`. |
+| `NoServer` | None of several servers fitted the call within `selectTimeoutMs`. |
 | `Refused` | The client refused the statement or a value before sending it, for what it holds, for a limit or on a handle the application finished. |
 | `_OTHER` | Any other failure. |
 
@@ -100,6 +101,8 @@ A statement on a connection that had already ended reports that end, whatever en
 ### Calls the pool leases no connection for
 
 A client's call that the pool leases no connection for is an operation too. It ends as `PoolExhausted` when every connection stayed leased past `acquireTimeout`, as `Refused` once the application closed the client, or with the failure of the connection the pool opened for it. For a client's `transaction`, that operation is its `BEGIN TRANSACTION`.
+
+With [several servers](several-servers.md), each attempt at a statement is an operation of its own, and `server.address` and `server.port` name the server it ran on. Each server has a pool of its own in the metrics, named by its address unless `poolName` names them all.
 
 ### Batches
 
