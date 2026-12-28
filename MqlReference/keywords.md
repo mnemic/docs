@@ -24,7 +24,7 @@ It is the authoritative list for the server's version and the plugins it loads (
 
 Reserved: `FROM`, `WHERE`, `AND`, `OR`, `NOT`, `ORDER`, `BY`, `ASC`, `DESC`, `SKIP`, `LIMIT`, `SELECT`, `JOIN`, `INNER`, `LEFT`, `CROSS`, `OUTER`, `APPLY`, `LATERAL`, `ON`, `AS`, `OF`, `IN`, `IS`, `BETWEEN`, `LIKE`, `ESCAPE`, `EXISTS`, `CONTAINS`, `STARTSWITH`, `MATCH`, `WITH`, `RECURSIVE`, `UNION`, `INTERSECT`, `EXCEPT`, `ALL`, `EXPLAIN`, `NEAREST`, `USING`, `OPTION`
 
-Contextual: `ANY` (a trailing element quantifier, as `ALL`), `TOP`, `APPROXIMATE`, `COSINE`, `L2`, `DOT`, and `SEARCH_LIST` (a `NEAREST` clause), `SERIES` and `EVERY` (a generated [series source](series.md#series) after `FROM` or `JOIN`, and its step), `OMIT` (`OMIT INNER KEY`), `FORMAT`, `TEXT`, and `JSON` (`EXPLAIN (FORMAT …)`), `MAXDOP` and `TIMEOUT` (`OPTION (…)`, [cancellation](cancellation.md#option---per-statement-options))
+Contextual: `ANY` (a trailing element quantifier, as `ALL`), `TOP`, `APPROXIMATE`, `COSINE`, `L2`, `DOT`, and `SEARCH_LIST` (a `NEAREST` clause), `SERIES` and `EVERY` (a generated [series source](series.md#series) after `FROM` or `JOIN`, and its step), `OMIT` (`OMIT INNER KEY`), `FORMAT`, `TEXT`, and `JSON` (`EXPLAIN (FORMAT …)`), `MAXDOP` and `TIMEOUT` (`OPTION (…)`, [cancellation](cancellation.md#option---per-statement-options)), `OUTCOME`, `AGE` and `WAIT` ([`SHOW TRANSACTION OUTCOME`](transactions.md#ask-what-became-of-a-transaction))
 
 - `COSINE_DISTANCE`, `L2_DISTANCE` and `DOT_PRODUCT` are function names, not keywords.
 - `EXCLUDE`, `REPLACE` and `RENAME` are also the modifiers of a wildcard projection after `SELECT *` or `SELECT [alias].*`. They may be written in any order, and the server prints them in that order.
