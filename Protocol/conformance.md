@@ -475,7 +475,7 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 | `answer` | The answer to `transactionOutcome`: `committed`, `not-committed`, `running` or `unknown`. |
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
 
-A client that checks one server at a time leaves out "a dead and a silent address delay nothing". One that runs one call at a time leaves out "an address that leads to another server", the one with `together`. One whose player cannot hold its own process leaves out "a process that stands still", and one that sends no Ping may leave out both that one and "a statement that takes long to send".
+A client that checks one server at a time leaves out "a dead and a silent address delay nothing". One that runs one call at a time leaves out "an address that leads to another server", the one with `together`. One that never gives the application a connection without a transaction for a function leaves out the two with `function`, "a function whose failure comes from elsewhere" and "a function whose own write is refused". One whose player cannot hold its own process leaves out "a process that stands still", and one that sends no Ping may leave out both that one and "a statement that takes long to send".
 
 A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. With `needsNoWait` it also takes one without a `WAIT`. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
 
