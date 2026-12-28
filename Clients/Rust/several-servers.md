@@ -244,7 +244,7 @@ It prints:
 saved: true
 ```
 
-The answer is a `TransactionOutcome`: `Committed`, `NotCommitted`, `Running`, or `Unknown` with the server's reason. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. With `None`, the answer is `Unknown` for a transaction the server has no trace of. The pool repeats a question whose answer is lost for as long as the settle timeout, and then fails with an `Error::TransactionOutcomeUnknown` that names the same transaction.
+The answer is a `TransactionOutcome`: `Committed`, `NotCommitted`, `Running`, or `Unknown` with the server's reason. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. With `None`, the answer is `Unknown` for a transaction the server has no trace of. The pool repeats a question whose answer is lost for as long as the settle timeout, and then fails with an `Error::TransactionOutcomeUnknown` that names the same transaction. Closing the pool ends a question at once with the same error, whether the application asked it or the pool itself after a lost `COMMIT`.
 
 > [!IMPORTANT]
 > Never repeat a write whose outcome is unknown without asking first. It may have committed, and would then take effect twice.
