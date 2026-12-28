@@ -351,9 +351,10 @@ Each step has `at`, the milliseconds since the first step, one event, and `then`
 | `report` | The client read a [report](server-groups.md#the-report) at the address `from`. When a check runs there, its Connect-Ok carried the report. |
 | `noReport` | The Connect-Ok read at the address `from` carried no report, though the client asked. |
 | `failed` | Something failed on `server`, named in `by`, which the next table explains. With `call`, it was the connection opened for that call. |
+| `answer` | A statement was answered on a connection to `from`, which counts as its [last answer](../Clients/server-groups.md#pools-and-watches) for a client without watches. |
 | `pong` | The watch of `from` measured a round trip of `roundTripMs`. |
 | `inUse` | The number of connections in use from now on, for each server named. |
-| `choose` | The call numbered `call` asks for a server: a write without `reads`, and a declared read with `reads` and, unless it is current, `stalenessMs`. `after` is a position as text, `database` the call's database, `shop` when left out, and `failedOn` the servers the call already failed on. `draw` holds the two numbers it [draws](../Clients/server-groups.md#choosing-a-server), 0 and 0 when left out. |
+| `choose` | The call numbered `call` asks for a server: a write without `reads`, and a declared read with `reads` and, unless it is current, `stalenessMs`. `after` is a position as text, `database` the call's database, `shop` when left out, and `failedOn` the servers the call already failed on. `goesOnFrom` is the number of the call's attempt before, of which nothing was written, whose time to choose a server it shares. `draw` holds the two numbers it [draws](../Clients/server-groups.md#choosing-a-server), 0 and 0 when left out. |
 | `left` | The call numbered `call` has its connection, or its caller gave up. |
 | `pause` | Work is sent again after its attempt numbered `attempt`. `failedOn` and `reads` are those of the next attempt, and `unit` is the number drawn from 0 up to 1. |
 | `position` | An answer from `database` carried `value` and, when `true`, `current`, to a statement sent at `sentAt`, now when left out. Or `lost` is `true`: the client learned that the answer to a write was lost. |
@@ -384,7 +385,7 @@ A `report` has the fields of the wire, those left out at these values:
 | `writable` | The server itself when `flags` holds `writes`, otherwise none. |
 | `over` | The check that runs at the address, or else a connection of the pool. `connection` is one of the pool although a check runs. `through` is one opened without `ServedHere`, to be carried on. |
 
-`then` names only what the step checks. A member it holds is compared whole. A server is named by its id, or by its address until it has one, and `a@g` is the server `a` at the address `g.test:5150`:
+`then` names only what the step checks. A member it holds is compared whole. A server is named by its id, or by its address until it has one, and `a@g` is the server `a` at the address `g.test:5150`. In an event, an address still names the server the client reaches there, also when that server has an id:
 
 | Member of `then` | What the client holds |
 |---|---|
@@ -448,7 +449,7 @@ An answer that is a list of lists is one answer for each time the statement arri
 | `name`, `about`, `section` | As in `group-rules.json`. |
 | `url` | The URL the pool is made with. `{a}` stands for the address of server `a`, `127.0.0.1` and the port it listens on. |
 | `ownWrites` | `false` where the pool is made with own writes turned off. |
-| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. The id of a server is its letter. |
+| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. `leastAgeMs` is the least `AGE` a [question about a transaction](../Clients/server-groups.md#a-lost-commit) must give, 1 when left out. The id of a server is its letter. |
 | `run` | What the application does, one step after another. |
 | `then` | `received`: the statements each server received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. `declared`: for the same statements, the bounds each was sent with as a declared read, with `minPosition` `null` for none, or `null` for a statement that is no declared read. |
 
@@ -461,5 +462,7 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 | `rows` | How many rows the application was handed. |
 | `position` | The pool's position, as text. |
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
+
+A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
 
 A server writes Connect-Ok with its report when the `Connect` asked for `ServerGroup`. No connection to any server is open once the pool is closed. A client passes when every scenario gives what it says.

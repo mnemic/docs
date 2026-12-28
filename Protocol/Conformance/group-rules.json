@@ -1,5 +1,5 @@
 {
-  "timers": {"heartbeatMs": 10000, "pongMs": 5000, "checkMs": 5000, "checkGapMs": 500, "downFirstMs": 500, "downMostMs": 10000, "refusedMs": 10000, "selectMs": 15000, "settleMs": 30000, "latencyWindowMs": 15, "staleFloorMs": 2000, "pauseFirstMs": 20, "pauseMostMs": 1000, "attempts": 5},
+  "timers": {"heartbeatMs": 10000, "pongMs": 5000, "checkMs": 5000, "signInMs": 30000, "checkGapMs": 500, "downFirstMs": 500, "downMostMs": 10000, "refusedMs": 10000, "selectMs": 15000, "settleMs": 30000, "latencyWindowMs": 15, "staleFloorMs": 2000, "pauseFirstMs": 20, "pauseMostMs": 1000, "attempts": 5},
   "rules": {
     "no-group-is-single": "The only given address tells of no group, so the client works with it as with a server alone: no watch, no check, nothing between calls.",
     "one-address-opened-by-the-call": "While one address is given and no group is known, each call opens it at once, and an opening that fails is the failure of that call alone.",
@@ -13,17 +13,20 @@
     "given-address-taken-over": "A given address that answered for the client's group once and now tells of another is refused by itself, and splits nothing.",
     "told-server-of-another-group": "A server only a report named, which tells of another group or of none, is refused by itself, and splits nothing.",
     "old-report-ignored": "Of two reports of one start of a server, the one with the higher number is newer, and one that is not newer changes nothing.",
-    "later-start-is-newer": "Of two reports of different starts of a server, the one that arrived later is newer, whatever their numbers.",
+    "later-start-is-newer": "Of two reports of different starts of a server, the one that arrived later is newer, whatever their numbers, unless its start was replaced before.",
+    "replaced-start-never-comes-back": "A start that another start of the server replaced never comes back. The client remembers the last four and ignores what they still tell.",
     "any-connection-makes-up": "A newer report makes its server `Up`, whatever connection it was read on.",
     "carried-report-ignored": "A report read on a connection that did not ask for `ServedHere` changes nothing, since another server may have written it.",
     "change-told": "The application is told when a server's state, address, epoch, age, reason or taking of writes changes, and not for a round trip.",
     "highest-revision-is-the-list": "The server list is that of the report with the highest `revision`.",
     "new-in-the-list-is-checked": "A server the list did not name before is checked at once, unless a given address is its own and is being checked.",
     "gone-from-the-list-is-forgotten": "A server the list no longer names is forgotten, and its connections are closed.",
-    "given-address-stays-known": "A given address the list no longer names loses its idle connections and gets no read, but keeps its watch and its checks.",
+    "given-address-stays-known": "A given address the list no longer names loses its idle connections and gets no read, but keeps its watch, its checks and the address that answered last.",
     "list-starts-again": "A list that no `Up` server has had for two heartbeats is replaced by the newest one they have.",
     "one-server-at-two-addresses": "A given address where a server answers that the client knows by another address is one more address of that server.",
     "another-server-at-a-given-address": "A given address belongs to the server that answered there last, and the one before is reached by its told address.",
+    "listed-is-never-forgotten": "Whether the list names a server goes by its id in the list the client holds, and a server the list names is never forgotten.",
+    "listed-address-is-its-servers-at-once": "A given address where nobody named itself, and that the list tells for a server known by another address, is that server's at once.",
     "next-address-after-a-failure": "A server's given addresses come before its told one, and after each check that failed the next in that order is used, then the first again.",
     "new-address-is-tried-at-once": "A server that is not `Up` and is told a new address is checked there at once.",
     "told-fingerprint-trusted": "When the application trusts by fingerprint, the one the list names for a server is trusted for that server.",
@@ -32,7 +35,8 @@
     "highest-epoch-wins": "Only a server that says it takes writes in the highest epoch of any accepted report does.",
     "first-believed-stays": "Of two servers that say they take writes in one epoch, the first believed stays while it says so.",
     "named-writable-checked-at-once": "A server that is `Down`, and that a new report of the highest epoch names as taking writes, is checked at once.",
-    "epoch-starts-again": "An epoch that no `Up` server has said for two heartbeats is replaced by the highest one they say, the list by the newest of those who say it, and every known position is forgotten.",
+    "epoch-starts-again": "An epoch that no `Up` server has said for two heartbeats, while one that takes writes said a lower one, is replaced by the highest one they say, the list by the newest of those who say it, and every known position is forgotten.",
+    "positions-of-before-are-ignored": "A position the client sent for before it forgot the positions is ignored.",
     "check-makes-up": "A check succeeds with a Connect-Ok whose report is of the client's group, and makes the server `Up`.",
     "check-succeeds-with-a-known-report": "A check succeeds too when it brings back a report the client already has.",
     "failure-makes-suspect": "An `Up` server whose connection could not be opened, ended in use or got no Pong is `Suspect`: it gets no new work, its connections that await an answer send a Ping, and it is checked at once.",
@@ -43,8 +47,9 @@
     "watch-end-is-no-failure": "A watch that ends while nothing is asked of it is opened again at once, and its server stays `Up`.",
     "refused-checked-every-ten-seconds": "A server that refuses the user, whose certificate is not trusted, or that is not of the client's group is `Refused`, and is checked again after 10 s.",
     "refused-leaves-by-a-check": "A `Refused` server is `Up` again only by a check, whatever its other connections tell.",
-    "idle-connections-close": "The idle connections of a server close when it becomes `Down` or `Refused`.",
-    "waiting-call-has-servers-checked": "When a call begins to wait, every `Down` server is checked at once, and its waits start again at 0.5 s.",
+    "idle-connections-close": "The idle connections of a server close when it becomes `Down` or `Refused`. One that never answered has none.",
+    "waiting-call-has-servers-checked": "When a call begins to wait and no other waits, every `Down` server is checked at once, and its waits start again at 0.5 s.",
+    "waits-grow-while-calls-wait": "A call that begins to wait beside another changes no check.",
     "writes-go-to-the-writable": "A write, a transaction, a batch and a query that is not declared go to the server that takes writes.",
     "reads-prefer-writable": "`prefer-writable` takes the server that takes writes, or one that only reads while there is none.",
     "reads-read-only": "`read-only` takes a server that only reads, and never the one that takes writes.",
@@ -68,7 +73,8 @@
     "wait-ends-with-a-code": "A call that found no server for 15 s fails: with the code for its kind when a server is `Up`, else with a refusal of the user or the certificate, else with `NO_SERVER_ANSWERED`.",
     "opening-is-part-of-the-wait": "The 15 s hold for opening the connection too: a call whose connection is not open by then fails with that failure.",
     "call-moves-with-the-group": "A call that was given a server, and has no connection yet, chooses again as soon as that server stops fitting.",
-    "first-move-starts-the-time-again": "The first such move starts the call's 15 s again. A later one does not.",
+    "first-move-starts-the-time-again": "When the server a call was given lost its right to take writes, the call's 15 s start again, once. An opening that failed starts nothing again.",
+    "unwritten-attempts-share-the-time": "An attempt after one of which nothing was written has what is left of that one's 15 s.",
     "reader-may-not-know-the-user": "A declared read whose sign-in a server that only reads refused goes to the one that takes writes.",
     "writables-refusal-is-final": "When the server that takes writes refuses the sign-in of a call, the call fails at once with that refusal.",
     "first-move-has-no-pause": "Work that failed once is sent again without a pause when another server that fits is already known.",
@@ -80,7 +86,7 @@
     "later-current-answer-ends-it": "That ends with an answer that says `mnemic.current`, to a statement sent after the loss was known.",
     "position-of-another-refused": "A read `after` a position of another group or database, or on a server without a group, fails before anything is sent.",
     "one-check-at-a-time-without-watches": "A client without watches checks only while a call waits, one server at a time: the one named as taking writes first, then in the order it learned of them.",
-    "known-for-ten-seconds-without-watches": "A client without watches counts on what a server said, a refusal too, for 10 s after its last answer. The next call then has it checked.",
+    "known-for-ten-seconds-without-watches": "A client without watches counts on what a server said, a refusal too, for 10 s after its last answer, one to a statement too. The next call then has it checked.",
     "closed-for-good": "When the pool closes, every connection closes, every call fails, and no later event changes anything."
   },
   "sentAgain": [
@@ -1705,6 +1711,530 @@
         {"at": 7, "report": {"from": "a", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": null, "check": []}},
         {"at": 8, "failed": {"server": "b", "by": "ended"}, "then": {"check": []}},
         {"at": 60000, "wait": true, "then": {"check": [], "ping": [], "chosen": {}}}
+      ]
+    },
+    {
+      "name": "own writes on one address with direct",
+      "about": "The client stays on its address, and what it wrote there is read for the pool's whole life, not for two heartbeats.",
+      "section": "own-writes",
+      "rules": ["direct-stays", "own-writes-are-read"],
+      "given": ["a"],
+      "servers": ["a", "b"],
+      "options": {"direct": true},
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"group": "Single"}},
+        {"at": 2, "position": {"database": "shop", "value": 900}, "then": {}},
+        {"at": 3, "choose": {"call": 1, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"1": "a"}, "bounds": {"maxStalenessMs": 5000, "minPosition": 900}}},
+        {"at": 4, "left": {"call": 1}, "then": {}},
+        {"at": 30000, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {}},
+        {"at": 30001, "choose": {"call": 2, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"2": "a"}, "bounds": {"maxStalenessMs": 5000, "minPosition": 900}}}
+      ]
+    },
+    {
+      "name": "a listed server starts and first names nobody",
+      "about": "A server that starts tells of the group before it has its list. It is the listed one again as soon as it says so, and gets reads.",
+      "section": "which-server-answered",
+      "rules": ["another-server-at-a-given-address", "listed-is-never-forgotten"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 3, "choose": {"call": 1, "reads": "read-only"}, "then": {"chosen": {"1": "b"}}},
+        {"at": 4, "left": {"call": 1}, "then": {}},
+        {"at": 1000, "failed": {"server": "b", "by": "ended"}, "then": {"check": ["b"]}},
+        {"at": 1005, "report": {"from": "b", "epoch": 0, "flags": [], "instance": 2, "self": null, "servers": [], "revision": 0}, "then": {"writable": "a"}},
+        {"at": 1500, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "instance": 2, "writable": "a", "number": 2}, "then": {"states": {"b": "Up"}}},
+        {"at": 1501, "choose": {"call": 2, "reads": "read-only"}, "then": {"chosen": {"2": "b"}}}
+      ]
+    },
+    {
+      "name": "a cut-off reader is all that can be reached",
+      "about": "The reader b is cut off from the others and still in the old epoch, and for a while the client reaches it alone. It is no new group: nobody in it takes writes. So what the client wrote is not forgotten.",
+      "section": "who-takes-writes",
+      "rules": ["highest-epoch-wins", "own-writes-are-read"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"]}, "then": {"states": {"b": "Up"}}},
+        {"at": 2, "report": {"from": "a", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 3, "position": {"database": "shop", "value": 900}, "then": {}},
+        {"at": 1000, "failed": {"server": "a", "by": "ended"}, "then": {"writable": null}},
+        {"at": 1001, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}}},
+        {"at": 40000, "choose": {"call": 1, "reads": "read-only", "stalenessMs": 3600000}, "then": {"chosen": {"1": "wait"}}},
+        {"at": 40001, "left": {"call": 1}, "then": {}},
+        {"at": 40500, "report": {"from": "a", "epoch": 8, "flags": ["writes", "reads", "staleReads"], "number": 2}, "then": {"writable": "a"}},
+        {"at": 40501, "report": {"from": "b", "epoch": 8, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 40502, "choose": {"call": 2, "reads": "read-only", "stalenessMs": 3600000}, "then": {"chosen": {"2": "b"}, "bounds": {"maxStalenessMs": 3600000, "minPosition": 900}}}
+      ]
+    },
+    {
+      "name": "a server that starts is all that can be reached",
+      "about": "The whole group starts again and takes longer than two heartbeats. The first server that answers knows no epoch yet, so what the client wrote is not forgotten.",
+      "section": "who-takes-writes",
+      "rules": ["highest-epoch-wins", "own-writes-are-read"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {}},
+        {"at": 3, "position": {"database": "shop", "value": 900}, "then": {}},
+        {"at": 1000, "failed": {"server": "a", "by": "ended"}, "then": {}},
+        {"at": 1000, "failed": {"server": "b", "by": "ended"}, "then": {}},
+        {"at": 1001, "failed": {"server": "b", "by": "opening"}, "then": {}},
+        {"at": 1002, "report": {"from": "a", "epoch": 0, "flags": [], "instance": 2}, "then": {"writable": null}},
+        {"at": 30000, "report": {"from": "a", "epoch": 8, "flags": ["writes", "reads", "staleReads"], "instance": 2}, "then": {"writable": "a"}},
+        {"at": 30001, "report": {"from": "b", "epoch": 8, "flags": ["reads", "staleReads"], "instance": 2, "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 30002, "choose": {"call": 1, "reads": "read-only", "stalenessMs": 3600000}, "then": {"chosen": {"1": "b"}, "bounds": {"maxStalenessMs": 3600000, "minPosition": 900}}}
+      ]
+    },
+    {
+      "name": "a report of an earlier start arrives late",
+      "about": "A connection from before the start still held a report nobody had read. A start that another one followed never comes back, whatever arrives later.",
+      "section": "events",
+      "rules": ["later-start-is-newer", "replaced-start-never-comes-back"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "number": 1}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {}},
+        {"at": 1000, "failed": {"server": "a", "by": "ended"}, "then": {"check": ["a"]}},
+        {"at": 1005, "report": {"from": "a", "epoch": 8, "flags": ["writes", "reads", "staleReads"], "instance": 2}, "then": {"writable": "a"}},
+        {"at": 1006, "report": {"from": "a", "epoch": 7, "flags": [], "instance": 1, "number": 2, "over": "connection"}, "then": {"writable": "a", "states": {"a": "Up"}}},
+        {"at": 1007, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 1008, "left": {"call": 1}, "then": {}},
+        {"at": 60000, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}}}
+      ]
+    },
+    {
+      "name": "an answer sent for in the moment of the loss",
+      "about": "The answer may be that of a statement sent before the loss was known, so it does not end it.",
+      "section": "own-writes",
+      "rules": ["lost-write-reads-current"],
+      "given": ["a"],
+      "servers": ["a"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 10, "position": {"database": "shop", "lost": true}, "then": {}},
+        {"at": 12, "position": {"database": "shop", "value": 5, "current": true, "sentAt": 10}, "then": {}},
+        {"at": 13, "choose": {"call": 1, "reads": "prefer-writable", "stalenessMs": 5000}, "then": {"chosen": {"1": "a"}, "bounds": {"maxStalenessMs": 0, "minPosition": -1}}}
+      ]
+    },
+    {
+      "name": "the time to start again counts without a break",
+      "about": "The server that takes writes in the lower epoch is lost for a moment. The two heartbeats begin again when it is back.",
+      "section": "who-takes-writes",
+      "rules": ["epoch-starts-again"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"]}, "then": {"states": {"b": "Up"}}},
+        {"at": 2, "report": {"from": "a", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 1000, "failed": {"server": "a", "by": "ended"}, "then": {"writable": null}},
+        {"at": 1001, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}}},
+        {"at": 1002, "report": {"from": "b", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "number": 2}, "then": {"writable": null}},
+        {"at": 15000, "failed": {"server": "b", "by": "ended"}, "then": {"states": {"b": "Suspect"}}},
+        {"at": 16000, "report": {"from": "b", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "number": 3}, "then": {"states": {"b": "Up"}, "writable": null}},
+        {"at": 35999, "wait": true, "then": {"writable": null}},
+        {"at": 36000, "wait": true, "then": {"writable": "b"}}
+      ]
+    },
+    {
+      "name": "a read-only call is not carried on",
+      "about": "The server that would carry it on may take it to the one that takes writes, which the call forbids. So it waits.",
+      "section": "choosing-a-server",
+      "rules": ["carried-on-by-another"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "b", "epoch": 7, "flags": [], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 2, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}}},
+        {"at": 3, "choose": {"call": 1, "reads": "read-only"}, "then": {"chosen": {"1": "wait"}}},
+        {"at": 4, "choose": {"call": 2, "reads": "prefer-read-only"}, "then": {"chosen": {"2": {"through": "b"}}}}
+      ]
+    },
+    {
+      "name": "a second server that claims to take writes serves no read",
+      "about": "The first believed takes the writes. The other one claims the same and is not known to be right about its data either.",
+      "section": "servers-that-misbehave",
+      "rules": ["first-believed-stays"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 3, "choose": {"call": 1, "reads": "read-only"}, "then": {"chosen": {"1": "wait"}}}
+      ]
+    },
+    {
+      "name": "two calls wait and one server is checked",
+      "about": "Without watches the checks run one after the other, however many calls wait.",
+      "section": "pools-and-watches",
+      "rules": ["one-check-at-a-time-without-watches"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": []}},
+        {"at": 2, "failed": {"server": "a", "by": "opening"}, "then": {"check": ["b"]}}
+      ]
+    },
+    {
+      "name": "a certificate that is not trusted, seen by a call",
+      "about": "Only a refused user ends a write at once. After a certificate nothing was sent, and the call waits for another server.",
+      "section": "what-is-sent-again",
+      "rules": ["refused-checked-every-ten-seconds"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 3, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 4, "failed": {"server": "a", "by": "certificate", "call": 1}, "then": {"states": {"a": "Refused"}, "chosen": {"1": {"through": "b"}}}}
+      ]
+    },
+    {
+      "name": "two refusals, and the later one is told",
+      "about": "Every server refused the client, each for its own reason.",
+      "section": "choosing-a-server",
+      "rules": ["all-refused-fails-at-once"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "failed": {"server": "a", "by": "credentials"}, "then": {"states": {"a": "Refused"}}},
+        {"at": 2, "failed": {"server": "b", "by": "certificate"}, "then": {"states": {"b": "Refused"}}},
+        {"at": 3, "choose": {"call": 1}, "then": {"chosen": {"1": {"error": "certificate"}}}}
+      ]
+    },
+    {
+      "name": "a refusal turns to the next address",
+      "about": "The given address leads to a machine that refuses the user, and the server may be reached at the address it is told by.",
+      "section": "which-server-answered",
+      "rules": ["next-address-after-a-failure"],
+      "given": ["vip", "a"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "vip", "epoch": 7, "flags": ["reads", "staleReads"], "self": "b", "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 1000, "failed": {"server": "b", "by": "credentials"}, "then": {"states": {"b": "Refused"}}},
+        {"at": 10999, "wait": true, "then": {"check": []}},
+        {"at": 11000, "wait": true, "then": {"check": ["b"]}}
+      ]
+    },
+    {
+      "name": "names of databases fold in ASCII only",
+      "about": "The Kelvin sign is no K, and the server takes the two for two databases.",
+      "section": "own-writes",
+      "rules": ["own-writes-are-read"],
+      "given": ["a"],
+      "servers": ["a"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "position": {"database": "K", "value": 900}, "then": {}},
+        {"at": 3, "position": {"database": "SHOP", "value": 700}, "then": {}},
+        {"at": 4, "choose": {"call": 1, "reads": "prefer-writable", "stalenessMs": 5000, "database": "k"}, "then": {"bounds": {"maxStalenessMs": 5000, "minPosition": -1}}},
+        {"at": 5, "choose": {"call": 2, "reads": "prefer-writable", "stalenessMs": 5000, "database": "shop"}, "then": {"bounds": {"maxStalenessMs": 5000, "minPosition": 700}}}
+      ]
+    },
+    {
+      "name": "a split fails a call that is carried on",
+      "about": "Every call fails when the addresses tell of two groups, one that another server was to carry on too.",
+      "section": "states",
+      "rules": ["split-fails-at-once", "carried-on-by-another"],
+      "given": ["a", "b", "x"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 2, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}}},
+        {"at": 3, "choose": {"call": 1}, "then": {"chosen": {"1": {"through": "b"}}}},
+        {"at": 4, "report": {"from": "x", "epoch": 3, "flags": ["writes", "reads", "staleReads"], "group": 2, "self": "x", "servers": ["x"]}, "then": {"group": "Split", "chosen": {"1": {"error": "SERVERS_NOT_ONE_GROUP"}}}}
+      ]
+    },
+    {
+      "name": "a given address the list gives to a server known already",
+      "about": "The list moves b to an address the client was given and nobody answered at. It is that server’s from then on, and the address names that server.",
+      "section": "which-server-answered",
+      "rules": ["listed-address-is-its-servers-at-once"],
+      "given": ["a", "x"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 3, "failed": {"server": "x", "by": "opening"}, "then": {"states": {"x": "Down"}}},
+        {"at": 4, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "revision": 2, "servers": ["a", "b@x"], "over": "connection"}, "then": {"states": {"b": "Up", "x": "Up"}}}
+      ]
+    },
+    {
+      "name": "idle connections of a server nothing was heard of, without watches",
+      "about": "The server is New again after ten seconds, but its idle connections are still there when it turns out to be gone.",
+      "section": "pools-and-watches",
+      "rules": ["idle-connections-close", "known-for-ten-seconds-without-watches"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 3, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 4, "left": {"call": 1}, "then": {}},
+        {"at": 20000, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": ["a"]}},
+        {"at": 20001, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}, "close": ["a"]}}
+      ]
+    },
+    {
+      "name": "an answer of the group as it was before",
+      "about": "The group was set up again and the positions were forgotten. A statement sent before that answers late, with a position the new group may never reach.",
+      "section": "who-takes-writes",
+      "rules": ["epoch-starts-again", "positions-of-before-are-ignored"],
+      "given": ["a"],
+      "servers": ["a"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "position": {"database": "shop", "value": 900}, "then": {}},
+        {"at": 1000, "report": {"from": "a", "epoch": 2, "flags": ["writes", "reads", "staleReads"], "instance": 2}, "then": {"writable": null}},
+        {"at": 21000, "wait": true, "then": {"writable": "a"}},
+        {"at": 21001, "position": {"database": "shop", "value": 901, "sentAt": 900}, "then": {}},
+        {"at": 21002, "choose": {"call": 1, "reads": "prefer-writable", "stalenessMs": 5000}, "then": {"chosen": {"1": "a"}, "bounds": {"maxStalenessMs": 5000, "minPosition": -1}}}
+      ]
+    },
+    {
+      "name": "an opening of its own that fails starts no time again",
+      "about": "A call has 15 s for all its openings together. Only a server that lost its right to take writes starts them again.",
+      "section": "timers",
+      "rules": ["wait-ends-with-a-code", "failure-makes-suspect"],
+      "given": ["a"],
+      "servers": ["a"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "over": "connection"}, "then": {"group": "Following", "writable": "a"}},
+        {"at": 2, "left": {"call": 1}, "then": {}},
+        {"at": 100, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}}},
+        {"at": 5100, "failed": {"server": "a", "by": "opening", "call": 2}, "then": {"states": {"a": "Suspect"}, "chosen": {"2": "wait"}}},
+        {"at": 15099, "wait": true, "then": {"chosen": {}}},
+        {"at": 15100, "wait": true, "then": {"chosen": {"2": {"error": "NO_SERVER_ANSWERED"}}}}
+      ]
+    },
+    {
+      "name": "attempts of which nothing was written share one time",
+      "about": "Nothing of the first attempt was written, so it counts as none, and the next has only what is left of its 15 s.",
+      "section": "timers",
+      "rules": ["unwritten-attempts-share-the-time", "wait-ends-with-a-code"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a"}},
+        {"at": 100, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 110, "left": {"call": 1}, "then": {}},
+        {"at": 12000, "failed": {"server": "a", "by": "ended"}, "then": {"check": ["a"]}},
+        {"at": 12001, "choose": {"call": 2, "goesOnFrom": 1, "failedOn": ["a"]}, "then": {"chosen": {"2": "wait"}}},
+        {"at": 15099, "wait": true, "then": {"chosen": {}}},
+        {"at": 15100, "wait": true, "then": {"chosen": {"2": {"error": "NO_SERVER_ANSWERED"}}}},
+        {"at": 15101, "choose": {"call": 3, "goesOnFrom": 2}, "then": {"chosen": {"3": {"error": "NO_SERVER_ANSWERED"}}}},
+        {"at": 15102, "choose": {"call": 4}, "then": {"chosen": {"4": "wait"}}}
+      ]
+    },
+    {
+      "name": "an answer to a statement counts without watches",
+      "about": "What a server said counts for 10 s after its last answer, and the answer to a statement is one.",
+      "section": "pools-and-watches",
+      "rules": ["known-for-ten-seconds-without-watches", "one-check-at-a-time-without-watches"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 2, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 3, "left": {"call": 1}, "then": {}},
+        {"at": 9000, "answer": {"from": "a"}, "then": {}},
+        {"at": 15000, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}, "check": []}},
+        {"at": 15001, "left": {"call": 2}, "then": {}},
+        {"at": 19000, "choose": {"call": 3}, "then": {"chosen": {"3": "wait"}, "check": ["a"]}}
+      ]
+    },
+    {
+      "name": "the waits of a server grow while calls wait",
+      "about": "The first call that waits has the servers checked at once. One that waits beside it does not, so many calls do not keep a server busy with checks.",
+      "section": "events",
+      "rules": ["waits-grow-while-calls-wait", "waiting-call-has-servers-checked", "steps-double"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}}},
+        {"at": 1, "failed": {"server": "b", "by": "opening"}, "then": {"states": {"b": "Down"}}},
+        {"at": 2, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}}},
+        {"at": 500, "wait": true, "then": {"check": ["a", "b"]}},
+        {"at": 505, "failed": {"server": "a", "by": "opening"}, "then": {}},
+        {"at": 505, "failed": {"server": "b", "by": "opening"}, "then": {}},
+        {"at": 1005, "wait": true, "then": {"check": ["a", "b"]}},
+        {"at": 1010, "failed": {"server": "a", "by": "opening"}, "then": {}},
+        {"at": 1010, "failed": {"server": "b", "by": "opening"}, "then": {}},
+        {"at": 1100, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": []}},
+        {"at": 2009, "wait": true, "then": {"check": []}},
+        {"at": 2010, "wait": true, "then": {"check": ["a", "b"]}}
+      ]
+    },
+    {
+      "name": "a server gone from the list stays at the address that answered last",
+      "about": "Two given addresses lead to the server. The second answered last, so its next check goes there.",
+      "section": "which-server-answered",
+      "rules": ["given-address-stays-known", "one-server-at-two-addresses"],
+      "given": ["x", "y", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "x", "self": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "y", "self": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 1000, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "revision": 2, "servers": ["b"]}, "then": {"states": {"b": "Up"}}},
+        {"at": 2000, "failed": {"server": "a", "by": "ended"}, "then": {"check": ["a@y"]}}
+      ]
+    },
+    {
+      "name": "a known report on another connection changes nothing",
+      "about": "The group was set up again and its epoch started low. b, which is down, still told of the old one, and a connection that brings the same report again does not bring the old epoch back.",
+      "section": "events",
+      "rules": ["old-report-ignored", "epoch-starts-again"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "b", "epoch": 9, "flags": ["reads", "staleReads"], "writable": "a", "number": 1}, "then": {}},
+        {"at": 2, "report": {"from": "a", "epoch": 5, "flags": ["writes"]}, "then": {"writable": null}},
+        {"at": 600, "failed": {"server": "b", "by": "ended"}, "then": {"check": ["b"]}},
+        {"at": 605, "failed": {"server": "b", "by": "opening"}, "then": {"states": {"b": "Down"}}},
+        {"at": 20600, "wait": true, "then": {"writable": "a"}},
+        {"at": 20700, "report": {"from": "b", "epoch": 9, "flags": ["reads", "staleReads"], "writable": "a", "number": 1, "over": "connection"}, "then": {"writable": "a", "states": {"b": "Down"}}}
+      ]
+    },
+    {
+      "name": "the first of two claims follows a lost one",
+      "about": "Three servers say that they take writes. When the first believed is lost, the one whose claim came first after it follows.",
+      "section": "who-takes-writes",
+      "rules": ["first-believed-stays", "believed-only-about-itself"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "c", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a"}},
+        {"at": 3, "report": {"from": "b", "epoch": 7, "flags": ["writes"]}, "then": {"writable": "a"}},
+        {"at": 1000, "failed": {"server": "a", "by": "ended"}, "then": {"writable": "c"}}
+      ]
+    },
+    {
+      "name": "a read that failed on every server",
+      "about": "It goes on to the server that takes writes, also when it failed there before.",
+      "section": "choosing-a-server",
+      "rules": ["read-goes-on-to-the-writable", "failed-on-goes-last"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {}},
+        {"at": 3, "choose": {"call": 1, "reads": "nearest", "failedOn": ["a", "b"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 4, "choose": {"call": 2, "reads": "prefer-read-only", "failedOn": ["a", "b"]}, "then": {"chosen": {"2": "a"}}}
+      ]
+    },
+    {
+      "name": "a call whose server moved",
+      "about": "The list tells another address for the server the call was given, so the call is told the new one.",
+      "section": "which-server-answered",
+      "rules": ["call-moves-with-the-group"],
+      "given": ["a"],
+      "servers": ["a", "b@x"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "over": "connection"}, "then": {"writable": "a"}},
+        {"at": 2, "left": {"call": 1}, "then": {}},
+        {"at": 3, "report": {"from": "x", "self": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 4, "choose": {"call": 2, "reads": "read-only"}, "then": {"chosen": {"2": "b@x"}}},
+        {"at": 5, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "revision": 2, "servers": ["a", "b@y"], "over": "connection"}, "then": {"chosen": {"2": "b@y"}}}
+      ]
+    },
+    {
+      "name": "reads=writable is no declared read",
+      "about": "It goes to the server that takes writes as it is, and a staleness beside it changes nothing.",
+      "section": "choose-where-reads-go",
+      "rules": ["writes-go-to-the-writable"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "choose": {"call": 1, "reads": "writable", "stalenessMs": 5000}, "then": {"chosen": {"1": "a"}, "bounds": null}}
+      ]
+    },
+    {
+      "name": "a server that names nobody answers at the only address of another",
+      "about": "The address was all the client had for b. Whoever answers there now, b cannot be reached until it names itself again, so the call gives it up.",
+      "section": "which-server-answered",
+      "rules": ["listed-is-never-forgotten", "failure-makes-suspect", "call-moves-with-the-group"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a"}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 1000, "choose": {"call": 1, "reads": "read-only"}, "then": {"chosen": {"1": "b"}}},
+        {"at": 1005, "report": {"from": "b", "epoch": 0, "flags": [], "instance": 2, "self": null, "servers": [], "revision": 0, "over": "connection"}, "then": {"states": {"b": "Suspect"}, "chosen": {"1": "wait"}}}
+      ]
+    },
+    {
+      "name": "a start that names nobody replaces no other",
+      "about": "a is in no list, and a server that names nobody answers at its address. It may be another one, so a, which never stopped, is still believed.",
+      "section": "events",
+      "rules": ["later-start-is-newer"],
+      "given": ["a"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "a"}}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "number": 1, "over": "connection"}, "then": {"writable": "a"}},
+        {"at": 2, "left": {"call": 1}, "then": {}},
+        {"at": 5, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"states": {"b": "Up"}}},
+        {"at": 1000, "report": {"from": "b", "epoch": 8, "flags": ["writes"], "revision": 2, "servers": ["b"], "over": "connection"}, "then": {"writable": "b"}},
+        {"at": 2000, "report": {"from": "a", "epoch": 0, "flags": [], "instance": 7, "self": null, "servers": [], "revision": 0, "over": "connection"}, "then": {"writable": "b"}},
+        {"at": 3000, "report": {"from": "b", "epoch": 8, "flags": ["writes"], "revision": 3, "over": "connection"}, "then": {}},
+        {"at": 4000, "report": {"from": "a", "epoch": 8, "flags": ["reads", "staleReads"], "writable": "b", "revision": 3, "number": 2, "over": "connection"}, "then": {}},
+        {"at": 4001, "choose": {"call": 2, "reads": "read-only"}, "then": {"chosen": {"2": "a"}}}
+      ]
+    },
+    {
+      "name": "a check that fails at another address leaves the one that answers",
+      "about": "g joined the group as a, whose told address the client cannot reach. The check that ran there fails after a named itself at g, so g is where it is asked again.",
+      "section": "which-server-answered",
+      "rules": ["next-address-after-a-failure", "one-server-at-two-addresses"],
+      "given": ["b", "g"],
+      "servers": ["a", "b"],
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": ["b", "g"]}},
+        {"at": 1, "report": {"from": "g", "epoch": 7, "flags": [], "self": null, "servers": ["b"], "revision": 1, "writable": "b", "number": 1}, "then": {"states": {"g": "Up"}}},
+        {"at": 2, "report": {"from": "b", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "revision": 2, "servers": ["a", "b"], "number": 2}, "then": {"writable": "b", "check": ["a"]}},
+        {"at": 3, "report": {"from": "g", "epoch": 7, "flags": ["reads", "staleReads"], "self": "a", "revision": 2, "servers": ["a", "b"], "writable": "b", "number": 2}, "then": {"states": {"a": "Up"}, "forget": ["g"]}},
+        {"at": 3002, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Suspect"}, "check": ["a@g"]}}
       ]
     }
   ]
