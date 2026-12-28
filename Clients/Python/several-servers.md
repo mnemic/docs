@@ -227,12 +227,19 @@ A call that finds no server within the `select_timeout` raises a `NoServerError`
 | `SERVERS_NOT_ONE_GROUP` | The addresses lead to two groups, or to servers without one. The call fails at once. |
 
 ```python
+import os
+
 import mnemic
 
-url = "tcp://app:secret@127.0.0.1:1,127.0.0.1:2/shop"
-with mnemic.ConnectionPool(url, select_timeout=1) as pool:
+with mnemic.ConnectionPool(os.environ["MNEMIC_URL"], select_timeout=5) as pool:
     try:
-        pool.execute("DELETE FROM [Shop].[Products]")
+        pool.execute(
+            """
+            DELETE FROM [Shop].[Reviews]
+            WHERE [Stars] = 0
+            """
+        )
+        print("Deleted")
     except mnemic.NoServerError as failure:
         print(failure.code, failure.retryable)
         for server in failure.servers:
@@ -242,9 +249,15 @@ with mnemic.ConnectionPool(url, select_timeout=1) as pool:
 It prints:
 
 ```text
+Deleted
+```
+
+While neither of two servers answers, the same program prints this:
+
+```text generated
 NO_SERVER_ANSWERED True
-127.0.0.1:1 Down
-127.0.0.1:2 Down
+db1.example.com:5150 Down
+db2.example.com:5151 Down
 ```
 
 `waited` says how many seconds the call waited, and `servers` holds what the client knew of each server, as the pool's `servers` does at any time. That is its `id`, `address`, `state`, whether it `takes_writes`, how old its data may be, its `round_trip` and its last `failure`. The error's text names them all, and ends with `Nothing was sent.` when nothing of the call reached a server. When an attempt of the call failed before, that failure is the error's `__cause__`.
