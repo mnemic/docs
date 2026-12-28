@@ -291,7 +291,7 @@ An idle connection is not watched this way: the server reads it, and the read en
 | Its connection was lost | `Statement cancelled: client connection lost.` |
 | `CANCEL QUERY` | `Statement cancelled by user 'sa'.` |
 | `CANCEL INDEX BUILD` of the index build it runs or waits for | `The online build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) was ended by CANCEL INDEX BUILD; nothing of the index was kept.` |
-| The server stopped | `Statement cancelled: server shutting down.` |
+| The server stopped | `Statement drained: the server is stopping; retry the statement on a new session.`, with the retryable [`STATEMENT_DRAINED`](errors.md#statement_drained). A client that does not ask to read it gets `Statement cancelled: server shutting down.` |
 | `DROP DATABASE` of its database | `Statement cancelled: database dropped.` |
 | The server ended a session whose client left more notifications unread than it keeps ([unread pushes](../Protocol/push.md#unread-pushes)) | `Statement cancelled: the client left its pushes unread.` |
 | A server plugin ended its session, which did not end within the grace period the plugin gave ([ended sessions](databases.md#ended-sessions)) | `Statement cancelled: a server plugin ended the session.` |
