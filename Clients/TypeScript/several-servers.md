@@ -204,6 +204,8 @@ A lease, a subscription and a connection opened with `connect` stay on the serve
 
 A Worker does nothing between its requests, so the client keeps no connection of its own open to watch the servers there. It learns of a change when a call meets it: from an answer, from a connection that ended, or by asking the servers again once what it knew is old. The calls and their errors are the same.
 
+**A server that is frozen costs a second.** Its process was stopped or its machine hangs, so it takes the connection and never answers. After 1 second the client asks the next server beside it and works with the first that answers. Each such server before the one that answers costs a second more. A client that serves several calls asks the frozen server last from then on. One that is made anew for each request begins with the URL's first address each time and pays the second in each, until the server is back or stands later in the URL.
+
 ## See also
 
 - [Several servers](../server-groups.md) — where reads go, what is sent again and every rule the client follows.
