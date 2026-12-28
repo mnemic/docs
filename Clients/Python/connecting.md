@@ -37,6 +37,7 @@ tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<va
 - The port is `5150` when the URL names none.
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it, and any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - `?fingerprint=` trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)).
+- The URL may name several servers that hold the same data, separated by commas, and say with `reads`, `staleness`, `direct` and `group` how to use them ([several servers](several-servers.md#give-the-addresses)).
 - `?set.slow_query_threshold=500ms` starts the session with that value ([session parameters at connect](#session-parameters-at-connect)).
 - A user name, password or database name that holds a character a URL reserves, a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded, as `urllib.parse.quote(name, safe="")` encodes it.
 
@@ -44,8 +45,8 @@ tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<va
 
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns. It starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used. The blocking and the asyncio API do the same.
 - A name that resolves to no address raises `ConnectionFailedError`, and so does one with an empty label or a label over 63 characters.
-- The client refuses a URL that breaks the [grammar](../../Protocol/connection.md#urls) every client shares before it sends anything, with `mnemic.UrlError`. It is a `ValueError` whose `rule` names the rule the URL breaks: `scheme`, `query`, `fragment`, `path`, `at`, `user`, `ipv6`, `host`, `port`, `percent`, `utf8`, `fingerprint`, `duplicate`, `tls` or `set`.
-- A `tcps` URL takes one `fingerprint` query parameter, and a URL of either scheme takes `set.` parameters. Any other query breaks `query`, and a fingerprint named twice breaks `duplicate`.
+- The client refuses a URL that breaks the [grammar](../../Protocol/connection.md#urls) every client shares before it sends anything, with `mnemic.UrlError`. It is a `ValueError` whose `rule` names the rule the URL breaks: `scheme`, `query`, `fragment`, `path`, `at`, `user`, `ipv6`, `host`, `port`, `percent`, `utf8`, `fingerprint`, `duplicate`, `tls`, `set`, `address`, `reads`, `staleness`, `direct` or `group`.
+- A `tcps` URL takes one `fingerprint` query parameter, and a URL of either scheme takes `set.` parameters and those for several servers. Any other query breaks `query`, and a parameter named twice breaks `duplicate`.
 - A `set.` parameter without `=`, with an empty name, a name over 127 bytes or a value over 4,096 bytes, or named twice without regard to case breaks `set`, and so do more than 64. So does a `set.` name with a character other than an ASCII letter, a digit, `_` and `.`.
 - A fingerprint that is not 64 hexadecimal digits, with an optional `:` between two pairs, breaks `fingerprint`, and a fingerprint on a `tcp` URL breaks `tls`.
 - A lone surrogate, as Python reads an undecodable byte of a POSIX argument, breaks `utf8` in any part of a URL, including the host.

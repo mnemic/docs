@@ -36,7 +36,7 @@ It prints:
 [3, 3]
 ```
 
-`query`, `execute`, `transaction`, `run_transaction`, `batch` and `subscribe` on the pool each lease a connection for one call. A query's lease is held until its rows run out or are closed, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user, TLS setup and [session parameters](#session-parameters), and two pools never share one.
+`query`, `execute`, `transaction`, `run_transaction`, `batch` and `subscribe` on the pool each lease a connection for one call. A query's lease is held until its rows run out or are closed, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user, TLS setup and [session parameters](#session-parameters), and two pools never share one. A pool of [several servers](several-servers.md) keeps connections to each.
 
 `AsyncConnectionPool` is the same for asyncio:
 
@@ -160,7 +160,7 @@ Refused, released True, closed True
 
 | Option | Default | What it does |
 |---|---|---|
-| `max_size` | 16 | The most connections the pool holds, leased and idle together. |
+| `max_size` | 16 | The most connections the pool holds to one server, leased and idle together. |
 | `acquire_timeout` | 10 | Seconds a lease waits for a connection when all are leased. 0 fails at once. |
 | `idle_timeout` | 300 | Seconds an idle connection is kept. 0 keeps it. |
 | `health_check` | `True` | Whether an idle connection is sent a ping before it is leased. |
@@ -204,4 +204,5 @@ It prints:
 
 - [Connection pools](../conventions.md#connection-pools) — the pool rules every client shares.
 - [Connecting](connecting.md) — the options each connection opens with.
+- [Several servers](several-servers.md) — a pool that finds the server that takes writes.
 - [Transactions on a pool](transactions.md#transactions-on-a-pool) — how a retried transaction moves to a new connection.
