@@ -100,8 +100,12 @@ The attributes follow OpenTelemetry's semantic conventions for database clients:
 | `db.client.connection.create_time` | s | Opening a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
+| `mnemic.client.server.wait_time` | s | How long a call of a pool of [several servers](several-servers.md) waited until one fitted it, without the opening of a connection. `mnemic.client.access` is `read` for a declared read and `write` for everything else. A call that found none has the `error.type` `NoServer`. |
+| `mnemic.client.server.moves` | {move} | How often a call went on at another server than its attempt before. |
+| `mnemic.client.server.writable_changes` | {change} | How often the pool saw another server take over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | Calls that failed without anybody knowing whether their work took effect. |
 
-A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the `PoolOptions`' `name`. They carry `db.system.name` and the `db.namespace`, `server.address` and `server.port` of the pool's connections too, and are read when an observer asks:
+A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the `PoolOptions`' `name`. They carry `db.system.name` and the `db.namespace`, `server.address` and `server.port` of the pool's connections too. The `mnemic.client.*` metrics carry only `db.system.name`, since the servers of a group come and go. The counts of connections are read when an observer asks:
 
 ```php title="metrics.php"
 <?php

@@ -111,7 +111,7 @@ That second would hit every request until the server is back. So a process leave
 
 Give the address of every server, since a process learns of others only once one answered.
 
-A worker that lives on, such as RoadRunner's or FrankenPHP's, keeps its pool and what the pool knows. Under the default waiter nothing runs between its requests, so it notices a change when a call meets it: from an answer, from a connection that ended, or by asking a server again that said nothing for ten seconds. A server that freezes costs one call the second, and later calls ask it last. With the [Revolt waiter](connecting.md#blocking-or-fibers) the pool keeps one more connection to each server, on which it is told of a change at once.
+A worker that lives on, such as RoadRunner's or FrankenPHP's, keeps its pool and what the pool knows. Under the default waiter nothing runs between its requests, so it notices a change when a call meets it: from an answer, from a connection that ended, or by asking a server again that said nothing for ten seconds. A server that freezes costs one call the second, and later calls ask it last. With the [Revolt waiter](connecting.md#blocking-or-fibers) the pool keeps one more connection to each server, on which it is told of a change at once. When another server takes over, it asks the one before whether it still answers, and gives up what waits there after 2 seconds of silence.
 
 ## Read what another process wrote
 
