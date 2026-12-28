@@ -54,6 +54,14 @@ A request that sets flag `0x10` names the transaction its statement commits in o
 
 Any other commit the statement makes, such as one that creates a catalog it needs, takes an identifier of its own. Once a commit under the id may have taken effect, no later commit takes it. Outside a transaction and a migration, a statement that commits nothing, such as a query or `BEGIN TRANSACTION`, runs as without the flag. A statement that acts on the server rather than the session's database, such as `CREATE DATABASE`, `DROP DATABASE`, `REOPEN DATABASE`, `RESTORE DATABASE` or `BACKUP SERVER`, runs outside the session's transaction and always runs as without the flag: the commits it makes take identifiers of their own.
 
+On a server that belongs to a [server group](server-groups.md), the server has the group record the id of such a statement before it runs. When the answer is lost, [`SHOW TRANSACTION OUTCOME`](../MqlReference/transactions.md#ask-what-became-of-a-transaction) then says `unknown`, never `not-committed`. This holds for every statement that does not commit under the id:
+
+- a statement that acts on the server;
+- a statement that changes users, roles or grants;
+- a backup, a restore and a maintenance statement such as `ANALYZE`.
+
+When the group cannot record the id, the statement is refused before it runs.
+
 Any other request that sets the flag is refused with [`User / INVALID_TRANSACTION_STATE`](../MqlReference/errors.md#invalid_transaction_state) before its statement runs:
 
 - Inside a transaction or a migration, whatever the statement, including a query or `COMMIT`. A statement there commits in the transaction or migration rather than on its own.

@@ -398,7 +398,7 @@ Both are a [duration](maintenance.md#set-show-and-reset) such as `'500ms'` or `'
 
 - `committed` and `not-committed` are final: every later question has the same answer. After `not-committed`, run the work again.
 - `running` says that the transaction may still commit. Ask again.
-- `unknown` says that no server of the group can tell. Check your data.
+- `unknown` says that no server of the group can tell. Check your data. It is always the answer for a statement that does not commit under the id its request names, such as `RESTORE DATABASE`, `CREATE DATABASE`, `BACKUP SERVER` or `CREATE USER`. Look for its effect before you run it again: a second restore removes what was written since the first.
 
 The statement needs `Write` on the database, and it names a transaction of that database only. It is refused inside a migration and may run inside a transaction, whose own outcome is `running`. Ask the server that takes writes. Another server may refuse it with a code of its group's provider.
 
