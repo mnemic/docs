@@ -31,9 +31,9 @@ A report has the same layout in a Connect-Ok, right after `serverVersion`, and a
 | Bytes | Field | Meaning |
 |---|---|---|
 | 16 | `groupId` | The group's identity as a GUID in RFC 9562 byte order ([GUID](values.md#guid)), never all zero. |
-| 8 | `instance` | Unsigned 64-bit number the server drew at random when it started. |
-| 8 | `number` | Unsigned 64-bit number of the report within `instance`, `1` or more. It rises with each new report. |
-| 8 | `epoch` | Unsigned 64-bit number that rises each time another server takes the writes. Two servers never take writes in the same epoch. |
+| 8 | `instance` | Eight bytes the server drew at random when it started, only ever compared for equality. |
+| 8 | `number` | Signed 64-bit number of the report within `instance`, `1` or more. It rises with each new report. |
+| 8 | `epoch` | Signed 64-bit number, never negative, that rises each time another server takes the writes. Two servers never take writes in the same epoch. |
 | 16 | `revision` | The version of the server list. Two are compared byte for byte from the first, as unsigned bytes, and the higher list is the newer. |
 | 1 | `flags` | What this server does ([flags of a report](#flags-of-a-report)). |
 | 4 | `stalenessMs` | Unsigned 32-bit number of milliseconds this server's data is behind at most, or `4294967295` when it does not know. It holds until the next report. |
@@ -86,7 +86,7 @@ This report comes from the first of two servers. It takes writes, serves reads a
 | Bytes | Field |
 |---|---|
 | `00 00 00 00 00 00 40 00 80 00 00 00 00 00 00 01` | `groupId`: `00000000-0000-4000-8000-000000000001` |
-| `2A 00 00 00 00 00 00 00` | `instance`: 42 |
+| `2A 00 00 00 00 00 00 00` | `instance` |
 | `01 00 00 00 00 00 00 00` | `number`: 1 |
 | `07 00 00 00 00 00 00 00` | `epoch`: 7 |
 | `00` 15 times, then `03` | `revision` |
@@ -106,7 +106,7 @@ The report is 89 bytes long. In a Connect-Ok it follows `serverVersion`. In a Se
 A client treats a report that breaks any rule of this section as [malformed](framing.md#malformed-frames) and closes the connection. That covers:
 
 - an undefined `flags` bit, a `trust` other than `0` and `1`, a `count` over 64, or a `self` or `writable` that is neither `255` nor below `count`;
-- a `groupId` of zero, a `number` of zero, a port of zero, an empty `id` or `host`, or a length over its limit;
+- a `groupId` of zero, a `number` below 1, a negative `epoch`, a port of zero, an empty `id` or `host`, or a length over its limit;
 - a `reason` outside its alphabet, or a reason beside the bit that says the server takes writes;
 - `writable` equal to `self` without that bit, or the bit without it, and any of the first three bits with a `self` of `255`;
 - an `id` or an address given twice, or a host no URL can hold;
