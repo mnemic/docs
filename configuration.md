@@ -163,7 +163,7 @@ Transport environment:
 
 Session environment (a duration is a whole number and ms, s, m, h or d, such as 30s):
   MNEMIC_MAX_CONNECTIONS     Concurrent client sessions (default: 1000)
-  MNEMIC_MAX_WATCHES         Concurrent watches beside them (default: 5000)
+  MNEMIC_MAX_WATCHES         Concurrent watches beside them (default: 5 for each session)
   MNEMIC_REMEMBER_PASSWORD_CHECKS=off|<duration>
                              How long a checked password signs in cheaply (default: 10m)
   MNEMIC_STATEMENT_TIMEOUT   Deadline of every statement (default: none)
@@ -374,13 +374,35 @@ A `true` or `false` setting, and a setting that names one of a list of values, t
 | `MNEMIC_DIAGNOSTICS_ADDRESS` | `127.0.0.1` | Numeric IPv4 or IPv6 address of the [diagnostics listener](operations.md#health-and-metrics). `0.0.0.0` or `::` serves it on every interface, so a scraper in another container can reach it, and `--check-ready` still reaches it through loopback. |
 | `MNEMIC_DIAGNOSTICS_PORT` | `5151` | Port of the diagnostics listener, `1` through `65535`. `--check-ready` and `mnemic-shell` read it too, so one variable moves the listener, the image's health check and the shell's connection to the local server. |
 | `MNEMIC_MAX_CONNECTIONS` | `1000` | Concurrent client sessions, a positive whole number. A client past the limit reads [`RESOURCE_PRESSURE`](MqlReference/errors.md#resource_pressure) and may try again. Three more sessions are kept for `sa`, so you can sign in to a full server. Give your applications a user of their own, or they take those too. The server logs `Connection limit reached` at `warn`, at most every 10 seconds, with the number refused since. |
-| `MNEMIC_MAX_WATCHES` | `5000` | Concurrent [watches](Protocol/connection.md#watches), a positive whole number: connections on which a client only waits to be told of changes in a [server group](Protocol/server-groups.md). A client's pool keeps one to each server of a group. They do not count toward `MNEMIC_MAX_CONNECTIONS`. Each costs about 24 KB of memory. |
+| `MNEMIC_MAX_WATCHES` | 5 × `MNEMIC_MAX_CONNECTIONS` | Concurrent [watches](Protocol/connection.md#watches), a positive whole number: connections on which a client only waits to be told of changes in a [server group](Protocol/server-groups.md). A client's pool keeps one to each server of a group. They do not count toward `MNEMIC_MAX_CONNECTIONS`. Each costs about 24 KB of memory. Unset, the limit is `5000` at the default number of sessions, and it falls and rises with that number ([connections and open files](#connections-and-open-files)). |
 | `MNEMIC_REMEMBER_PASSWORD_CHECKS` | `10m` | A [duration](#durations) of at most `1d`, or `off`. For that long after it checked a user's password in full, the server signs the user in again with that password at a sixtieth of the cost. Read at start, and the log then says what holds ([remembered password checks](security.md#remembered-password-checks)). |
 | `MNEMIC_STATEMENT_TIMEOUT` | None | A [duration](#durations) after which the server cancels a statement with [`CANCELLED`](MqlReference/errors.md#cancelled), at most `4294967294ms`. A session's `SET STATEMENT TIMEOUT` and a statement's `OPTION(TIMEOUT ...)` override it ([statement timeouts](MqlReference/cancellation.md)). |
 | `MNEMIC_IDLE_SESSION_TIMEOUT` | None | A duration after which the server closes a session that sent no statement and holds no transaction. Pings do not count as statements. |
 | `MNEMIC_TRANSACTION_IDLE_TIMEOUT` | `5m` | A duration after which the server rolls back a transaction that ran no statement. It is always on ([idle transactions](#idle-transactions)). |
 | `MNEMIC_TRUSTED_SESSION_PLUGINS` | None | Comma-separated ids of the server plugins trusted to vouch for a session's user, which then signs in with no password ([sessions a plugin vouches for](#sessions-a-plugin-vouches-for)). Unset, no plugin may. |
 | `MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS` | `false` | `true` lets those plugins vouch for `sa`, the one user who administers the server, too. Otherwise such a session fails with [`INSUFFICIENT_PRIVILEGE`](MqlReference/errors.md#insufficient_privilege). |
+
+### Connections and open files
+
+A server holds more connections than `MNEMIC_MAX_CONNECTIONS` alone says. This is the most it holds at once at the defaults:
+
+| Connections | At most |
+|---|---|
+| Sessions, `MNEMIC_MAX_CONNECTIONS` | 1,000 |
+| Sessions kept for `sa` | 3 |
+| Watches, `MNEMIC_MAX_WATCHES` | 5,000 |
+| Connections that are still signing in, as many as all of the above | 6,003 |
+| In all | 12,006 |
+
+To bound the server more tightly, lower `MNEMIC_MAX_CONNECTIONS`. The watches and the connections signing in follow it: with `MNEMIC_MAX_CONNECTIONS=100` the server holds 1,206 connections at most.
+
+Each connection is an open file to the operating system, and so is each file of a database. The system may let the server's process open fewer files than its settings allow connections. The server then logs one row at `warn` as it starts, and starts all the same. The row begins `The server's settings let it hold 12006 connections at once` and gives the system's number too. Either lower the settings or raise the limit, with room for the files of your databases:
+
+- In a systemd unit, `LimitNOFILE=16384`.
+- In a container, `--ulimit nofile=16384:16384`, or `ulimits` in a compose file.
+- In a shell, `ulimit -n 16384` before you start the server.
+
+On macOS a .NET program opens at most 10,240 files, whatever the limit says, so a server at the defaults logs the row there. `MNEMIC_MAX_CONNECTIONS=800` ends it.
 
 ### Sessions a plugin vouches for
 

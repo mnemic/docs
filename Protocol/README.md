@@ -26,7 +26,7 @@ A client opens a connection, with TLS unless the server was set up for plain TCP
 
 - Framing, with the size limits before and after `Connect` ([framing](framing.md)).
 - The handshake, and a refusal of anything but protocol version `1` ([connection](connection.md#protocol-version)).
-- Request identifiers that are nonzero and never reused on a connection, and the pending-request budget ([requests](requests.md#pending-request-budget)).
+- Request identifiers that are nonzero and name one request at a time, and the pending-request budget ([requests](requests.md#pending-request-budget)).
 - The answer grammar of each request, and the rules that fault a connection on a frame out of place ([requests](requests.md#answers)).
 - The session-state byte of every answer, which tells a pool whether a connection needs `ResetSession` before reuse ([requests](requests.md#session-state)).
 - Cancellation, with the rule that a write which completed is reported, not cancelled ([requests](requests.md#cancellation)).

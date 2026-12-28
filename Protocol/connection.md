@@ -212,7 +212,7 @@ Its session keeps the session parameters of the server's own database. A [Connec
 
 A client that follows a [server group](server-groups.md) keeps a connection to each server only to be told of changes. Such a connection is a *watch*. The server knows it by its `Connect`: it names no database, asks for both `ServerGroup` and `ServedHere` in its [`features`](#features), and gives no session parameters. That holds on a server that has no group too.
 
-Watches do not count toward the [connection limit](#transport). They have a limit of their own, 5 000 by default. A watch reads its Connect-Ok and the frames the server pushes, answers and sends pings, and may send another `Connect`. Its first [ExecuteMql](requests.md#executemql) makes it a session like any other, which counts toward the connection limit from then on. When the server is at that limit, the request is answered with [`ResourcePressure / RESOURCE_PRESSURE`](../MqlReference/errors.md#resource_pressure) and the connection stays a watch. The same holds for a `Connect` on it that asks for a session.
+Watches do not count toward the [connection limit](#transport). They have a limit of their own, by default five for each session of that limit. A watch reads its Connect-Ok and the frames the server pushes, answers and sends pings, and may send another `Connect`. Its first [ExecuteMql](requests.md#executemql) makes it a session like any other, which counts toward the connection limit from then on. When the server is at that limit, the request is answered with [`ResourcePressure / RESOURCE_PRESSURE`](../MqlReference/errors.md#resource_pressure) and the connection stays a watch. The same holds for a `Connect` on it that asks for a session.
 
 ## Rebinding
 
