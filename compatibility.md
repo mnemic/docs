@@ -69,11 +69,13 @@ To go back to one of them, restore a backup taken before the plugin first regist
 
 While the write format ceiling is held at level `1`, neither the registration nor the change is accepted, and the database stays at version `1` ([format levels](#format-levels)).
 
+Vector-index data has a version `2` as well, which finds near rows better where rows lie in groups far apart. The server reads both versions. An index of version `1` answers as it did, and the server builds it again in version `2` in the background, at the first open or once the write format ceiling rises to level `2`. While the ceiling is held at level `1`, vector indexes are written in version `1`, and one of version `2` that a restored backup brought is built again in version `1` ([memory and recovery](MqlReference/vectors.md#memory-and-recovery)).
+
 A file, a record or a message of a version no 1.x release wrote is refused rather than interpreted, and so is one whose version is missing or malformed. Mnemic never guesses at bytes another layout wrote, since reading them as its own could produce a database that looks right and is not.
 
 ## Format levels
 
-A format level names the formats a release may write. Level `1` holds every format 1.0 writes, version `1` of each. Level `2` adds version `2` of the database file and the WAL, the portable state cut a plugin writes, and two records: the plugins a data directory requires, and the mark of a staged snapshot as another host's. It also adds a role that carries a server permission. A release reads every level of its major up to its newest, and writes no level above its data directory's write format ceiling ([the write format ceiling](operations.md#the-write-format-ceiling)).
+A format level names the formats a release may write. Level `1` holds every format 1.0 writes, version `1` of each. Level `2` adds version `2` of the database file, the WAL and vector-index data, the portable state cut a plugin writes, and two records: the plugins a data directory requires, and the mark of a staged snapshot as another host's. It also adds a role that carries a server permission. A release reads every level of its major up to its newest, and writes no level above its data directory's write format ceiling ([the write format ceiling](operations.md#the-write-format-ceiling)).
 
 While the ceiling is held at level `1`, the server writes only what 1.0 reads: every database, backup, WAL and WAL archive keeps version `1`, and every statement 1.0 accepted keeps its answer. What would write level `2` is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised) before anything is written:
 
