@@ -325,6 +325,7 @@ The file tests the part of a client that keeps what it knows of several servers 
 | Member of the file | Meaning |
 |---|---|
 | `timers` | The [timers](../Clients/server-groups.md#timers) and limits the traces run by, those that end in `Ms` in milliseconds. |
+| `timersWithoutWatches` | Those only a client without background work has: `nextCheckMs`, after which the next check begins beside one that runs. |
 | `rules` | Every rule by name, with one sentence that says what it is. |
 | `sentAgain`, `keepsServer`, `settled` | The tables of [what is sent again](#what-is-sent-again). |
 | `positions` | Texts of a [position](../Clients/server-groups.md#own-writes), each with its `group`, its `value` as a string and its `database`, or with `valid` set to `false`. |
@@ -371,6 +372,7 @@ Each step has `at`, the milliseconds since the first step, one event, and `then`
 | `certificate` | The client does not trust the server's certificate. |
 | `connectRefused` | The server refused the `Connect` of `call` [for good](../Clients/server-groups.md#choosing-a-server), and not for its user. |
 | `connectBusy` | The server refused a `Connect` for now, with the class `Transient` or `ResourcePressure`: the one of `call`, or else the running check. |
+| `silent` | Without watches, the connection opened for `call` is not open after 1 s. It goes on as the server's check, which then answers or fails as any other. Without `call`, an idle connection answered no Ping in that time. |
 
 A `report` has the fields of the wire, those left out at these values:
 
@@ -394,7 +396,8 @@ A `report` has the fields of the wire, those left out at these values:
 | `group` | The group's [state](../Clients/server-groups.md#states). |
 | `states` | The state of each server named, `null` for one the client does not know. The others are not compared. |
 | `writable` | The server a write would go to now, or `null`. |
-| `check` | Every server whose check began at this step, with its address when that is not its own letter's, sorted. |
+| `check` | Every server whose check began at this step, with its address when that is not its own letter's, sorted. An opening that goes on as a check is none that began. |
+| `closeCheck` | Every server whose check, still running, was closed since no call is without a connection, sorted. Only a client without watches does so. |
 | `ping`, `probe` | Every server whose watch sent a Ping, and every one whose connections that await an answer did, sorted. |
 | `close`, `closeThrough`, `forget` | Every server whose idle connections closed, whose connections that carry work on closed, and that the client knows no more, sorted. |
 | `chosen` | What each call was given at this step, by its number: a server, `wait`, `{"through": "b"}` for a connection to `b` that does not ask for `ServedHere`, or `{"error": …}`. It holds every call given something, and a call that goes on waiting is given nothing. |
@@ -475,7 +478,7 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 | `answer` | The answer to `transactionOutcome`: `committed`, `not-committed`, `running` or `unknown`. |
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
 
-A client that checks one server at a time leaves out "a dead and a silent address delay nothing". One that runs one call at a time leaves out "an address that leads to another server", the one with `together`. One that never gives the application a connection without a transaction for a function leaves out the two with `function`, "a function whose failure comes from elsewhere" and "a function whose own write is refused". One whose player cannot hold its own process leaves out "a process that stands still", and one that sends no Ping may leave out both that one and "a statement that takes long to send".
+A client without background work begins the next check beside one that has run for 100 ms here, in place of 1 s, so that `withinMs` holds for it too. One that runs one call at a time leaves out "an address that leads to another server", the one with `together`. One that never gives the application a connection without a transaction for a function leaves out the two with `function`, "a function whose failure comes from elsewhere" and "a function whose own write is refused". One whose player cannot hold its own process leaves out "a process that stands still", and one that sends no Ping may leave out both that one and "a statement that takes long to send".
 
 A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. With `needsNoWait` it also takes one without a `WAIT`. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
 

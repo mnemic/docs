@@ -581,6 +581,22 @@
       "then": {"received": {"a": [], "b": []}}
     },
     {
+      "name": "a server that accepts and never answers",
+      "about": "The first server's process is stopped: the system still accepts connections for it, and nothing answers there. The two others do the work, and no connection to it is left.",
+      "section": "servers-that-misbehave",
+      "url": "tcp://app:secret@{a},{b},{c}/shop",
+      "servers": {
+        "a": {"silent": true},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "c"}},
+        "c": {"tells": {"epoch": 7, "flags": ["writes"]}}
+      },
+      "run": [
+        {"execute": "WORK", "withinMs": 1000, "then": {"outcome": "success", "writable": "c"}},
+        {"query": "ROWS", "read": {"reads": "read-only"}, "withinMs": 1000, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": [], "b": ["ROWS"], "c": ["WORK"]}}
+    },
+    {
       "name": "no server answers",
       "about": "Nothing listens at either address. The call fails when its wait ends.",
       "section": "errors",

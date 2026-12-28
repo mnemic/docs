@@ -125,7 +125,7 @@ A pool that follows a group sets flag [`0x08`](../Protocol/requests.md#flags) on
 - **A server that stops** ends its statements with [`STATEMENT_DRAINED`](../MqlReference/errors.md#statement_drained) before anything of them was committed, and answers the requests it never started so too, when the client asked for [`StatementDrained`](../Protocol/connection.md#features). Every client asks for it on every `Connect`, so such work is sent again. What has no answer when the session ends is as the table says.
 - **A function given a connection without a transaction**, where a client offers one, has statements that commit one by one. It runs again only when it sent one statement there, that statement failed, and its failure ended the function. A failure from elsewhere, such as another pool's, decides nothing, even when it looks the same. A transaction function is another matter: its attempt is rolled back first, so it runs again by the failure that [decides the attempt](conventions.md#retrying-transactions), which may come from elsewhere.
 - **Never sent again:** what runs on a lease, in a transaction begun by hand or on a single connection.
-- **One time limit.** A caller's timeout covers choosing, pauses and repeats together. Nothing is sent again after the caller cancelled. A pause ends when the pool closes, and the call then fails as for a closed pool, whatever was decided about it before.
+- **One time limit.** A caller's timeout covers choosing, pauses and repeats together. Nothing is sent again after the caller cancelled. A pause ends when the pool closes, and the call then fails as for a closed pool, whatever was decided about it before. Only a `COMMIT` in doubt [stays in doubt](#a-lost-commit).
 
 ### A lost COMMIT
 
@@ -151,6 +151,8 @@ SHOW TRANSACTION OUTCOME '0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13' OPTION(AGE '12s'
 It fails so too when the server does not answer outcomes, or the settling time ends. The pauses are those of retrying transactions, and the first is not left out. While no server takes writes, the client waits for one until the settling time ends.
 
 It does the same when the answer says that the outcome is in doubt. When the caller cancels meanwhile, the function fails with `TransactionOutcomeUnknown` too, since a cancellation would say that nothing happened.
+
+So it does when the pool closes meanwhile: it ends at once, with `TransactionOutcomeUnknown` and the id, and says that the pool was closed as the cause of the error or in its text. An error that says only that the pool is closed would hide a commit that may have taken effect. The same goes for a question the application asked.
 
 An application asks the same by the client's own [method](#options-in-each-language), with the id `TransactionOutcomeUnknown` carries and the age of the transaction. It has to give an age that is never too short. Without one, the answer is `unknown` for a transaction the server has no trace of. The question changes nothing, so the client asks again when its answer is lost or has the class `Transient`, until the settling time ends. Then it fails with `TransactionOutcomeUnknown` and the id that was asked about, never with that of the question's own transaction.
 
@@ -207,7 +209,7 @@ What other servers name as `writable` decides three things only:
 
 - A `Down` server that a new report of the highest epoch names is checked at once, and its waits start again at 0.5 s.
 - A call may be [carried on](#choosing-a-server) to a named server the client cannot reach.
-- A client without watches checks the named server first.
+- A client without watches [checks](#pools-and-watches) the named server first, unless it is silent.
 
 The server list is the one of the report with the highest `revision`.
 
@@ -248,6 +250,7 @@ A server that is not `Up` and is told another address than before is checked at 
 | A server gone from the list | Forgets it, and closes its watch and idle connections. Leased ones finish their work and are closed, and a report that comes on one is ignored. A server with a given address stays known as a place to begin: its idle connections close and it gets no read, but it keeps its watch. It is asked at the address that answered last, when that is a given one. |
 | A connection cannot be opened, or a watch answers no Ping within 5 s | `Up` to `Suspect`. The connections of that server that await an answer send a Ping at once. In any other state, only a check changes the state. |
 | A connection ends in use, or reads SessionEnded or SessionTerminated, a watch too, and also in place of the answer to a `Connect` | The same. |
+| [Without background work](#pools-and-watches), a connection opened for a call is not open after 1 s, or an idle one answers no Ping in that time | `Up` to `Suspect`, and the server is silent. The opening goes on as its check. |
 | A server refuses the sign-in with [`AUTHENTICATION_FAILED`](../MqlReference/errors.md#authentication_failed), or its certificate is not trusted, on any connection | The server is `Refused`. |
 | A server refuses a `Connect` with the class `Transient` or `ResourcePressure`, as when its places are taken | It says nothing about the server. A call [asks again](#choosing-a-server). A check leaves an `Up` server `Up` and comes again after the waits of a `Down` one. In any other state it is a check that failed. |
 | A server refuses the `Connect` of a call with any other error, such as one for a database it does not have | It says nothing about the server either. The call [asks another, or fails](#choosing-a-server). A check refused so has failed. |
@@ -270,6 +273,7 @@ Timers use a clock that never goes back.
 | Opening | The [defaults](conventions.md#defaults) for TCP, TLS and the Connect answer, within the time to choose a server. |
 | A check | 5 s until its `Connect` is written, and then 30 s for the answer, the server's own limit for a sign-in. A server that many clients sign in to at once is slow, and one that gives up early only comes back to the end of the queue. |
 | Gap between checks | 0.5 s at least from the start of one check of a server to the start of the next. |
+| The next check, [without background work](#pools-and-watches) | When the check begun last has ended, or 1 s after it began. |
 | Choosing a server | 15 s, for every opening and pause of one attempt together. A failed opening does not start it again. |
 | Checks of a `Down` server | 0.5 s after the failure, doubling to 10 s with each check that fails, each drawn at random between half of the step and the whole. |
 | Checks of a `Refused` server | 10 s after the refusal, not drawn. The same refusal on another connection meanwhile puts none off. |
@@ -306,8 +310,11 @@ The report in a new connection's own Connect-Ok is taken like any other. When th
 **Without background work.** PHP without an event loop and Cloudflare Workers keep no watch and send no Ping. They read the report of each Connect-Ok, and of any push a connection holds when it is used.
 
 - What a server said, a refusal too, counts for 10 s after its last answer, to a statement too. After that it is `New` for the next call.
-- A check runs only while a call waits, and one at a time: the server named as taking writes first, then the others in the order the client learned of them. Each has the time of [any check](#timers). The waits of a `Down` one start again as with watches.
+- A check runs only while a call waits. The checks begin one after another: the next when the one begun last has ended, or beside it once that one has run for 1 s. A check that takes longer stays open for the time of [any check](#timers), since a server that many clients sign in to at once is only slow. The waits of a `Down` server start again as with watches.
+- A server whose check has run for 1 s is *silent* until it answers anything. The server named as taking writes is checked first, then the others in the order the client learned of them, and last the silent ones, also when one of them is the named one. While another server [carries a call on](#choosing-a-server), the named one is checked beside it, silent or not, and no other: the call goes there directly when it answers first.
+- The first answer that serves the call wins. For a write that is the server that takes writes, and for a declared read one that [fits](#choosing-a-server). As soon as no call is without a connection, the client closes the checks that still run. None of them counts as failed: the server stays in its state and is checked again when a later call waits, a silent one at the [next of its addresses](#which-server-answered). So a server that accepts connections and never answers costs one call 1 s, and the next call asks it last. A process that keeps nothing from one request to the next pays that second in each, unless it keeps which address served the last one.
 - The connection of a check is of the kind the waiting call needs, and then serves that call, so a request signs in once.
+- A server that answered less than 10 s ago may be silent now. When the connection opened for a call is not open after 1 s, the server is `Suspect` and silent, and the opening goes on as its check. The call takes another server that fits, or waits while the other checks begin. An idle connection that answers no Ping within 1 s is closed, and says the same of its server. The second does not hold for a connection that another server [carries on](#choosing-a-server), which needs two servers to answer.
 - A call that waits also reads what its idle connections hold, since a server pushes its report there. An `Up` server to which the client has no connection left is checked as well, for it would hear of nothing from it.
 - The two heartbeats before the epoch or the list [starts again](#who-takes-writes) run on while no server is `Up`. They end when a server says the highest epoch, or has the list.
 
@@ -341,7 +348,7 @@ The name is all that follows the second colon. An application passes the text on
 
 ### Servers that misbehave
 
-- **One that never answers** delays nothing: all given addresses are checked at once, each for its own [time](#timers), and the first that answers starts the work. A client that checks one server at a time waits for it, so there the first address should be one that answers.
+- **One that never answers** delays nothing: all given addresses are checked at once, each for its own [time](#timers), and the first that answers starts the work. A client [without background work](#pools-and-watches) waits 1 s for it, and then asks the next server beside it.
 - **One that says it takes writes and refuses them** is asked and refuses, so nothing is written. While another server claims the same epoch too, a call that was refused goes there. While it alone does, each call ends with its refusal after the last attempt.
 - **One that lies about the group** can name at most 64 addresses, each checked as a URL's host is. It can send a client elsewhere, but it already read the client's password. A server of another group is `Refused`.
 

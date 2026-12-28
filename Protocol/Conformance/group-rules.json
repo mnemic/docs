@@ -1,5 +1,6 @@
 {
   "timers": {"heartbeatMs": 10000, "pongMs": 5000, "checkMs": 5000, "signInMs": 30000, "checkGapMs": 500, "downFirstMs": 500, "downMostMs": 10000, "refusedMs": 10000, "selectMs": 15000, "settleMs": 30000, "latencyWindowMs": 15, "staleFloorMs": 2000, "pauseFirstMs": 20, "pauseMostMs": 1000, "attempts": 5},
+  "timersWithoutWatches": {"nextCheckMs": 1000},
   "rules": {
     "no-group-is-single": "The only given address tells of no group, so the client works with it as with a server alone: no watch, no check, nothing between calls.",
     "one-address-opened-by-the-call": "While one address is given and no group is known, each call opens it at once, and an opening that fails is the failure of that call alone.",
@@ -88,7 +89,10 @@
     "lost-write-reads-current": "After the answer to a write was lost, a read with a `staleness` is sent as a current one.",
     "later-current-answer-ends-it": "That ends with an answer that says `mnemic.current`, to a statement sent after the loss was known.",
     "position-of-another-refused": "A read `after` a position of another group or database, or on a server without a group, fails before anything is sent.",
-    "one-check-at-a-time-without-watches": "A client without watches checks only while a call waits, one server at a time: the one named as taking writes first, then in the order it learned of them.",
+    "checks-in-turn-without-watches": "A client without watches checks only while a call waits, one server after another: the one named as taking writes first, then in the order it learned of them, and last those that are silent. While another server carries a call on, it checks the named one, silent or not, and no other.",
+    "next-check-beside-a-silent-one-without-watches": "Without watches, a check that has run for 1 s stays open and its server is silent until it answers. The next check begins beside it.",
+    "checks-end-with-the-calls-without-watches": "Without watches, the checks that still run are closed as soon as no call is without a connection, and none of them counts as failed. A server that was silent is asked at its next address the next time.",
+    "silent-opening-goes-on-as-a-check-without-watches": "Without watches, a server whose new connection for a call is not open after 1 s, or whose idle one answers no Ping in that time, is `Suspect` and silent. The opening goes on as the check of the server.",
     "known-for-ten-seconds-without-watches": "A client without watches counts on what a server said, a refusal too, for 10 s after its last answer, one to a statement too. The next call then has it checked.",
     "closed-for-good": "When the pool closes, every connection closes, every call fails, and no later event changes anything."
   },
@@ -1605,7 +1609,7 @@
       "name": "a client without background work",
       "about": "It checks nothing until a call needs a server, and then one after another, the named one before those it learned of earlier.",
       "section": "pools-and-watches",
-      "rules": ["one-check-at-a-time-without-watches"],
+      "rules": ["checks-in-turn-without-watches"],
       "given": ["b", "c"],
       "servers": ["a", "b", "c"],
       "options": {"watches": false},
@@ -1682,7 +1686,7 @@
       "name": "a dead server without watches",
       "about": "The call tries the next server at once, and the dead one again only after its wait.",
       "section": "pools-and-watches",
-      "rules": ["one-check-at-a-time-without-watches", "failed-check-makes-down"],
+      "rules": ["checks-in-turn-without-watches", "failed-check-makes-down"],
       "given": ["a", "b"],
       "servers": ["a", "b"],
       "options": {"watches": false},
@@ -1880,9 +1884,9 @@
     },
     {
       "name": "two calls wait and one server is checked",
-      "about": "Without watches the checks run one after the other, however many calls wait.",
+      "about": "Without watches the checks begin one after the other, however many calls wait.",
       "section": "pools-and-watches",
-      "rules": ["one-check-at-a-time-without-watches"],
+      "rules": ["checks-in-turn-without-watches"],
       "given": ["a", "b", "c"],
       "servers": ["a", "b", "c"],
       "options": {"watches": false},
@@ -2060,7 +2064,7 @@
       "name": "an answer to a statement counts without watches",
       "about": "What a server said counts for 10 s after its last answer, and the answer to a statement is one.",
       "section": "pools-and-watches",
-      "rules": ["known-for-ten-seconds-without-watches", "one-check-at-a-time-without-watches"],
+      "rules": ["known-for-ten-seconds-without-watches", "checks-in-turn-without-watches"],
       "given": ["a", "b"],
       "servers": ["a", "b"],
       "options": {"watches": false},
@@ -2604,6 +2608,352 @@
         {"at": 3100, "failed": {"server": "a", "by": "ended"}, "then": {"states": {"a": "Suspect"}, "check": ["a"], "probe": ["a"]}},
         {"at": 3101, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}, "check": []}},
         {"at": 3601, "wait": true, "then": {"check": ["a"]}}
+      ]
+    },
+    {
+      "name": "a silent server first, without watches",
+      "about": "The server accepts connections and never answers. The next check begins beside its check after 1 s, and the call goes to the server that answers. The silent one did not fail: its check is closed, and nothing is said of it.",
+      "section": "pools-and-watches",
+      "rules": ["next-check-beside-a-silent-one-without-watches", "checks-end-with-the-calls-without-watches"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 999, "wait": true, "then": {"check": []}},
+        {"at": 1000, "wait": true, "then": {"states": {"a": "New"}, "check": ["b"], "chosen": {}, "closeCheck": []}},
+        {"at": 1003, "report": {"from": "b", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"states": {"a": "New", "b": "Up"}, "writable": "b", "chosen": {"1": "b"}, "check": []}},
+        {"at": 1004, "left": {"call": 1}, "then": {"closeCheck": ["a"], "states": {"a": "New"}}},
+        {"at": 5000, "choose": {"call": 2}, "then": {"chosen": {"2": "b"}, "check": []}},
+        {"at": 5001, "left": {"call": 2}, "then": {"closeCheck": []}},
+        {"at": 20000, "choose": {"call": 3}, "then": {"chosen": {"3": "wait"}, "check": ["b"]}}
+      ]
+    },
+    {
+      "name": "two silent servers first, without watches",
+      "about": "Each of them holds the call back for 1 s, and both checks stay open until the call has its connection.",
+      "section": "pools-and-watches",
+      "rules": ["next-check-beside-a-silent-one-without-watches", "checks-end-with-the-calls-without-watches"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1999, "wait": true, "then": {"check": []}},
+        {"at": 2000, "wait": true, "then": {"check": ["c"], "chosen": {}, "closeCheck": []}},
+        {"at": 2003, "report": {"from": "c", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "c"}}},
+        {"at": 2004, "left": {"call": 1}, "then": {"closeCheck": ["a", "b"], "states": {"a": "New", "b": "New", "c": "Up"}}}
+      ]
+    },
+    {
+      "name": "a slow server answers beside the next check",
+      "about": "A server that many clients sign in to at once is only slow, so its check stays open and its answer counts. The check of the other is closed before its second is over: it is not silent, and is checked again after the gap.",
+      "section": "pools-and-watches",
+      "rules": ["next-check-beside-a-silent-one-without-watches", "checks-end-with-the-calls-without-watches", "check-gap"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1200, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"states": {"a": "Up", "b": "New"}, "writable": "a", "chosen": {"1": "a"}}},
+        {"at": 1201, "left": {"call": 1}, "then": {"closeCheck": ["b"], "states": {"b": "New"}}},
+        {"at": 1202, "choose": {"call": 2, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"2": "wait"}, "check": []}},
+        {"at": 1499, "wait": true, "then": {"check": []}},
+        {"at": 1500, "wait": true, "then": {"check": ["b"]}}
+      ]
+    },
+    {
+      "name": "a write past a silent server and one that only reads",
+      "about": "The server that only reads does not serve the write. Its check has ended, so the next begins at once, though the silent server's still runs.",
+      "section": "pools-and-watches",
+      "rules": ["checks-in-turn-without-watches", "next-check-beside-a-silent-one-without-watches", "checks-end-with-the-calls-without-watches"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "c"}, "then": {"states": {"b": "Up"}, "chosen": {}, "check": ["c"], "closeCheck": []}},
+        {"at": 1004, "report": {"from": "c", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "c", "chosen": {"1": "c"}}},
+        {"at": 1005, "left": {"call": 1}, "then": {"closeCheck": ["a"]}}
+      ]
+    },
+    {
+      "name": "a silent server is asked last until it answers",
+      "about": "One call pays the second and the next asks the others first. Once the server has answered, it has its place in the order again.",
+      "section": "pools-and-watches",
+      "rules": ["checks-in-turn-without-watches", "next-check-beside-a-silent-one-without-watches", "known-for-ten-seconds-without-watches"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "c"}, "then": {"chosen": {"1": "b"}}},
+        {"at": 1003, "left": {"call": 1}, "then": {"closeCheck": ["a"]}},
+        {"at": 12000, "choose": {"call": 2, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"2": "wait"}, "check": ["c"]}},
+        {"at": 12001, "report": {"from": "c", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {}, "check": ["b"]}},
+        {"at": 12002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "c", "number": 1}, "then": {"chosen": {"2": "b"}, "check": []}},
+        {"at": 12003, "left": {"call": 2}, "then": {"closeCheck": []}},
+        {"at": 24000, "choose": {"call": 3, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"3": "wait"}, "check": ["c"]}},
+        {"at": 24001, "failed": {"server": "c", "by": "opening"}, "then": {"states": {"c": "Down"}, "check": ["b"]}},
+        {"at": 24002, "failed": {"server": "b", "by": "opening"}, "then": {"states": {"b": "Down"}, "check": ["a"]}},
+        {"at": 24010, "report": {"from": "a", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "c"}, "then": {"states": {"a": "Up"}, "chosen": {"3": "a"}, "check": []}},
+        {"at": 24011, "left": {"call": 3}, "then": {"closeCheck": []}},
+        {"at": 36000, "choose": {"call": 4, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"4": "wait"}, "check": ["c"]}},
+        {"at": 36001, "report": {"from": "c", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "number": 1}, "then": {"chosen": {}, "check": ["a"]}},
+        {"at": 36002, "report": {"from": "a", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "c", "number": 1}, "then": {"chosen": {"4": "a"}, "check": []}}
+      ]
+    },
+    {
+      "name": "the server that took writes is silent, without watches",
+      "about": "The call waits beside the open check until another server takes over, which it reads on an idle connection.",
+      "section": "pools-and-watches",
+      "rules": ["next-check-beside-a-silent-one-without-watches", "checks-end-with-the-calls-without-watches", "known-for-ten-seconds-without-watches", "believed-only-about-itself"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 3, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "a", "chosen": {"1": "a"}}},
+        {"at": 4, "left": {"call": 1}, "then": {}},
+        {"at": 20000, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": ["a"]}},
+        {"at": 21000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 21002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"chosen": {}, "check": ["c"]}},
+        {"at": 21004, "report": {"from": "c", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"chosen": {}, "check": [], "closeCheck": []}},
+        {"at": 28000, "report": {"from": "b", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "b", "chosen": {"2": "b"}, "check": []}},
+        {"at": 28001, "left": {"call": 2}, "then": {"closeCheck": ["a"]}},
+        {"at": 40000, "choose": {"call": 3}, "then": {"chosen": {"3": "wait"}, "check": ["b"]}}
+      ]
+    },
+    {
+      "name": "a silent server is asked last though the others name it",
+      "about": "Nobody took over in the time of the call. Its check ends with the call and counts as no failure, and the next call asks the two others first.",
+      "section": "pools-and-watches",
+      "rules": ["checks-in-turn-without-watches", "checks-end-with-the-calls-without-watches", "wait-ends-with-a-code"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"chosen": {}, "check": ["c"]}},
+        {"at": 1004, "report": {"from": "c", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"chosen": {}, "check": []}},
+        {"at": 14999, "wait": true, "then": {"chosen": {}, "closeCheck": []}},
+        {"at": 15000, "wait": true, "then": {"chosen": {"1": {"error": "NO_WRITABLE_SERVER"}}, "closeCheck": ["a"], "states": {"a": "New"}}},
+        {"at": 16000, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": ["b"]}},
+        {"at": 16002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a", "number": 1}, "then": {"chosen": {}, "check": ["c"]}},
+        {"at": 16004, "report": {"from": "c", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a", "number": 1}, "then": {"chosen": {}, "check": ["a"]}}
+      ]
+    },
+    {
+      "name": "a check fails beside another",
+      "about": "The check that ran for more than 1 s ends, and the one beside it has begun a moment ago, so the next waits for that one's second.",
+      "section": "pools-and-watches",
+      "rules": ["checks-in-turn-without-watches", "next-check-beside-a-silent-one-without-watches", "failed-check-makes-down"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1200, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}, "check": []}},
+        {"at": 1999, "wait": true, "then": {"check": []}},
+        {"at": 2000, "wait": true, "then": {"check": ["c"]}},
+        {"at": 2001, "failed": {"server": "c", "by": "opening"}, "then": {"states": {"c": "Down"}, "check": ["a"]}},
+        {"at": 2003, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 2004, "left": {"call": 1}, "then": {"closeCheck": ["b"]}}
+      ]
+    },
+    {
+      "name": "one of two calls is served, without watches",
+      "about": "The checks go on for the call that has no connection yet.",
+      "section": "pools-and-watches",
+      "rules": ["checks-end-with-the-calls-without-watches"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": []}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "c"}, "then": {"chosen": {"1": "b"}, "check": ["c"]}},
+        {"at": 1003, "left": {"call": 1}, "then": {"closeCheck": []}},
+        {"at": 1005, "report": {"from": "c", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"2": "c"}}},
+        {"at": 1006, "left": {"call": 2}, "then": {"closeCheck": ["a"]}}
+      ]
+    },
+    {
+      "name": "a call gives up while a check runs",
+      "about": "Nothing runs once no call needs it. The check was closed before its second was over, so its server keeps its place.",
+      "section": "pools-and-watches",
+      "rules": ["checks-end-with-the-calls-without-watches", "checks-in-turn-without-watches"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 600, "left": {"call": 1}, "then": {"closeCheck": ["a"], "states": {"a": "New"}}},
+        {"at": 5000, "wait": true, "then": {"check": []}},
+        {"at": 6000, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": ["a"]}}
+      ]
+    },
+    {
+      "name": "the opening of a call that takes too long",
+      "about": "The server answered a moment ago and is silent now. The connection opened for the call goes on as its check, and the check of the next server begins beside it.",
+      "section": "pools-and-watches",
+      "rules": ["silent-opening-goes-on-as-a-check-without-watches", "checks-end-with-the-calls-without-watches"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 3, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 4, "left": {"call": 1}, "then": {}},
+        {"at": 2000, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}, "check": []}},
+        {"at": 3000, "failed": {"server": "a", "call": 2, "by": "silent"}, "then": {"states": {"a": "Suspect"}, "chosen": {"2": "wait"}, "check": ["b"]}},
+        {"at": 3004, "report": {"from": "b", "epoch": 8, "flags": ["writes", "reads", "staleReads"]}, "then": {"writable": "b", "chosen": {"2": "b"}, "check": []}},
+        {"at": 3005, "left": {"call": 2}, "then": {"closeCheck": ["a"], "states": {"a": "Suspect"}}}
+      ]
+    },
+    {
+      "name": "the opening of a call that was only slow",
+      "about": "The connection stays open, and the call takes it when it opens after all.",
+      "section": "pools-and-watches",
+      "rules": ["silent-opening-goes-on-as-a-check-without-watches", "check-makes-up"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 3, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 4, "left": {"call": 1}, "then": {}},
+        {"at": 2000, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}}},
+        {"at": 3000, "failed": {"server": "a", "call": 2, "by": "silent"}, "then": {"states": {"a": "Suspect"}, "chosen": {"2": "wait"}, "check": ["b"]}},
+        {"at": 3002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"chosen": {}, "check": []}},
+        {"at": 3200, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"states": {"a": "Up"}, "writable": "a", "chosen": {"2": "a"}}},
+        {"at": 3201, "left": {"call": 2}, "then": {"closeCheck": []}}
+      ]
+    },
+    {
+      "name": "a read goes on from a silent server to one that is known",
+      "about": "Another server that serves the read answered within the last 10 s, so nothing has to be checked.",
+      "section": "pools-and-watches",
+      "rules": ["silent-opening-goes-on-as-a-check-without-watches"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1, "reads": "read-only", "stalenessMs": 5000}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 2, "report": {"from": "a", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "c"}, "then": {"chosen": {"1": "a"}}},
+        {"at": 3, "left": {"call": 1}, "then": {}},
+        {"at": 100, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": ["c"]}},
+        {"at": 102, "report": {"from": "c", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"2": "c"}}},
+        {"at": 103, "left": {"call": 2}, "then": {}},
+        {"at": 200, "choose": {"call": 3, "reads": "nearest", "stalenessMs": 5000}, "then": {"chosen": {"3": "a"}}},
+        {"at": 1200, "failed": {"server": "a", "call": 3, "by": "silent"}, "then": {"states": {"a": "Suspect"}, "chosen": {"3": "c"}, "check": [], "closeCheck": []}},
+        {"at": 1201, "left": {"call": 3}, "then": {"closeCheck": ["a"]}}
+      ]
+    },
+    {
+      "name": "an idle connection that answers no Ping, without watches",
+      "about": "The server is Suspect and asked last. A firewall that forgot the connection looks the same, and then a new one shows that the server is well.",
+      "section": "pools-and-watches",
+      "rules": ["silent-opening-goes-on-as-a-check-without-watches", "checks-in-turn-without-watches"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 2, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 3, "left": {"call": 1}, "then": {}},
+        {"at": 5000, "choose": {"call": 2}, "then": {"chosen": {"2": "a"}}},
+        {"at": 6000, "failed": {"server": "a", "by": "silent"}, "then": {"states": {"a": "Suspect"}, "chosen": {"2": "wait"}, "check": ["b"]}},
+        {"at": 6002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"chosen": {}, "check": ["a"]}},
+        {"at": 6005, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"states": {"a": "Up"}, "chosen": {"2": "a"}}},
+        {"at": 6006, "left": {"call": 2}, "then": {"closeCheck": []}}
+      ]
+    },
+    {
+      "name": "the direct way beside the one through another server",
+      "about": "The server that takes writes was silent, so the others are asked first, and one of them carries the call on. The silent one is checked beside it, and no third server: when it answers first, the call goes there directly. Without that check nobody would ever ask it again.",
+      "section": "pools-and-watches",
+      "rules": ["checks-in-turn-without-watches", "carried-on-by-another", "direct-way-again"],
+      "given": ["a", "b", "c"],
+      "servers": ["a", "b", "c"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 3, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 4, "left": {"call": 1}, "then": {}},
+        {"at": 20000, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": ["a"]}},
+        {"at": 20001, "failed": {"server": "a", "by": "opening"}, "then": {"states": {"a": "Down"}, "check": ["b"]}},
+        {"at": 20003, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "then": {"chosen": {"2": {"through": "b"}}, "check": []}},
+        {"at": 20004, "left": {"call": 2}, "then": {}},
+        {"at": 40000, "choose": {"call": 3}, "then": {"chosen": {"3": "wait"}, "check": ["a"]}},
+        {"at": 41000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 41002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a", "number": 1}, "then": {"chosen": {"3": {"through": "b"}}, "check": []}},
+        {"at": 41010, "left": {"call": 3}, "then": {"closeCheck": ["a"], "states": {"a": "Down"}}},
+        {"at": 60000, "choose": {"call": 4}, "then": {"chosen": {"4": "wait"}, "check": ["b"]}},
+        {"at": 60002, "report": {"from": "b", "epoch": 7, "flags": ["reads", "staleReads"], "writable": "a", "number": 1}, "then": {"chosen": {"4": {"through": "b"}}, "check": ["a"]}},
+        {"at": 60004, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"], "number": 1}, "then": {"states": {"a": "Up"}, "chosen": {"4": "a"}, "closeThrough": ["b"]}},
+        {"at": 60005, "left": {"call": 4}, "then": {"closeCheck": []}}
+      ]
+    },
+    {
+      "name": "a silent server at two addresses",
+      "about": "Both given addresses lead to one server, and the one that answered last leads nowhere now. Its check did not fail, but the next one asks the server at its other address.",
+      "section": "pools-and-watches",
+      "rules": ["checks-end-with-the-calls-without-watches", "next-address-after-a-failure"],
+      "given": ["a", "g"],
+      "servers": ["a"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1, "report": {"from": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"chosen": {"1": "a"}}},
+        {"at": 2, "left": {"call": 1}, "then": {}},
+        {"at": 100, "choose": {"call": 2, "reads": "read-only"}, "then": {"chosen": {"2": "wait"}, "check": ["g"]}},
+        {"at": 102, "report": {"from": "g", "self": "a", "epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "then": {"states": {"a": "Up"}, "forget": ["g"], "chosen": {}}},
+        {"at": 103, "left": {"call": 2}, "then": {}},
+        {"at": 20000, "choose": {"call": 3}, "then": {"chosen": {"3": "wait"}, "check": ["a@g"]}},
+        {"at": 21000, "wait": true, "then": {"check": []}},
+        {"at": 22000, "left": {"call": 3}, "then": {"closeCheck": ["a"]}},
+        {"at": 23000, "choose": {"call": 4}, "then": {"chosen": {"4": "wait"}, "check": ["a"]}}
+      ]
+    },
+    {
+      "name": "a server that is slow to refuse",
+      "about": "It has no place for another session and says so after more than a second. That is an answer, so it is not silent, and the next call asks it in its turn.",
+      "section": "pools-and-watches",
+      "rules": ["checks-in-turn-without-watches", "next-check-beside-a-silent-one-without-watches"],
+      "given": ["a", "b"],
+      "servers": ["a", "b"],
+      "options": {"watches": false},
+      "steps": [
+        {"at": 0, "start": true, "then": {"check": []}},
+        {"at": 0, "choose": {"call": 1}, "then": {"chosen": {"1": "wait"}, "check": ["a"]}},
+        {"at": 1000, "wait": true, "then": {"check": ["b"]}},
+        {"at": 1200, "failed": {"server": "a", "by": "connectBusy"}, "then": {"states": {"a": "Down"}, "chosen": {}}},
+        {"at": 1300, "left": {"call": 1}, "then": {"closeCheck": ["b"], "states": {"b": "New"}}},
+        {"at": 20000, "choose": {"call": 2}, "then": {"chosen": {"2": "wait"}, "check": ["a"]}}
       ]
     }
   ]
