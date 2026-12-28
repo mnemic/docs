@@ -130,7 +130,7 @@ NO_SERVER_ANSWERED, retryable: True
 127.0.0.1:2: Down
 ```
 
-`pool.Servers` gives the same view at any time, and `pool.ServersChanged` is raised when it changes. The pool runs one handler at a time.
+Its `InnerException` is the last failure of the call, or else of one of the servers. `pool.Servers` gives the same view at any time, and `pool.ServersChanged` is raised when it changes. The pool runs one handler at a time.
 
 With one address and no group, a call opens the address itself, and its failure is the one `OpenRemoteAsync` throws ([errors](errors.md)).
 
@@ -138,7 +138,7 @@ With one address and no group, a call opens the address itself, and its failure 
 
 The pool sends a statement again only when it can know that the first had no effect. When the answer to a write is lost, the call throws `TransactionOutcomeUnknownException`, whose `TransactionId` names the transaction. `RunTransactionAsync` asks what became of its transaction by itself, for up to `MnemicPoolOptions.SettleTimeout`.
 
-For a lone statement, ask with `pool.TransactionOutcomeAsync(id, age)`. The `age` is how long ago the statement was sent, and must never be too short: with one that is, the server may answer `not-committed` for a transaction it has forgotten ([a lost COMMIT](../server-groups.md#a-lost-commit)). On a server without a group it fails with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported).
+For a lone statement, ask with `pool.TransactionOutcomeAsync(id, age)`. The `age` is how long ago the statement was sent, and must never be too short: with one that is, the server may answer `PoolTransactionState.NotCommitted` for a transaction it has forgotten ([a lost COMMIT](../server-groups.md#a-lost-commit)). On a server without a group it fails with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported).
 
 A function given to `RunAsync` runs again only when it sent one statement. After two, only you can tell whether the first may run twice.
 
@@ -146,7 +146,7 @@ A function given to `RunAsync` runs again only when it sent one statement. After
 
 Subscriptions, `SET` and a transaction begun by hand belong to one session. Lease one with `AcquireAsync`. The lease stays on the server chosen when it began, and nothing that runs on it is sent again. Dispose it to give the connection back.
 
-`OpenRemoteAsync` takes a URL with several addresses too. It opens one connection to a server that fits, stays there and does not follow the others. Each such open looks for the server anew, so an application that opens often uses a pool.
+`OpenRemoteAsync` takes a URL with several addresses too. It opens one connection to a server that fits, stays there and does not follow the others. When that connection ends before the `COMMIT` of its `RunTransactionAsync` was sent, the function runs again on a new one, to a server chosen anew. To say how long it may look for a server, give it `MnemicPoolOptions` with a `SelectTimeout` in place of the URL. Each such open looks for the server anew, so an application that opens often uses a pool.
 
 ## Closing
 
@@ -157,4 +157,4 @@ Subscriptions, `SET` and a transaction begun by hand belong to one session. Leas
 - [Several servers](../server-groups.md) — where reads go, what is sent again and every rule the pool follows.
 - [Transactions](transactions.md) — transaction functions and unknown outcomes.
 - [The pool](pooling.md) — the connections `OpenRemoteAsync` shares.
-- [Telemetry](telemetry.md) — the spans of a call, also of one that found no server.
+- [Telemetry](telemetry.md) — the spans of a call, also of one that found no server, and what a pool measures of its servers.

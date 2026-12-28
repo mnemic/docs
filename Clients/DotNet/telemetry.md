@@ -102,6 +102,10 @@ A batch (`ExecuteBatchAsync`) of two or more statements is one operation: one sp
 | `db.client.connection.create_time` | s | Opening and authenticating a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a connection from the pool, including opening one. |
 | `db.client.connection.use_time` | s | From obtaining a connection to giving it back. |
+| `mnemic.client.server.wait_time` | s | How long a call of a `MnemicPool` waited until a server fitted it, without opening the connection. `mnemic.client.access` is `write`, or `read` for a declared read. `error.type` is `NoServer` for a call that found none. |
+| `mnemic.client.server.moves` | {move} | How often a call went on at another server than its attempt before. |
+| `mnemic.client.server.writable_changes` | {change} | How often a pool saw another server take over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | Calls of a `MnemicPool` that failed without anybody knowing whether their work took effect. A lost `COMMIT` the pool settled is none. |
 
 The pool's metrics carry `db.client.connection.pool.name`: the user, host, port and database a pooled connection is shared between, as `app@db.example.com:5150/shop` or `app@[::1]:5150/shop`. They also carry `db.system.name`, `db.namespace`, `server.address` and `server.port`. Every pool reports them, including the default one `OpenRemoteAsync` uses ([connecting](connecting.md)).
 
