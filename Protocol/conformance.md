@@ -466,6 +466,8 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 | `position` | The pool's position, as text. |
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
 
+A client that checks one server at a time leaves out "a dead and a silent address delay nothing".
+
 A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
 
 A server sends a frame named after `STATEMENT_DRAINED` only when the `Connect` asked for `StatementDrained`, and otherwise leaves it out.

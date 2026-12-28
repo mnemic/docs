@@ -299,12 +299,15 @@ The report in a new connection's own Connect-Ok is taken like any other. When th
 
 - **One pool for each server**, of the [size](conventions.md#defaults) the application set for an address. At most 2 connections are being opened to one server at once, so a takeover does not bring every client to one server's sign-in in the same moment.
 - **One watch for each server and pool.** It is a [server-level connection](../Protocol/connection.md#server-level-connections) that asks for `ServerGroup` and `ServedHere` and gives no session parameters. It counts toward the server's [connection limit](../configuration.md), 1,000 by default.
-- **A call moves with the group.** A call that has no connection yet gives up a server that stops fitting and chooses again at once. It does so too when its server moved to another address, and is told the new one. When the server it had lost the right to take writes, which its own report or a higher epoch says, the time to choose a server starts again, once for each attempt. A server that failed starts nothing again. A call that has its connection stays there. A full pool still fails with `PoolExhausted`, since that is the application's own limit.
+- **A call moves with the group.** A call that has no connection yet gives up a server that stops fitting and chooses again at once. It does so too when its server moved to another address, and is told the new one. When the server it had lost the right to take writes, which its own report or a higher epoch says, the time to choose a server starts again, once for each attempt. A server that failed starts nothing again. A call that has its connection stays there.
+- **A full pool** fails with `PoolExhausted`, since that is the application's own limit. The time a call waits for a place there and the time to choose a server run together. When the second ends first, the call fails with `PoolExhausted` too, for no server failed it.
 
 **Without background work.** PHP without an event loop and Cloudflare Workers keep no watch and send no Ping. They read the report of each Connect-Ok, and of any push a connection holds when it is used.
 
 - What a server said, a refusal too, counts for 10 s after its last answer, to a statement too. After that it is `New` for the next call.
 - A check runs only while a call waits, and one at a time: the server named as taking writes first, then the others in the order the client learned of them. Each has the time of [any check](#timers). The waits of a `Down` one start again as with watches.
+- The connection of a check is of the kind the waiting call needs, and then serves that call, so a request signs in once.
+- A call that waits also reads what its idle connections hold, since a server pushes its report there. An `Up` server to which the client has no connection left is checked as well, for it would hear of nothing from it.
 - The two heartbeats before the epoch or the list [starts again](#who-takes-writes) run on while no server is `Up`. They end when a server says the highest epoch, or has the list.
 
 ### Own writes
@@ -335,7 +338,7 @@ The name is all that follows the second colon. An application passes the text on
 
 ### Servers that misbehave
 
-- **One that never answers** delays nothing: all given addresses are checked at once, each for its own [time](#timers), and the first that answers starts the work.
+- **One that never answers** delays nothing: all given addresses are checked at once, each for its own [time](#timers), and the first that answers starts the work. A client that checks one server at a time waits for it, so there the first address should be one that answers.
 - **One that says it takes writes and refuses them** is asked and refuses, so nothing is written. While another server claims the same epoch too, a call that was refused goes there. While it alone does, each call ends with its refusal after the last attempt.
 - **One that lies about the group** can name at most 64 addresses, each checked as a URL's host is. It can send a client elsewhere, but it already read the client's password. A server of another group is `Refused`.
 
