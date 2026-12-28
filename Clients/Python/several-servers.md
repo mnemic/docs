@@ -200,7 +200,7 @@ The answer's `outcome` is `committed`, `not-committed`, `running` or `unknown`, 
 
 The question changes nothing, so `transaction_outcome` asks again when its own answer is lost or the server is busy. After the `settle_timeout` it raises a `TransactionOutcomeUnknownError` with the id you asked about. It raises a `NoServerError` when it found no server to ask.
 
-A task that is cancelled, or a program that is interrupted, while `run_transaction` waits for its `COMMIT` gets a `TransactionOutcomeUnknownError` too, not the cancellation, since the transaction may have committed.
+A task that is cancelled, or a program that is interrupted, while `run_transaction` waits for its `COMMIT` gets a `TransactionOutcomeUnknownError` too, not the cancellation, since the transaction may have committed. So does a call that still asks what became of a transaction when the pool closes.
 
 > [!IMPORTANT]
 > Never repeat a write whose outcome is unknown without asking first. It may have committed, and would then take effect twice.
