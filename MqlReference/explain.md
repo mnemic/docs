@@ -79,7 +79,7 @@ The planner chose a left-deep tree: the `StreamingLeftDeep` node `JoinPlan:join:
 |---|---|
 | `Operation` | The root's label (`Select`, `Insert`, `Update`, `UnionAll`, `Intersect`, `Except`, `WithCte`, …), or `└─ <child>` on a child row, indented one level per depth. A join node is `JoinPlan:join:<sorted-aliases>`, and its sorted alias set names the node in a static and a measured plan. |
 | `Strategy` | How the row reads or produces its rows ([strategies](#strategies)). |
-| `Index` | The fields of the index the row reads, in the index's order, `Temporal` for `TemporalIndex` and `TemporalRange`, or NULL. |
+| `Index` | The fields of the index the row reads, in the index's order, `Temporal` for `TemporalIndex`, `TemporalRange` and a `PkInList` on a temporal collection, or NULL. |
 | `Direction` | `Ascending` or `Descending` when the index order serves the `ORDER BY`, `None` otherwise, `Distance` on a `VectorTopK` ranking, and empty on a `JoinPlan:` node. |
 | `EarlyExit` | `TRUE` when the read is bounded before it starts: a point seek, or an ordered scan that a `LIMIT` caps ([early exit](#early-exit)). |
 | `FilterCount` | How many native `AND` conjuncts the `WHERE` has. An `OR` group is not a conjunct, so a `WHERE` of `OR` alone reports `0`. |
@@ -92,6 +92,7 @@ The planner chose a left-deep tree: the `StreamingLeftDeep` node `JoinPlan:join:
 | Strategy | When |
 |---|---|
 | `PkEquality` | A primary-key point read. |
+| `PkInList` | One primary-key seek per distinct member of an `IN` list on the primary key, or of an equality `OR` on it, read in page order with every row checked again. On a temporal collection each seek finds the version at the instant that is read. `Notes` names the seek count. |
 | `PkRange` | A primary-key range scan. |
 | `TemporalIndex` | A declared-primary-key read at an instant of a temporal collection. |
 | `TemporalRange` | A bounded scan of the overlapping retained versions of one declared primary key. |

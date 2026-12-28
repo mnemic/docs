@@ -106,7 +106,7 @@ Returns:
 
 Scanning four orders costs less than reading the index on `[PlacedAt]` first, so the planner scans them. `EstimatedRows` still counts the 2 orders the query returns, not the 4 it reads: a `FullScan` chosen over an index keeps the index's estimate. The estimate is the one the planner acted on.
 
-Some strategies give an estimate without statistics: a primary-key equality is `1` (`IS NULL` on the key is `0`), a temporal point read is `1`, an `INSERT` is `1`, an aggregation reports its distinct groups, and `LIMIT <n>` caps a known estimate at `<n>`. A `FullScan` or ordered index scan without a `WHERE` reports a standard collection's document count, and `NULL` over a temporal collection, whose count holds every version. These strategies need statistics, and report `NULL` without fresh ones:
+Some strategies give an estimate without statistics: a primary-key equality is `1` (`IS NULL` on the key is `0`), a temporal point read is `1`, an `IN` list on the primary key is its number of distinct members, an `INSERT` is `1`, an aggregation reports its distinct groups, and `LIMIT <n>` caps a known estimate at `<n>`. A `FullScan` or ordered index scan without a `WHERE` reports a standard collection's document count, and `NULL` over a temporal collection, whose count holds every version. These strategies need statistics, and report `NULL` without fresh ones:
 
 - `SecondaryEquality`, `SecondaryRange` and `SecondaryInList`;
 - `PkRange` and `TemporalRange`;

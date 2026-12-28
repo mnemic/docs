@@ -649,7 +649,7 @@ Returns:
 |---|---|---|---|---|---|---|---|---|
 | 'Select' | 'BitmapOr' | 'Country \| Email' | 'None' | FALSE | 0 | 'Merged 2 OR groups via SlotIdSet (page-ordered heap fetch).' | NULL | '[Shop].[Customers]' |
 
-- An `OR` of equalities on one field becomes an `IN` list (`SecondaryInList`). `NOT IN`, a list with a `NULL` member, a value that is no key of the field, an array-element index, a partial index the query does not imply and a temporal collection read the collection instead.
+- An `OR` of equalities on one field becomes an `IN` list (`SecondaryInList`, or `PkInList` on the primary key). `NOT IN`, a list with a `NULL` member, a value that is no key of the field, an array-element index, a partial index the query does not imply, a temporal collection's secondary index and a list of more primary keys than the collection has rows read the collection instead.
 - Any other `OR`, such as a range inside a branch, a branch of several predicates or a field without an index, reads the collection.
 - With fresh statistics from [`ANALYZE`](analyze.md), the planner reads the collection whenever that costs less than the seeks. `EXPLAIN` follows the same choice, and says why in `Notes`.
 
