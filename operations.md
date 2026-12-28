@@ -419,6 +419,7 @@ Every metric covers the whole server. A counter counts since the server started,
 | `mnemic_page_checksum_failures_total` and `mnemic_scrub_corruptions_found_total` | They rise above `0`: a page failed its checksum ([`VERIFY DATABASE` reports corruption](troubleshooting.md#verify-database-reports-corruption)). |
 | `mnemic_admission_pressure_events_total` | It rises steadily: queries are near the memory budget, spill or are refused ([query spills or is rejected](troubleshooting.md#query-spills-or-is-rejected)). |
 | `mnemic_statement_cancellations_total`, `mnemic_lock_timeouts_total` and `mnemic_deadlocks_total` | They rise faster than your workload's baseline. |
+| `mnemic_expiry_rows_behind` | It stays above `0`: rows under an [expiry index](MqlReference/indexes.md#expiry-indexes) have expired, and the server could not delete them because transactions held them, or a foreign key or trigger refused. The log names the collection. |
 | `mnemic_backup_duration_us_count` | It stops rising on your backup schedule. |
 | `mnemic_wal_archive_lag`, `mnemic_wal_archive_failures_total` and `mnemic_wal_archive_admission_headroom` | With an archive: the lag nears the data loss you accept, a request fails, or the headroom nears `0` ([monitor the archive](wal-archiving-pitr.md#monitor-the-archive)). |
 
