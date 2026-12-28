@@ -188,7 +188,7 @@ No page calls a user name or a password blank: a URL refuses only an empty user 
 
 A client that runs a list of statements as one batch, in one transaction ([pipelining and transactions](../Protocol/requests.md#pipelining-and-transactions)), returns an empty list for an empty batch and sends nothing for it, not even its `BEGIN TRANSACTION`. Its telemetry still reports the batch, as one of size 0 ([telemetry](#telemetry)). A pool leases no connection for an empty batch, so it returns the empty list, a success, also when the application closed it or no connection would come within its wait. A lease the application gave back refuses an empty batch, as it refuses every statement ([telemetry](#telemetry)).
 
-A batch's error says that nothing of it committed, so a batch whose `COMMIT` has an outcome the client cannot know never reports it as the batch's error or as a cancellation:
+A batch's error says that nothing of it committed but what its statements [commit by themselves](server-groups.md#what-is-sent-again), so a batch whose `COMMIT` has an outcome the client cannot know never reports it as the batch's error or as a cancellation:
 
 - an outcome a client always reports as unknown, and one the application asked it to, is reported as a transaction's `COMMIT` reports it, named by the transaction the batch's `BEGIN TRANSACTION` returned ([unknown commit outcomes](#unknown-commit-outcomes));
 - a `COMMIT` written and never answered, where the application did not ask, is reported as the connection's failure, an error of the kind any other request gets there. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.

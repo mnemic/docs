@@ -5,6 +5,7 @@
     "COMMIT": ["done, no transaction"],
     "ROLLBACK": ["done, no transaction"],
     "WORK": ["done"],
+    "INSERT": ["done"],
     "ROWS": ["schema", "row", "end of rows"]
   },
   "frames": {
@@ -1220,6 +1221,163 @@
         {"execute": "WORK", "during": {"afterMs": 200, "standStillMs": 700}, "then": {"outcome": "success"}}
       ],
       "then": {"received": {"a": ["WORK"], "b": []}}
+    },
+    {
+      "name": "a batch whose connection ends before its COMMIT",
+      "about": "Each of its statements is one the end of the session takes back, so nothing of it was saved and all of it is sent again.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"INSERT": [["done"], ["(close)"], ["done"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "INSERT", "BEGIN", "INSERT", "INSERT", "COMMIT"]}}
+    },
+    {
+      "name": "a batch whose connection ends after a COMMIT of its own",
+      "about": "Its first half was saved. Sent again, that half would be saved twice.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"INSERT": [["done"], ["(close)"], ["done"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "COMMIT", "BEGIN TRANSACTION", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "COMMIT", "BEGIN", "INSERT"]}}
+    },
+    {
+      "name": "a batch whose connection ends at a COMMIT of its own",
+      "about": "Nobody knows whether that COMMIT saved what stands before it. The statement behind it was never run.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"COMMIT": [["(close)"], ["done, no transaction"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "COMMIT", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "COMMIT"]}}
+    },
+    {
+      "name": "a batch that is refused after a COMMIT of its own",
+      "about": "The error says that nothing is in doubt, and speaks of its own statement alone. The first half was saved.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"INSERT": [["done"], ["Transient/BUSY, nothing in doubt"], ["done"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "COMMIT", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "COMMIT", "INSERT"]}}
+    },
+    {
+      "name": "a batch with a COMMIT behind a comment",
+      "about": "What stands before a first word does not count, nor does its case. The server names this statement by all of its text, since it holds no space.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"INSERT": [["done"], ["(close)"], ["done"]], "/*half*/commit;": ["done, no transaction"]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "/*half*/commit;", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "/*half*/commit;", "INSERT"]}}
+    },
+    {
+      "name": "a batch with a ROLLBACK of its own",
+      "about": "The statements behind the ROLLBACK run in no transaction, so the first of them was saved by itself.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"INSERT": [["done"], ["(close)"], ["done"]]}}
+      },
+      "run": [
+        {"batch": ["ROLLBACK", "INSERT INTO [Test].[Rows] ([Id]: 1)", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "INSERT"]}}
+    },
+    {
+      "name": "a batch with a statement that commits beside its transaction",
+      "about": "What GRANT did stays when the session ends. The client knows of no such statement: it knows the ones that are safe, and GRANT is none of them.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"INSERT": [["done"], ["(close)"], ["done"]], "GRANT": ["done"]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "GRANT [Writer] TO [app] ON DATABASE [shop]", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "GRANT", "INSERT"]}}
+    },
+    {
+      "name": "a batch with a COMMIT of its own that was never written",
+      "about": "The first connection is refused for now, so nothing of the batch was written. It is sent on the next one, once.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a},{b}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "refuses": {"session": ["Transient/BUSY", null]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "COMMIT", "BEGIN TRANSACTION", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "COMMIT", "BEGIN", "INSERT", "COMMIT"], "b": []}}
+    },
+    {
+      "name": "a batch that is refused at a COMMIT of its own",
+      "about": "Whatever ends such a batch, it is not sent again: an answer that says nothing is in doubt counts as little as a lost connection.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"COMMIT": [["Transient/BUSY, nothing in doubt"], ["done, no transaction"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "COMMIT"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "COMMIT"]}}
+    },
+    {
+      "name": "a batch that is refused at its last COMMIT after one of its own",
+      "about": "The refused COMMIT is the client's, and saved nothing. The first one is the batch's own, and saved the first half.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"COMMIT": [["done, no transaction"], ["Transient/BUSY, nothing in doubt"], ["done, no transaction"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "COMMIT", "BEGIN TRANSACTION", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "COMMIT", "BEGIN", "INSERT", "COMMIT"]}}
+    },
+    {
+      "name": "a batch whose BEGIN was lost",
+      "about": "The BEGIN was written, and nothing of the batch can have taken effect, so it is sent again.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"BEGIN": [["(close)"], ["began"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "BEGIN", "INSERT", "INSERT", "COMMIT"]}}
+    },
+    {
+      "name": "a batch with a COMMIT of its own whose BEGIN was lost",
+      "about": "A client may send the statements before the BEGIN is answered, so it cannot know how far the server came.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"BEGIN": [["(close)"], ["began"]]}}
+      },
+      "run": [
+        {"batch": ["INSERT INTO [Test].[Rows] ([Id]: 1)", "COMMIT", "BEGIN TRANSACTION", "INSERT INTO [Test].[Rows] ([Id]: 2)"], "then": {"outcome": "failed"}}
+      ],
+      "then": {"received": {"a": ["BEGIN"]}}
     }
   ]
 }

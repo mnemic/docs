@@ -418,7 +418,7 @@ A client passes when every trace matches after every step. One that always has b
 
 | Member | Values |
 |---|---|
-| `work` | `statement`, a statement that is not a declared read, or a batch, `declaredRead`, `transaction`, a transaction function, and `pinned`, what runs on a lease, in a transaction begun by hand or on a single connection. |
+| `work` | `statement`, a statement that is not a declared read, or a batch whose statements [cannot commit by themselves](../Clients/server-groups.md#what-is-sent-again), `declaredRead`, `transaction`, a transaction function, and `pinned`, what runs on a lease, in a transaction begun by hand or on a single connection. |
 | `end` | `notWritten`, `notRun`, when a SessionEnded or SessionTerminated failed it, `answered`, with an error, and `lost`. |
 | `class` | For `answered`, the error's [class](requests.md#error-classes), or `unknown` for a byte the client does not know. |
 | `outcome` | For `answered`, `0`, `1`, or `null` when the error does not say it. |
@@ -463,6 +463,7 @@ An answer that is a list of lists is one answer for each time the statement arri
 
 A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. The others are:
 
+- `batch`: the statements listed, which the application gives the pool as one batch, by the client's own method for it. The client puts its `BEGIN` and its `COMMIT` around them, and `received` holds those two as well. A server plays its answers one after another, so behind a `(close)` it neither answers nor counts what the client sent with the statement before.
 - `function`: a function the application gives the pool, for the server that takes writes, which executes the statements listed on the connection it is given. An object among them is a statement on another pool, made with its `url` for that statement, whose failure the function lets through.
 - `lease`: a connection the application takes from the pool, on which it executes the statements listed before it gives the connection back.
 - `transactionOutcome`: the application asks what became of the transaction whose outcome the last step left unknown, by the client's own method and with an age of `ageMs`.
@@ -473,7 +474,7 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 
 | Member | Meaning |
 |---|---|
-| `outcome` | `success`, `unknown`, the error for a transaction whose outcome is unknown, `connection`, the failure of the connection, `cancelled`, `refused`, the client's own refusal of an argument, `<Class>/<CODE>`, the server's error, or a code of the client's [errors](../Clients/server-groups.md#errors). |
+| `outcome` | `success`, `unknown`, the error for a transaction whose outcome is unknown, `connection`, the failure of the connection, `cancelled`, `refused`, the client's own refusal of an argument, `<Class>/<CODE>`, the server's error, or a code of the client's [errors](../Clients/server-groups.md#errors). `failed` is any error, where clients report the same end in different ways, as they do for a batch. |
 | `runs` | How often the function's work ran, a transaction function's too. |
 | `rows` | How many rows the application was handed. |
 | `position` | The pool's position, as text. |
