@@ -244,7 +244,7 @@ Any statement may set the flag, and it changes no answer but an Error. A request
 | Byte | Class | Meaning |
 |---|---|---|
 | `0` | `User` | The request is wrong: invalid statement, constraint violation, missing privilege. Not retryable unchanged. |
-| `1` | `Transient` | Temporary contention or backpressure. Back off and retry. |
+| `1` | `Transient` | Temporary contention or backpressure. Nothing the request asked for was committed. Back off and retry. |
 | `2` | `Conflict` | A write conflict between transactions. Retry the whole transaction. |
 | `3` | `Cancellation` | The statement was cancelled — by the client, a timeout, an operator, shutdown, or a drop or close of its database — or the session was terminated. |
 | `4` | `Validation` | A schema or constraint validation failure. |

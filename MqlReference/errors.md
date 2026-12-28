@@ -1160,7 +1160,7 @@ To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
 
 ## Transient
 
-A `Transient` error means the engine was busy or changing when the statement ran, such as a lock held too long or a schema change in flight. Wait a moment and run the statement again, or the whole transaction when it ran in one.
+A `Transient` error means the engine was busy or changing when the statement ran, such as a lock held too long or a schema change in flight. Nothing the statement asked for was committed. Wait a moment and run the statement again, or the whole transaction when it ran in one.
 
 ### `AUDIT_UNAVAILABLE`
 
