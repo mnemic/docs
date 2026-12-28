@@ -720,6 +720,22 @@ Returns:
 
 Three checks guard an `UPDATE` or a `REPLACE`, after its `WHERE`: `EXPECTED REVISION` first, then at most one of `SKIP IF UNCHANGED` and `FORCE WRITE`. `SEAL` and `UNSEAL` take `EXPECTED REVISION` too. `UPDATE PREVIOUS` inside `CANCEL VERSION` takes none, and each there is a `SYNTAX_ERROR`.
 
+### Rows that change meanwhile
+
+A write finds its documents first and then changes them one after the other. Another session can change one in between:
+
+- **Outside a transaction, the write looks at that document again.** It changes only a document its `WHERE` still matches, by the values the document has now. One that has stopped matching stays as the other session left it, and is neither counted nor returned. This holds for `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION`, and for the statements of a trigger.
+- **A document that has come to match in the meantime is not looked for**, so run the statement again to reach it.
+- **In a transaction the document is a conflict**, and the write fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- **What the statement changes itself**, by a removal action or a trigger, takes no document out of it.
+- **On a temporal collection** the version that is current by then is looked at, or the one valid at the instant the statement names.
+
+This `DELETE` therefore never removes an order that another session marks as paid while the statement runs:
+
+```sql
+DELETE FROM [Shop].[Orders] WHERE [Status] = 1 AND [PlacedAt] < '2020-01-01T00:00:00Z';
+```
+
 ### EXPECTED REVISION
 
 `EXPECTED REVISION` writes the document only while its revision is the one you read, so two writers cannot overwrite each other unseen:
