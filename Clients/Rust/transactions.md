@@ -186,7 +186,9 @@ reserved one keyboard: true
 - The client ends a failed attempt with `ROLLBACK` only while the session holds the transaction, as the answer it read last reports ([session state](../../Protocol/requests.md#session-state)). A refused `COMMIT` already ended the transaction, and a session that ended rolled it back.
 - `ROLLBACK_CLEANUP_FAILED` from any statement of the attempt stops it, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
 - Dropping the future of `transaction` stops it, and rolls back the transaction it was in.
-- On a connection, every statement other tasks send on it meanwhile belongs to the transaction. `mnemic::blocking::Connection::transaction` takes a closure that returns its result directly.
+- On a connection, every statement other tasks send on it meanwhile belongs to the transaction.
+- The closure may borrow what its caller holds, also in a task that `tokio::spawn` runs, as a web server's handlers are. Each run begins with the values the closure was given. It cannot change a variable of its caller, so return what the program needs to know.
+- `mnemic::blocking::Connection::transaction` takes a closure that returns its result directly, and that may change its caller's variables.
 - The closure may end the transaction itself, with a `COMMIT` or `ROLLBACK` statement. The client then sends no `COMMIT` of its own and never runs the closure again, whatever fails after it, and returns what the closure returned.
 
 ## A transaction step by step
