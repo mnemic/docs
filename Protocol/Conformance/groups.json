@@ -1,5 +1,5 @@
 {
-  "times": {"heartbeatMs": 200, "pongMs": 500, "checkMs": 1000, "signInMs": 3000, "checkGapMs": 20, "downFirstMs": 20, "downMostMs": 100, "refusedMs": 200, "selectMs": 2000, "settleMs": 1000},
+  "times": {"heartbeatMs": 200, "pongMs": 500, "checkMs": 1000, "signInMs": 3000, "checkGapMs": 20, "downFirstMs": 20, "downMostMs": 100, "refusedMs": 200, "selectMs": 2000, "settleMs": 3000},
   "answers": {
     "BEGIN": ["began"],
     "COMMIT": ["done, no transaction"],
@@ -29,6 +29,7 @@
     "Conflict/WRITE_CONFLICT, nothing in doubt": "210000008100000000000800526566757365642e020e57524954455f434f4e464c49435400",
     "User/INVALID_STATEMENT, nothing in doubt": "240000008100000000000800526566757365642e0011494e56414c49445f53544154454d454e5400",
     "User/INSUFFICIENT_PRIVILEGE, nothing in doubt": "290000008100000000000800526566757365642e0016494e53554646494349454e545f50524956494c45474500",
+    "Transient/STATEMENT_DRAINED, nothing in doubt": "240000008100000000000800526566757365642e011153544154454d454e545f445241494e454400",
     "Transient/BUSY": "160000008100000000000800526566757365642e010442555359",
     "User/INSUFFICIENT_PRIVILEGE": "280000008100000000000800526566757365642e0016494e53554646494349454e545f50524956494c454745",
     "User/AUTHENTICATION_FAILED": "270000008100000000000800526566757365642e001541555448454e5449434154494f4e5f4641494c4544"
@@ -430,7 +431,7 @@
         "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
       },
       "run": [
-        {"transaction": ["WORK"], "withinMs": 1500, "then": {"outcome": "unknown", "runs": 1}}
+        {"transaction": ["WORK"], "withinMs": 4500, "then": {"outcome": "unknown", "runs": 1}}
       ],
       "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT"], "b": []}}
     },
@@ -709,6 +710,60 @@
         {"query": "ROWS", "withinMs": 500, "then": {"outcome": "User/INSUFFICIENT_PRIVILEGE", "rows": 0}}
       ],
       "then": {"received": {"a": [], "b": []}}
+    },
+    {
+      "name": "a server whose places are taken for a moment",
+      "about": "It refuses two Connects for now. The write asks again, and nothing of it was sent before.",
+      "section": "choosing-a-server",
+      "url": "tcp://app:secret@{a},{b}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "refuses": {"session": ["Transient/BUSY", "Transient/BUSY", null]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": []}}
+    },
+    {
+      "name": "a stopping server ends a write",
+      "about": "It ended the write before anything was committed and says so, since the client asked for that. The write runs on the server that takes writes now.",
+      "section": "what-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"push": {"epoch": 7, "flags": []}}, {"change": {"b": {"epoch": 8, "flags": ["writes", "reads", "staleReads"]}}}, "Transient/STATEMENT_DRAINED, nothing in doubt", "SessionTerminated", "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "success"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["WORK"]}}
+    },
+    {
+      "name": "rows that come slowly",
+      "about": "The rows take longer than a Ping may, and the Pong waits behind them. Whatever arrives shows that the server is there, so the client keeps the connection.",
+      "section": "timers",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"ROWS": ["schema", "(deaf)", "row", {"waitMs": 250}, "row", {"waitMs": 250}, "row", {"waitMs": 250}, "row", {"waitMs": 250}, "row", {"waitMs": 250}, "row", {"waitMs": 250}, "end of rows"]}}
+      },
+      "run": [
+        {"query": "ROWS", "then": {"outcome": "success", "rows": 6}}
+      ],
+      "then": {"received": {"a": ["ROWS"]}}
+    },
+    {
+      "name": "an application that takes its rows slowly",
+      "about": "It takes the first row and then none for longer than a Ping may take. A client that reads nothing meanwhile sees no Pong, which says nothing about the server.",
+      "section": "timers",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"ROWS": ["schema", {"frame": "row", "times": 400000}, "end of rows"]}}
+      },
+      "run": [
+        {"query": "ROWS", "pauseMs": 1500, "then": {"outcome": "success", "rows": 400000}}
+      ],
+      "then": {"received": {"a": ["ROWS"]}}
     }
   ]
 }

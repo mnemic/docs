@@ -340,7 +340,7 @@ A letter stands for a server: `a` has the id `a` and the address `a.test:5150`. 
 | `given` | The addresses the application gave, in its order. |
 | `servers` | The servers every report of the trace lists, unless the report has its own. `b@x` is the server `b` at the address `x.test:5150`. An object holds the `server` and its `fingerprint`. |
 | `options` | The application's settings, where they are not the defaults: `direct`, `group`, `ownWrites`, `trustsFingerprints`, `true` when it trusts by fingerprint, and `watches`, `false` for a client without background work. |
-| `random` | The part of its step a `Down` server's check waits, a number from 0.5 to 1. The whole step when it is left out. |
+| `random` | The part of its step that a `Down` server's check waits, and a call before it asks a server again, a number from 0.5 to 1. The whole step when it is left out. |
 | `steps` | The steps, in order. |
 
 Each step has `at`, the milliseconds since the first step, one event, and `then`. The client first acts on every timer due up to `at`, each at its own time, and then on the event. `then` covers both:
@@ -369,7 +369,8 @@ Each step has `at`, the milliseconds since the first step, one event, and `then`
 | `watchEnded` | A watch ended while idle. |
 | `credentials` | The server refused the sign-in. |
 | `certificate` | The client does not trust the server's certificate. |
-| `connectRefused` | The server refused the `Connect` of `call` for [another reason](../Clients/server-groups.md#choosing-a-server) than the user. |
+| `connectRefused` | The server refused the `Connect` of `call` [for good](../Clients/server-groups.md#choosing-a-server), and not for its user. |
+| `connectBusy` | The server refused a `Connect` for now, with the class `Transient` or `ResourcePressure`: the one of `call`, or else the running check. |
 
 A `report` has the fields of the wire, those left out at these values:
 
@@ -403,7 +404,7 @@ A `report` has the fields of the wire, those left out at these values:
 | `changed` | Whether the application is told of a change. |
 | `pauseMs` | How long the `pause` of this step is. |
 
-An `error` is a code of the client's own [errors](../Clients/server-groups.md#errors), `opening`, `credentials`, `certificate` or `connectRefused` for a server's own failure, `after` for a refused position, or `closed` for a closed pool.
+An `error` is a code of the client's own [errors](../Clients/server-groups.md#errors), `opening`, `credentials`, `certificate`, `connectRefused` or `connectBusy` for a server's own failure, `after` for a refused position, or `closed` for a closed pool.
 
 A client passes when every trace matches after every step. One that always has background work passes over the traces with `watches` set to `false`, and one that never has plays only those.
 
@@ -442,6 +443,7 @@ An answer is a list. Each entry is the name of a frame, `done`, which is `done, 
 - `{"push": …}`: the server takes this report as its own and writes it as a ServerGroup on every connection that asked, on the one it answers too, before its next entry.
 - `{"change": {"b": …}}`: another server takes this report and pushes it.
 - `{"waitMs": 300}`: the server waits so many milliseconds before its next entry.
+- `{"frame": "row", "times": 1000}`: the server sends this frame so many times.
 
 An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A server answers each Ping and ResetSession by itself, and a CancelRequest changes nothing.
 
@@ -450,11 +452,11 @@ An answer that is a list of lists is one answer for each time the statement arri
 | `name`, `about`, `section` | As in `group-rules.json`. |
 | `url` | The URL the pool is made with. `{a}` stands for the address of server `a`, `127.0.0.1` and the port it listens on. |
 | `ownWrites` | `false` where the pool is made with own writes turned off. |
-| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. `leastAgeMs` is the least `AGE` a [question about a transaction](../Clients/server-groups.md#a-lost-commit) must give, 1 when left out. The id of a server is its letter. |
+| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. A list holds one for each `Connect` with a database, `null` for a Connect-Ok, the last for every later one. `leastAgeMs` is the least `AGE` a [question about a transaction](../Clients/server-groups.md#a-lost-commit) must give, 1 when left out. The id of a server is its letter. |
 | `run` | What the application does, one step after another. |
 | `then` | `received`: the statements each server received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. `declared`: for the same statements, the bounds each was sent with as a declared read, with `minPosition` `null` for none, or `null` for a statement that is no declared read. |
 
-A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. A `query` may have `read`, what the call itself asks for: `reads`, `stalenessMs` and `after`, a position as text. `during` makes a change so many milliseconds after the call began, while it runs. `cancelAfterMs` is when the caller cancels. `withinMs` bounds the call's time. The step's `then` holds what the call gave:
+A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. A `query` may have `read`, what the call itself asks for: `reads`, `stalenessMs` and `after`, a position as text. `during` makes a change so many milliseconds after the call began, while it runs. `cancelAfterMs` is when the caller cancels. With `pauseMs`, the application of a `query` takes its first row and then none for so many milliseconds. `withinMs` bounds the call's time. The step's `then` holds what the call gave:
 
 | Member | Meaning |
 |---|---|
@@ -465,5 +467,7 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
 
 A server answers `SHOW` only when it asks for the transaction its `BEGIN` named, with an `AGE` that is long enough and a `WAIT` of at most 5 s and of the settling time. It refuses any other with a `User` error, so the outcome stays unknown and the scenario fails.
+
+A server sends a frame named after `STATEMENT_DRAINED` only when the `Connect` asked for `StatementDrained`, and otherwise leaves it out.
 
 A server writes Connect-Ok with its report when the `Connect` asked for `ServerGroup`. No connection to any server is open once the pool is closed. A client passes when every scenario gives what it says.
