@@ -30,6 +30,8 @@ param    = "fingerprint=" fingerprint *( "," fingerprint ) / "set." name "=" val
 | `group` | The only server group the client accepts, a GUID of 32 hexadecimal digits in either case written `8-4-4-4-12`, never all zero. |
 | `set.` | On either scheme, up to 64 query parameters whose names begin with `set.` in lower case. Each gives a required [session parameter](#connectwithsessionparameters) the client sends at connect: its name is the percent-decoded text between `set.` and the first `=`, 1 to 127 ASCII letters, digits, `_` and `.`, and its value the percent-decoded text after that `=`, at most 4 096 bytes. A name the client's options give too must have the same value there, required there too ([session parameters at connect](../Clients/conventions.md#session-parameters-at-connect)). |
 
+The values of `reads`, `staleness`, `direct` and `group` are read as written, never percent-decoded.
+
 Percent-decoding reads `%` and two hexadecimal digits, in either case, as one byte and every other character, a `+` among them, as its own UTF-8, and the bytes it gives must be strict UTF-8 ([strict UTF-8](framing.md#strict-utf-8)). The decoded user name, password and database go into the `Connect` frame as they are, and each `set.` name and value into a `ConnectWithSessionParameters`. A raw `@` in the user information, `/` in the database or `%` anywhere is therefore written `%40`, `%2F` and `%25`, a `?` or `#` in any of them `%3F` and `%23`, and a `&` in a `set.` parameter `%26`.
 
 A client refuses these URLs before it opens any connection:

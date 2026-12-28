@@ -1063,6 +1063,640 @@
           "value": "1"
         }
       ]
+    },
+    {
+      "name": "several addresses",
+      "url": "tcps://app:secret@db1.example.com,db2.example.com:5151,[fd00::3]/shop?reads=read-only",
+      "scheme": "tcps",
+      "user": "app",
+      "password": "secret",
+      "host": "db1.example.com",
+      "port": 5150,
+      "database": "shop",
+      "serverLevel": false,
+      "fingerprint": null,
+      "addresses": [
+        {
+          "host": "db1.example.com",
+          "port": 5150
+        },
+        {
+          "host": "db2.example.com",
+          "port": 5151
+        },
+        {
+          "host": "fd00::3",
+          "port": 5150
+        }
+      ],
+      "reads": "read-only"
+    },
+    {
+      "name": "one host at two ports",
+      "url": "tcp://h:1,h:2/db",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 1,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "addresses": [
+        {
+          "host": "h",
+          "port": 1
+        },
+        {
+          "host": "h",
+          "port": 2
+        }
+      ]
+    },
+    {
+      "name": "several addresses without a database",
+      "url": "tcp://a,b",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "a",
+      "port": 5150,
+      "database": "",
+      "serverLevel": true,
+      "fingerprint": null,
+      "addresses": [
+        {
+          "host": "a",
+          "port": 5150
+        },
+        {
+          "host": "b",
+          "port": 5150
+        }
+      ]
+    },
+    {
+      "name": "commas in the user information before several addresses",
+      "url": "tcp://a,b:c,d@h,i/db",
+      "scheme": "tcp",
+      "user": "a,b",
+      "password": "c,d",
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "addresses": [
+        {
+          "host": "h",
+          "port": 5150
+        },
+        {
+          "host": "i",
+          "port": 5150
+        }
+      ]
+    },
+    {
+      "name": "a comma in the database",
+      "url": "tcp://h/a,b",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "a,b",
+      "serverLevel": false,
+      "fingerprint": null
+    },
+    {
+      "name": "sixty-four addresses",
+      "url": "tcp://s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29,s30,s31,s32,s33,s34,s35,s36,s37,s38,s39,s40,s41,s42,s43,s44,s45,s46,s47,s48,s49,s50,s51,s52,s53,s54,s55,s56,s57,s58,s59,s60,s61,s62,s63,s64/db",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "s1",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "addresses": [
+        {
+          "host": "s1",
+          "port": 5150
+        },
+        {
+          "host": "s2",
+          "port": 5150
+        },
+        {
+          "host": "s3",
+          "port": 5150
+        },
+        {
+          "host": "s4",
+          "port": 5150
+        },
+        {
+          "host": "s5",
+          "port": 5150
+        },
+        {
+          "host": "s6",
+          "port": 5150
+        },
+        {
+          "host": "s7",
+          "port": 5150
+        },
+        {
+          "host": "s8",
+          "port": 5150
+        },
+        {
+          "host": "s9",
+          "port": 5150
+        },
+        {
+          "host": "s10",
+          "port": 5150
+        },
+        {
+          "host": "s11",
+          "port": 5150
+        },
+        {
+          "host": "s12",
+          "port": 5150
+        },
+        {
+          "host": "s13",
+          "port": 5150
+        },
+        {
+          "host": "s14",
+          "port": 5150
+        },
+        {
+          "host": "s15",
+          "port": 5150
+        },
+        {
+          "host": "s16",
+          "port": 5150
+        },
+        {
+          "host": "s17",
+          "port": 5150
+        },
+        {
+          "host": "s18",
+          "port": 5150
+        },
+        {
+          "host": "s19",
+          "port": 5150
+        },
+        {
+          "host": "s20",
+          "port": 5150
+        },
+        {
+          "host": "s21",
+          "port": 5150
+        },
+        {
+          "host": "s22",
+          "port": 5150
+        },
+        {
+          "host": "s23",
+          "port": 5150
+        },
+        {
+          "host": "s24",
+          "port": 5150
+        },
+        {
+          "host": "s25",
+          "port": 5150
+        },
+        {
+          "host": "s26",
+          "port": 5150
+        },
+        {
+          "host": "s27",
+          "port": 5150
+        },
+        {
+          "host": "s28",
+          "port": 5150
+        },
+        {
+          "host": "s29",
+          "port": 5150
+        },
+        {
+          "host": "s30",
+          "port": 5150
+        },
+        {
+          "host": "s31",
+          "port": 5150
+        },
+        {
+          "host": "s32",
+          "port": 5150
+        },
+        {
+          "host": "s33",
+          "port": 5150
+        },
+        {
+          "host": "s34",
+          "port": 5150
+        },
+        {
+          "host": "s35",
+          "port": 5150
+        },
+        {
+          "host": "s36",
+          "port": 5150
+        },
+        {
+          "host": "s37",
+          "port": 5150
+        },
+        {
+          "host": "s38",
+          "port": 5150
+        },
+        {
+          "host": "s39",
+          "port": 5150
+        },
+        {
+          "host": "s40",
+          "port": 5150
+        },
+        {
+          "host": "s41",
+          "port": 5150
+        },
+        {
+          "host": "s42",
+          "port": 5150
+        },
+        {
+          "host": "s43",
+          "port": 5150
+        },
+        {
+          "host": "s44",
+          "port": 5150
+        },
+        {
+          "host": "s45",
+          "port": 5150
+        },
+        {
+          "host": "s46",
+          "port": 5150
+        },
+        {
+          "host": "s47",
+          "port": 5150
+        },
+        {
+          "host": "s48",
+          "port": 5150
+        },
+        {
+          "host": "s49",
+          "port": 5150
+        },
+        {
+          "host": "s50",
+          "port": 5150
+        },
+        {
+          "host": "s51",
+          "port": 5150
+        },
+        {
+          "host": "s52",
+          "port": 5150
+        },
+        {
+          "host": "s53",
+          "port": 5150
+        },
+        {
+          "host": "s54",
+          "port": 5150
+        },
+        {
+          "host": "s55",
+          "port": 5150
+        },
+        {
+          "host": "s56",
+          "port": 5150
+        },
+        {
+          "host": "s57",
+          "port": 5150
+        },
+        {
+          "host": "s58",
+          "port": 5150
+        },
+        {
+          "host": "s59",
+          "port": 5150
+        },
+        {
+          "host": "s60",
+          "port": 5150
+        },
+        {
+          "host": "s61",
+          "port": 5150
+        },
+        {
+          "host": "s62",
+          "port": 5150
+        },
+        {
+          "host": "s63",
+          "port": 5150
+        },
+        {
+          "host": "s64",
+          "port": 5150
+        }
+      ]
+    },
+    {
+      "name": "reads from the server that takes writes",
+      "url": "tcp://h/db?reads=writable",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "reads": "writable"
+    },
+    {
+      "name": "reads that prefer the server that takes writes",
+      "url": "tcp://h/db?reads=prefer-writable",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "reads": "prefer-writable"
+    },
+    {
+      "name": "reads that prefer a server that only reads",
+      "url": "tcp://h/db?reads=prefer-read-only",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "reads": "prefer-read-only"
+    },
+    {
+      "name": "reads from the nearest server",
+      "url": "tcp://h/db?reads=nearest",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "reads": "nearest"
+    },
+    {
+      "name": "the least staleness",
+      "url": "tcp://h/db?staleness=1ms",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "stalenessMs": 1
+    },
+    {
+      "name": "a staleness in seconds with leading zeros",
+      "url": "tcp://h/db?staleness=000000005s",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "stalenessMs": 5000
+    },
+    {
+      "name": "a staleness in minutes",
+      "url": "tcp://h/db?staleness=60m",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "stalenessMs": 3600000
+    },
+    {
+      "name": "the greatest staleness",
+      "url": "tcp://h/db?staleness=1h",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "stalenessMs": 3600000
+    },
+    {
+      "name": "a client that stays on its address",
+      "url": "tcp://h/db?direct=true",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "direct": true
+    },
+    {
+      "name": "several addresses and a client that follows the group",
+      "url": "tcp://a,b/db?direct=false",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "a",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "addresses": [
+        {
+          "host": "a",
+          "port": 5150
+        },
+        {
+          "host": "b",
+          "port": 5150
+        }
+      ],
+      "direct": false
+    },
+    {
+      "name": "a group in upper case",
+      "url": "tcp://h/db?group=0193F2A1-7B5C-7D11-8E2A-91B7C4D05F13",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "h",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "group": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13"
+    },
+    {
+      "name": "every parameter of several servers beside a session parameter",
+      "url": "tcp://a,b/db?group=0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13&staleness=500ms&set.app.region=eu&direct=false&reads=nearest",
+      "scheme": "tcp",
+      "user": null,
+      "password": null,
+      "host": "a",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": null,
+      "addresses": [
+        {
+          "host": "a",
+          "port": 5150
+        },
+        {
+          "host": "b",
+          "port": 5150
+        }
+      ],
+      "reads": "nearest",
+      "stalenessMs": 500,
+      "direct": false,
+      "group": "0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+      "sessionParameters": [
+        {
+          "name": "app.region",
+          "value": "eu"
+        }
+      ]
+    },
+    {
+      "name": "one fingerprint for several addresses",
+      "url": "tcps://a,b/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "a",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "addresses": [
+        {
+          "host": "a",
+          "port": 5150
+        },
+        {
+          "host": "b",
+          "port": 5150
+        }
+      ]
+    },
+    {
+      "name": "several fingerprints in several forms",
+      "url": "tcps://a,b/db?fingerprint=5c8ff8eb:c0fda8176e71306ccd79810780031f5d787bcea74c5b4549ab9bc3b6,00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "a",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "addresses": [
+        {
+          "host": "a",
+          "port": 5150
+        },
+        {
+          "host": "b",
+          "port": 5150
+        }
+      ],
+      "fingerprints": [
+        "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+        "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF"
+      ]
+    },
+    {
+      "name": "several fingerprints whose comma is percent-encoded",
+      "url": "tcps://a,b/db?fingerprint=00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF%2C5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
+      "scheme": "tcps",
+      "user": null,
+      "password": null,
+      "host": "a",
+      "port": 5150,
+      "database": "db",
+      "serverLevel": false,
+      "fingerprint": "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF",
+      "addresses": [
+        {
+          "host": "a",
+          "port": 5150
+        },
+        {
+          "host": "b",
+          "port": 5150
+        }
+      ],
+      "fingerprints": [
+        "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF",
+        "5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6"
+      ]
     }
   ],
   "refused": [
@@ -1540,6 +2174,236 @@
       "name": "a session parameter beside a fingerprint on a tcp URL",
       "url": "tcp://h/db?set.slow_query_threshold=500ms&fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6",
       "rule": "tls"
+    },
+    {
+      "name": "one address twice",
+      "url": "tcp://h,h/db",
+      "rule": "address"
+    },
+    {
+      "name": "one address twice, once in upper case and with its port",
+      "url": "tcp://db.example.com,DB.example.com:5150/db",
+      "rule": "address"
+    },
+    {
+      "name": "one IPv6 address in two forms",
+      "url": "tcp://[::1],[0:0:0:0:0:0:0:1]/db",
+      "rule": "address"
+    },
+    {
+      "name": "sixty-five addresses",
+      "url": "tcp://s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29,s30,s31,s32,s33,s34,s35,s36,s37,s38,s39,s40,s41,s42,s43,s44,s45,s46,s47,s48,s49,s50,s51,s52,s53,s54,s55,s56,s57,s58,s59,s60,s61,s62,s63,s64,s65/db",
+      "rule": "address"
+    },
+    {
+      "name": "an empty address between two",
+      "url": "tcp://a,,b/db",
+      "rule": "host"
+    },
+    {
+      "name": "a comma before the first address",
+      "url": "tcp://,a/db",
+      "rule": "host"
+    },
+    {
+      "name": "a comma behind the last address",
+      "url": "tcp://a,/db",
+      "rule": "host"
+    },
+    {
+      "name": "a second address with a port of zero",
+      "url": "tcp://a,b:0/db",
+      "rule": "port"
+    },
+    {
+      "name": "a second address without its bracket",
+      "url": "tcp://a,[::1/db",
+      "rule": "ipv6"
+    },
+    {
+      "name": "user information before each address",
+      "url": "tcp://app@a,app@b/db",
+      "rule": "at"
+    },
+    {
+      "name": "an unknown reads",
+      "url": "tcp://h/db?reads=any",
+      "rule": "reads"
+    },
+    {
+      "name": "a reads in upper case",
+      "url": "tcp://h/db?reads=Nearest",
+      "rule": "reads"
+    },
+    {
+      "name": "a reads that is percent-encoded",
+      "url": "tcp://h/db?reads=read%2Donly",
+      "rule": "reads"
+    },
+    {
+      "name": "an empty reads",
+      "url": "tcp://h/db?reads=",
+      "rule": "reads"
+    },
+    {
+      "name": "a reads without a value",
+      "url": "tcp://h/db?reads",
+      "rule": "reads"
+    },
+    {
+      "name": "a reads given twice",
+      "url": "tcp://h/db?reads=nearest&reads=nearest",
+      "rule": "duplicate"
+    },
+    {
+      "name": "a reads parameter named in upper case",
+      "url": "tcp://h/db?READS=nearest",
+      "rule": "query"
+    },
+    {
+      "name": "a staleness of zero",
+      "url": "tcp://h/db?staleness=0s",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness over an hour",
+      "url": "tcp://h/db?staleness=3601s",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness without a unit",
+      "url": "tcp://h/db?staleness=5",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness without a number",
+      "url": "tcp://h/db?staleness=ms",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness in days",
+      "url": "tcp://h/db?staleness=1d",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness whose unit is in upper case",
+      "url": "tcp://h/db?staleness=5S",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness with a fraction",
+      "url": "tcp://h/db?staleness=1.5s",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness with a sign",
+      "url": "tcp://h/db?staleness=+5s",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness of ten digits",
+      "url": "tcp://h/db?staleness=0000000005s",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness in digits that are not ASCII",
+      "url": "tcp://h/db?staleness=٥s",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness that is percent-encoded",
+      "url": "tcp://h/db?staleness=%35s",
+      "rule": "staleness"
+    },
+    {
+      "name": "a staleness given twice",
+      "url": "tcp://h/db?staleness=5s&staleness=5s",
+      "rule": "duplicate"
+    },
+    {
+      "name": "a direct that is a number",
+      "url": "tcp://h/db?direct=1",
+      "rule": "direct"
+    },
+    {
+      "name": "a direct in upper case",
+      "url": "tcp://h/db?direct=TRUE",
+      "rule": "direct"
+    },
+    {
+      "name": "a direct without a value",
+      "url": "tcp://h/db?direct",
+      "rule": "direct"
+    },
+    {
+      "name": "a client that stays on one of several addresses",
+      "url": "tcp://a,b/db?direct=true",
+      "rule": "direct"
+    },
+    {
+      "name": "a direct given twice",
+      "url": "tcp://h/db?direct=true&direct=true",
+      "rule": "duplicate"
+    },
+    {
+      "name": "a group of zeros",
+      "url": "tcp://h/db?group=00000000-0000-0000-0000-000000000000",
+      "rule": "group"
+    },
+    {
+      "name": "a group without hyphens",
+      "url": "tcp://h/db?group=0193f2a17b5c7d118e2a91b7c4d05f13",
+      "rule": "group"
+    },
+    {
+      "name": "a group in braces",
+      "url": "tcp://h/db?group={0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13}",
+      "rule": "group"
+    },
+    {
+      "name": "a group with a sign for a digit",
+      "url": "tcp://h/db?group=+193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+      "rule": "group"
+    },
+    {
+      "name": "a group with 0x for two digits",
+      "url": "tcp://h/db?group=0x93f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+      "rule": "group"
+    },
+    {
+      "name": "an empty group",
+      "url": "tcp://h/db?group=",
+      "rule": "group"
+    },
+    {
+      "name": "a group given twice",
+      "url": "tcp://h/db?group=0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13&group=0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13",
+      "rule": "duplicate"
+    },
+    {
+      "name": "two fingerprints for one address",
+      "url": "tcps://h/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6,00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "one fingerprint twice in two forms",
+      "url": "tcps://a,b/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6,5c8ff8ebc0fda8176e71306ccd79810780031f5d787bcea74c5b4549ab9bc3b6",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "a comma behind the last fingerprint",
+      "url": "tcps://a,b/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6,",
+      "rule": "fingerprint"
+    },
+    {
+      "name": "several fingerprints on a tcp URL",
+      "url": "tcp://a,b/db?fingerprint=5C8FF8EBC0FDA8176E71306CCD79810780031F5D787BCEA74C5B4549AB9BC3B6,00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF",
+      "rule": "tls"
+    },
+    {
+      "name": "sixty-five fingerprints",
+      "url": "tcps://a,b/db?fingerprint=0000000000000000000000000000000000000000000000000000000000000001,0000000000000000000000000000000000000000000000000000000000000002,0000000000000000000000000000000000000000000000000000000000000003,0000000000000000000000000000000000000000000000000000000000000004,0000000000000000000000000000000000000000000000000000000000000005,0000000000000000000000000000000000000000000000000000000000000006,0000000000000000000000000000000000000000000000000000000000000007,0000000000000000000000000000000000000000000000000000000000000008,0000000000000000000000000000000000000000000000000000000000000009,000000000000000000000000000000000000000000000000000000000000000A,000000000000000000000000000000000000000000000000000000000000000B,000000000000000000000000000000000000000000000000000000000000000C,000000000000000000000000000000000000000000000000000000000000000D,000000000000000000000000000000000000000000000000000000000000000E,000000000000000000000000000000000000000000000000000000000000000F,0000000000000000000000000000000000000000000000000000000000000010,0000000000000000000000000000000000000000000000000000000000000011,0000000000000000000000000000000000000000000000000000000000000012,0000000000000000000000000000000000000000000000000000000000000013,0000000000000000000000000000000000000000000000000000000000000014,0000000000000000000000000000000000000000000000000000000000000015,0000000000000000000000000000000000000000000000000000000000000016,0000000000000000000000000000000000000000000000000000000000000017,0000000000000000000000000000000000000000000000000000000000000018,0000000000000000000000000000000000000000000000000000000000000019,000000000000000000000000000000000000000000000000000000000000001A,000000000000000000000000000000000000000000000000000000000000001B,000000000000000000000000000000000000000000000000000000000000001C,000000000000000000000000000000000000000000000000000000000000001D,000000000000000000000000000000000000000000000000000000000000001E,000000000000000000000000000000000000000000000000000000000000001F,0000000000000000000000000000000000000000000000000000000000000020,0000000000000000000000000000000000000000000000000000000000000021,0000000000000000000000000000000000000000000000000000000000000022,0000000000000000000000000000000000000000000000000000000000000023,0000000000000000000000000000000000000000000000000000000000000024,0000000000000000000000000000000000000000000000000000000000000025,0000000000000000000000000000000000000000000000000000000000000026,0000000000000000000000000000000000000000000000000000000000000027,0000000000000000000000000000000000000000000000000000000000000028,0000000000000000000000000000000000000000000000000000000000000029,000000000000000000000000000000000000000000000000000000000000002A,000000000000000000000000000000000000000000000000000000000000002B,000000000000000000000000000000000000000000000000000000000000002C,000000000000000000000000000000000000000000000000000000000000002D,000000000000000000000000000000000000000000000000000000000000002E,000000000000000000000000000000000000000000000000000000000000002F,0000000000000000000000000000000000000000000000000000000000000030,0000000000000000000000000000000000000000000000000000000000000031,0000000000000000000000000000000000000000000000000000000000000032,0000000000000000000000000000000000000000000000000000000000000033,0000000000000000000000000000000000000000000000000000000000000034,0000000000000000000000000000000000000000000000000000000000000035,0000000000000000000000000000000000000000000000000000000000000036,0000000000000000000000000000000000000000000000000000000000000037,0000000000000000000000000000000000000000000000000000000000000038,0000000000000000000000000000000000000000000000000000000000000039,000000000000000000000000000000000000000000000000000000000000003A,000000000000000000000000000000000000000000000000000000000000003B,000000000000000000000000000000000000000000000000000000000000003C,000000000000000000000000000000000000000000000000000000000000003D,000000000000000000000000000000000000000000000000000000000000003E,000000000000000000000000000000000000000000000000000000000000003F,0000000000000000000000000000000000000000000000000000000000000040,0000000000000000000000000000000000000000000000000000000000000041",
+      "rule": "fingerprint"
     }
   ]
 }
