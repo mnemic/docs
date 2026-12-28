@@ -249,14 +249,17 @@ Statement cancelled by user 'sa'.
 CANCEL INDEX BUILD '<build id>'
 ```
 
-```sql
-CANCEL INDEX BUILD '6f1c2a90-3b7d-4e1a-9c55-0a7d2e4b8f31';
-```
-
 The id is the `BuildId` that [`[Mnemic].[IndexBuilds]`](system-collections.md) shows while the build scans, or that `[Mnemic].[StagedIndexBuilds]` shows for a build a plugin runs in steps ([staged builds](indexes.md#staged-builds)). The statement that runs the build fails with [`CANCELLED`](errors.md#cancelled), and so does every statement waiting for a staged build:
 
 ```text
 The online build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) was ended by CANCEL INDEX BUILD; nothing of the index was kept.
+```
+
+An id that no build in progress has, such as that of a build that has ended, is refused:
+
+```sql
+-- fails with INDEX_BUILD_NOT_FOUND
+CANCEL INDEX BUILD '6f1c2a90-3b7d-4e1a-9c55-0a7d2e4b8f31';
 ```
 
 ### Rules

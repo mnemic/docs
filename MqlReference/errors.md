@@ -581,12 +581,6 @@ A plugin runs an online index build of the collection in steps, and the build is
 
 A build of a plugin's own index keeps only the collection itself. While a statement builds such an index in one piece, another statement for the same index fails with this error, and its message begins `A statement is building index`. While it runs in steps, `DROP COLLECTION`, a refresh or change that would replace the materialized view it reads, and a statement that defines the same index in another way fail with this error, and other changes of the definition go on. `COMMIT MIGRATION` fails with it too when such a build began after the statement of the migration that drops or replaces the collection. The migration is rolled back: run it again once the build has ended.
 
-```sql
--- fails with INDEX_BUILD_IN_PROGRESS while a staged build of [App].[Items] runs
-BEGIN MIGRATION 52;
-ALTER COLLECTION [App].[Items] ADD FIELD [Extra] STRING;
-```
-
 To fix it, run the statement again once the build has ended, or end the build first with [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build). Not retryable while the build runs. SQLSTATE `55006`.
 
 A message that begins `The record of a staged build of index` names a build the database could not continue when it opened, which never ends on its own. Clear its [`Defective`](system-collections.md#mnemicindexbuildstates) record with the `CANCEL INDEX BUILD` the message gives, then run the statement again.
