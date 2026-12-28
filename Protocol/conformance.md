@@ -435,28 +435,31 @@ The file holds scenarios of up to three scripted servers on loopback, played to 
 | `frames` | Whole frames in hexadecimal, by name. A frame whose opcode, its fifth byte, is `0x80` or more carries the request's identifier in the four bytes behind it, zero here. |
 | `scenarios` | The scenarios. |
 
-An answer is a list. Each entry is the name of a frame, `done`, which is `done, in the transaction` between `BEGIN` and `COMMIT` and `done, no transaction` elsewhere, `(close)`, which ends the connection, or an object:
+An answer is a list. Each entry is the name of a frame, `done`, which is `done, in the transaction` between `BEGIN` and `COMMIT` and `done, no transaction` elsewhere, `(close)`, which ends the connection, `(deaf)`, after which the connection answers no Ping, or an object:
 
 - `{"push": …}`: the server takes this report as its own and writes it as a ServerGroup on every connection that asked, on the one it answers too, before its next entry.
 - `{"change": {"b": …}}`: another server takes this report and pushes it.
+- `{"waitMs": 300}`: the server waits so many milliseconds before its next entry.
 
-An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A server answers each Ping and ResetSession by itself.
+An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A server answers each Ping and ResetSession by itself, and a CancelRequest changes nothing.
 
 | Member of a scenario | Meaning |
 |---|---|
 | `name`, `about`, `section` | As in `group-rules.json`. |
 | `url` | The URL the pool is made with. `{a}` stands for the address of server `a`, `127.0.0.1` and the port it listens on. |
-| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. The id of a server is its letter. |
+| `ownWrites` | `false` where the pool is made with own writes turned off. |
+| `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. The id of a server is its letter. |
 | `run` | What the application does, one step after another. |
-| `then` | `received`: the statements each server received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. |
+| `then` | `received`: the statements each server received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. `declared`: for the same statements, the bounds each was sent with as a declared read, with `minPosition` `null` for none, or `null` for a statement that is no declared read. |
 
-A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. `during` makes a change so many milliseconds after the call began, while it runs. `withinMs` bounds the call's time. The step's `then` holds what the call gave:
+A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. A `query` may have `read`, what the call itself asks for: `reads`, `stalenessMs` and `after`, a position as text. `during` makes a change so many milliseconds after the call began, while it runs. `cancelAfterMs` is when the caller cancels. `withinMs` bounds the call's time. The step's `then` holds what the call gave:
 
 | Member | Meaning |
 |---|---|
-| `outcome` | `success`, `unknown`, the error for a transaction whose outcome is unknown, `connection`, the failure of the connection, `<Class>/<CODE>`, the server's error, or a code of the client's [errors](../Clients/server-groups.md#errors). |
+| `outcome` | `success`, `unknown`, the error for a transaction whose outcome is unknown, `connection`, the failure of the connection, `cancelled`, `refused`, the client's own refusal of an argument, `<Class>/<CODE>`, the server's error, or a code of the client's [errors](../Clients/server-groups.md#errors). |
 | `runs` | How often the transaction function's work ran. |
 | `rows` | How many rows the application was handed. |
+| `position` | The pool's position, as text. |
 | `writable` | The server that takes writes in the client's own view, which the player waits for up to a second. |
 
-A server writes Connect-Ok with its report when the `Connect` asked for `ServerGroup`. A client passes when every scenario gives what it says.
+A server writes Connect-Ok with its report when the `Connect` asked for `ServerGroup`. No connection to any server is open once the pool is closed. A client passes when every scenario gives what it says.
