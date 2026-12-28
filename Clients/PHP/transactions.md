@@ -88,7 +88,7 @@ Two transactions that write the same data at once cannot both commit: the second
 |---|---|
 | A `ConflictException`, `TransientException` or `ResourcePressureException` | Waits a short random time and runs the function again, up to 5 attempts, then throws the last failure. |
 | The connection's end before the `COMMIT` was written | On a pool, runs the function again on a new lease, within the same attempts. On a connection, throws the failure. |
-| A `COMMIT` written and never answered | Throws a `ConnectionLostException`. The `COMMIT` may have committed, so nothing runs again. |
+| A `COMMIT` written and never answered | Throws a `ConnectionLostException`. The `COMMIT` may have committed, so nothing runs again. A pool of several servers [asks what became of it](several-servers.md#when-the-outcome-is-unknown) first. |
 | A `ROLLBACK` that was written and failed | Closes the connection and throws a `RollbackFailedException`. |
 | Any other failure, such as your function's own exception | Throws it at once. |
 
