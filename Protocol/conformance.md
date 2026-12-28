@@ -341,7 +341,7 @@ A letter stands for a server: `a` has the id `a` and the address `a.test:5150`. 
 | `given` | The addresses the application gave, in its order. |
 | `servers` | The servers every report of the trace lists, unless the report has its own. `b@x` is the server `b` at the address `x.test:5150`. An object holds the `server` and its `fingerprint`. |
 | `options` | The application's settings, where they are not the defaults: `direct`, `group`, `ownWrites`, `trustsFingerprints`, `true` when it trusts by fingerprint, and `watches`, `false` for a client without background work. |
-| `random` | The part of its step that a `Down` server's check waits, and a call before it asks a server again, a number from 0.5 to 1. The whole step when it is left out. |
+| `random` | The part of its step that a `Down` server's check waits, and a call before it asks a server again that refused its `Connect` for now, a number from 0.5 to 1. The whole step when it is left out. |
 | `steps` | The steps, in order. |
 
 Each step has `at`, the milliseconds since the first step, one event, and `then`. The client first acts on every timer due up to `at`, each at its own time, and then on the event. `then` covers both:
@@ -355,9 +355,9 @@ Each step has `at`, the milliseconds since the first step, one event, and `then`
 | `answer` | A statement was answered on a connection to `from`, which counts as its [last answer](../Clients/server-groups.md#pools-and-watches) for a client without watches. |
 | `pong` | The watch of `from` measured a round trip of `roundTripMs`. |
 | `inUse` | The number of connections in use from now on, for each server named. |
-| `choose` | The call numbered `call` asks for a server: a write without `reads`, and a declared read with `reads` and, unless it is current, `stalenessMs`. `after` is a position as text, `database` the call's database, `shop` when left out, and `failedOn` the servers the call already failed on. `goesOnFrom` is the number of the call's attempt before, of which nothing was written, whose time to choose a server it shares. `draw` holds the two numbers it [draws](../Clients/server-groups.md#choosing-a-server), 0 and 0 when left out. |
+| `choose` | The call numbered `call` asks for a server: a write without `reads`, and a declared read with `reads` and, unless it is current, `stalenessMs`. `after` is a position as text, `database` the call's database, `shop` when left out, and `failedOn` the servers the call already failed on. `goesOnFrom` is the number of the call's attempt before, which an `ended` told of, and in place of `failedOn` everything that follows from that attempt and those before it holds for this one: its time, its pause and the servers it failed on. `draw` holds the two numbers it [draws](../Clients/server-groups.md#choosing-a-server), 0 and 0 when left out. |
 | `left` | The call numbered `call` has its connection, or its caller gave up. |
-| `pause` | Work is sent again after its attempt numbered `attempt`. `failedOn` and `reads` are those of the next attempt, and `unit` is the number drawn from 0 up to 1. |
+| `ended` | The attempt of `call`, which had its connection, ended on its server, and [what is sent again](#what-is-sent-again) says that its work is, by `next`: `changed`, `again` or `uncounted`. `unit` is the number drawn from 0 up to 1 for the pause, and `attempts` the number of attempts the application allows, 5 when left out. |
 | `position` | An answer from `database` carried `value` and, when `true`, `current`, to a statement sent at `sentAt`, now when left out. Or `lost` is `true`: the client learned that the answer to a write was lost. |
 | `close` | The application closes the pool. What follows changes nothing. |
 | `wait` | Nothing but time passed. |
@@ -405,9 +405,9 @@ A `report` has the fields of the wire, those left out at these values:
 | `trusts` | The fingerprint of the list the client trusts for each server named, or `null`. |
 | `roundTrips` | The average round trip of each server named, or `null`. |
 | `changed` | Whether the application is told of a change. |
-| `pauseMs` | How long the `pause` of this step is. |
+| `pauseMs` | How long the pause after the attempt that `ended` at this step is, in whole milliseconds, rounded down, or `null` when nothing is sent again and the call fails with what ended that attempt. After `again`, the next `choose` comes when the pause is over. After the others it comes at once, and the rules [hold the pause](../Clients/server-groups.md#how-often-it-is-sent-again) for the servers the call failed on. |
 
-An `error` is a code of the client's own [errors](../Clients/server-groups.md#errors), `opening`, `credentials`, `certificate`, `connectRefused` or `connectBusy` for a server's own failure, `after` for a refused position, or `closed` for a closed pool.
+An `error` is a code of the client's own [errors](../Clients/server-groups.md#errors), `opening`, `credentials`, `certificate`, `connectRefused` or `connectBusy` for a server's own failure, `last` for the failure that ended the call's last attempt, `after` for a refused position, or `closed` for a closed pool.
 
 A client passes when every trace matches after every step. One that always has background work passes over the traces with `watches` set to `false`, and one that never has plays only those.
 
@@ -424,11 +424,11 @@ A client passes when every trace matches after every step. One that always has b
 | `refusedUser` | For `answered` on a declared read, whether a server that only reads refused the user. |
 | `rows` | Whether the application was handed a row. |
 | `commitWritten` | For a transaction, whether its `COMMIT` was written. |
-| `next` | `again`, `uncounted`, again without counting the attempt, `onWritable`, once on the server that takes writes, `settle`, ask what became of the transaction, `unknown`, fail with an unknown outcome, or `fail`, with the error that ended the attempt. |
+| `next` | `again`, as the next of the attempts that are counted, `changed`, again within the time for a [change](../Clients/server-groups.md#how-often-it-is-sent-again), `uncounted`, again after an attempt of which nothing was written, `onWritable`, once on the server that takes writes, `settle`, ask what became of the transaction, `unknown`, fail with an unknown outcome, or `fail`, with the error that ended the attempt. |
 
 `keepsServer` lists the classes after which the server does not count as one the call failed on.
 
-`settled` holds what follows when the client asked [what became of a transaction](../Clients/server-groups.md#a-lost-commit): after the `answer`, after an error of one of the classes in `refused`, when the answer was `lost`, and when the server does not answer such questions or the time is over, `notAnswered`. `next` is `return`, `again`, `ask`, once more after a pause, or `unknown`.
+`settled` holds what follows when the client asked [what became of a transaction](../Clients/server-groups.md#a-lost-commit): after the `answer`, after an error of one of the classes in `refused`, when the answer was `lost`, and when the server does not answer such questions or the time is over, `notAnswered`. `next` is `return`, `changed`, the work again as above, `ask`, once more after a pause, or `unknown`.
 
 ## groups.json
 
@@ -448,7 +448,7 @@ An answer is a list. Each entry is the name of a frame, `done`, which is `done, 
 - `{"waitMs": 300}`: the server waits so many milliseconds before its next entry.
 - `{"frame": "row", "times": 1000}`: the server sends this frame so many times.
 
-An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A server answers each Ping and ResetSession by itself, and a CancelRequest changes nothing.
+An answer that is a list of lists is one answer for each time the statement arrives, the last for every later time. It counts the arrivals over all connections, and over all servers `countsAnswersAcross` names. A request without an answer is never answered. A `ROLLBACK` is answered by the server's own `answers` too, and ends the transaction. A server answers each Ping and ResetSession by itself, and a CancelRequest changes nothing.
 
 | Member of a scenario | Meaning |
 |---|---|
@@ -457,7 +457,7 @@ An answer that is a list of lists is one answer for each time the statement arri
 | `ownWrites` | `false` where the pool is made with own writes turned off. |
 | `servers` | Each server: `tells`, its report in the members of `group-rules.json`, or none when it tells of no group, and its `answers`. `dead` is `true` for an address where nothing listens, and `silent` for one that accepts connections and never answers. `refuses` names the frame that answers a Connect in place of Connect-Ok: `watch` for one without a database, `session` for one with. A list holds one for each `Connect` with a database, `null` for a Connect-Ok, the last for every later one. `leastAgeMs` is the least `AGE` a [question about a transaction](../Clients/server-groups.md#a-lost-commit) must give, 1 when left out. The id of a server is its letter. `needsNoWait` is `true` where a question about a transaction may leave out its `WAIT`, as an application's may. `readsBytesPerSecond` is the most the server reads from each connection in a second, with a receive buffer of 64 KiB. An entry with `leadsTo` is an address and no server: a new connection there reaches the server it names, and stays with it. |
 | `run` | What the application does, one step after another. |
-| `then` | `received`: the statements each server received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. `declared`: for the same statements, the bounds each was sent with as a declared read, with `minPosition` `null` for none, or `null` for a statement that is no declared read. |
+| `then` | `received`: the statements each server named received over all its connections, in order, each up to its first space. Connects, Pings, resets and `ROLLBACK` are left out. `b or c` names the statements of the two together. `atMost`: how many of them each server named received at the most, where their number depends on the pauses drawn. `declared`: for the same statements, the bounds each was sent with as a declared read, with `minPosition` `null` for none, or `null` for a statement that is no declared read. |
 
 A step of `run` is `execute` or `query`, which runs one statement on the pool, a `query` as its rows arrive, `transaction`, a transaction function that executes the statements listed, or `change`, new reports of the servers named, each pushed at once. The others are:
 
@@ -467,7 +467,7 @@ A step of `run` is `execute` or `query`, which runs one statement on the pool, a
 - `leads`: the address named leads to another server from now on. The connections it has stay as they are.
 - `together`: the steps listed, all at the same time.
 
-`parameterBytes` gives an `execute` a parameter `Big` that holds so many bytes, which makes its request long and changes nothing else. A `query` may have `read`, what the call itself asks for: `reads`, `stalenessMs` and `after`, a position as text. `during` makes a change so many milliseconds after the call began, while it runs. With `standStillMs` in place of `change`, the client's whole process stands still for so long, its timers and its reading too, whether the scripted servers do or not. `cancelAfterMs` is when the caller cancels. With `pauseMs`, the application of a `query` takes its first row and then none for so many milliseconds. With `leaveAfterRows` it takes so many rows and leaves the others, as an application that breaks off its loop does. `withinMs` bounds the call's time. The step's `then` holds what the call gave, and what it leaves out is not compared:
+`parameterBytes` gives an `execute` a parameter `Big` that holds so many bytes, which makes its request long and changes nothing else. A `query` may have `read`, what the call itself asks for: `reads`, `stalenessMs` and `after`, a position as text. `during` makes a change so many milliseconds after the call began, while it runs. With `standStillMs` in place of `change`, the client's whole process stands still for so long, its timers and its reading too, whether the scripted servers do or not. `cancelAfterMs` is when the caller cancels. With `pauseMs`, the application of a `query` takes its first row and then none for so many milliseconds. With `leaveAfterRows` it takes so many rows and leaves the others, as an application that breaks off its loop does. `withinMs` bounds the call's time, and `atLeastMs` is what it takes at the least. The step's `then` holds what the call gave, and what it leaves out is not compared:
 
 | Member | Meaning |
 |---|---|

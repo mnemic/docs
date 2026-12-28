@@ -76,7 +76,7 @@ Java sets them on its options builder and reads them by methods. TypeScript give
 
 An option for one host and port, where a client has it, stands for the first address. Beside `addresses` it is left out or says the same, and so it is with the option for one fingerprint beside the one for several.
 
-The time to wait for a server holds for a single connection and a lease too, which choose theirs when they open.
+The time to wait for a server holds for a single connection and a lease too, which choose theirs when they open. It is also how long a pool goes on with a call while [another server takes over](#when-another-server-takes-over).
 
 The servers known now are, for each, its id, address, [state](#states), whether it takes writes, its epoch, how old its data may be, its reason, its round trip and its last failure. The callback gets the same view. The client runs one callback at a time and passes over a view a newer one replaced.
 
@@ -120,12 +120,31 @@ A pool that follows a group sets flag [`0x08`](../Protocol/requests.md#flags) on
 - **After a row.** A statement or a declared read that handed a row to the application is never sent again. It fails, or its outcome is unknown, as the table says.
 - **Written.** A request counts as written from its first byte, since a client cannot know how much of it arrived. A transaction counts as not written until its `BEGIN` is.
 - **Where.** The attempt [chooses](#choosing-a-server) anew, and the server of the one that ended goes last. After a `Conflict` or a `ResourcePressure` it does not, since they say nothing about the server.
-- **How often.** At most 5 attempts, with the pauses of [retrying transactions](conventions.md#retrying-transactions). The first pause is left out when another server that fits is already known. An attempt of which nothing was written counts as none. Such attempts in a row share one time to choose a server, and the call fails when it ends. The first of them is followed by the next at once. After the second in a row comes the first pause, and the pauses grow from there, since a server may end each session as it begins.
+- **How often.** Five attempts that met a conflict, and 15 s while the servers change ([how often it is sent again](#how-often-it-is-sent-again)).
 - **A batch** is one transaction and one request, so the table treats it as one statement. A client that sends it as `BEGIN`, its statements and `COMMIT` sends it again when it failed before `COMMIT` was written, and otherwise its outcome is unknown.
 - **A server that stops** ends its statements with [`STATEMENT_DRAINED`](../MqlReference/errors.md#statement_drained) before anything of them was committed, and answers the requests it never started so too, when the client asked for [`StatementDrained`](../Protocol/connection.md#features). Every client asks for it on every `Connect`, so such work is sent again. What has no answer when the session ends is as the table says.
 - **A function given a connection without a transaction**, where a client offers one, has statements that commit one by one. It runs again only when it sent one statement there, that statement failed, and its failure ended the function. A failure from elsewhere, such as another pool's, decides nothing, even when it looks the same. A transaction function is another matter: its attempt is rolled back first, so it runs again by the failure that [decides the attempt](conventions.md#retrying-transactions), which may come from elsewhere.
 - **Never sent again:** what runs on a lease, in a transaction begun by hand or on a single connection.
-- **One time limit.** A caller's timeout covers choosing, pauses and repeats together. Nothing is sent again after the caller cancelled. A pause ends when the pool closes, and the call then fails as for a closed pool, whatever was decided about it before. Only a `COMMIT` in doubt [stays in doubt](#a-lost-commit).
+- **One time limit.** A caller's timeout covers choosing, pauses and repeats together, and ends them whatever time is left for a change. Nothing is sent again after the caller cancelled. A pause ends when the pool closes, and the call then fails as for a closed pool, whatever was decided about it before. Only a `COMMIT` in doubt [stays in doubt](#a-lost-commit).
+
+### How often it is sent again
+
+What ended an attempt says how its call goes on:
+
+| What ended the attempt | The next attempt begins | The call fails |
+|---|---|---|
+| Class `Conflict` or `ResourcePressure`, after which only a transaction function runs again | After a pause, on the server that fits then | After the fifth attempt that ended so |
+| Nothing of it was written | At once after the first such attempt in a row, and after a pause from the second on | When the time to choose a server ends, which such attempts in a row share |
+| Anything else after which it is sent again. Its server changed or went away. | At once on another server that fits, and after a pause on one it failed on | 15 s after the end of the first such attempt in a row |
+
+- **Five attempts are for conflicts.** Another server may need seconds to take over, and five attempts are over in 0.3 s. So only an attempt that ended in a `Conflict` or a `ResourcePressure` counts among the five. The number of attempts and the pauses an application sets for its transaction functions are for these alone. With a number of 1, a function that ran never runs again, whatever ended it.
+- **A change has a time.** That time is the one to [choose a server](#timers), and it begins when the first attempt in a row ended after which the server had changed or gone away. All choosing, opening and pausing until the row ends is part of it, and a server that loses the right to take writes does not start it again. An attempt that has its connection runs on past the end.
+- **A conflict ends the row.** After one, the next change has 15 s and pauses of its own. An attempt of which nothing was written ends no row and counts in none. Within a row it shares the time of the row.
+- **A pause after a change is for the servers the call failed on.** None of them is asked before the pause is over. Another server that fits gets the call at once, also when it comes to fit during the pause. So a call goes on in the moment another server takes over. The pause after a conflict holds for every server.
+- **The pauses** are drawn from zero up to 20 ms after the first attempt, up to twice as much after each further one, and up to 1 s at most. Conflicts are counted for theirs, the attempts of a row for theirs, and attempts in a row of which nothing was written for theirs.
+- **What the call fails with** is what failed last. When a server that fits is known, but the call waits out a pause after it failed there, that is the failure that ended its last attempt. When none fits, it is the [error](#errors) that says so, and the failure of the last attempt can be reached from it as its cause.
+- **A `COMMIT` that did not commit.** When a [lost `COMMIT`](#a-lost-commit) turns out not to have committed, its attempt ended as after a change, in the moment the client learned it.
+- **On one connection.** The transaction function of a single connection or a lease stays where it is. It has the attempts of [retrying transactions](conventions.md#retrying-transactions) and no time for a change.
 
 ### A lost COMMIT
 
@@ -143,22 +162,25 @@ SHOW TRANSACTION OUTCOME '0193f2a1-7b5c-7d11-8e2a-91b7c4d05f13' OPTION(AGE '12s'
 | Answer | What the function does |
 |---|---|
 | `committed` | Returns the value its work returned. |
-| `not-committed` | Runs the work again, as the next attempt. After the last one, it fails with the error that ended it. |
+| `not-committed` | Runs the work again, as [after a change](#how-often-it-is-sent-again). When the time for that is over, it fails with the error that ended the attempt. |
 | `running` | Asks again after a pause, until the settling time ends. |
 | None: the answer was lost, or it is an error of class `Transient` | Asks again, the same. |
 | `unknown`, any other word or any other error | Fails with `TransactionOutcomeUnknown` and the id. |
 
-It fails so too when the server does not answer outcomes, or the settling time ends. The pauses are those of retrying transactions, and the first is not left out. While no server takes writes, the client waits for one until the settling time ends.
+It fails so too when the server does not answer outcomes, or the settling time ends. That time alone bounds the questions, and not a number of attempts. The pauses are those of retrying transactions. While no server takes writes, the client waits for one until the settling time ends.
 
 It does the same when the answer says that the outcome is in doubt. When the caller cancels meanwhile, the function fails with `TransactionOutcomeUnknown` too, since a cancellation would say that nothing happened.
 
-So it does when the pool closes meanwhile: it ends at once, with `TransactionOutcomeUnknown` and the id, and says that the pool was closed as the cause of the error or in its text. An error that says only that the pool is closed would hide a commit that may have taken effect. The same goes for a question the application asked.
+So it does when the pool closes meanwhile: it ends at once, with `TransactionOutcomeUnknown` and the id, and says that the pool was closed as the cause of the error or in its text. An error that says only that the pool is closed would hide a commit that may have taken effect. The same goes for a question the application asked before the pool closed. One it asks of a pool that is closed already fails as any call then does, with the error that says so: nothing was asked, and the application has the id.
 
 An application asks the same by the client's own [method](#options-in-each-language), with the id `TransactionOutcomeUnknown` carries and the age of the transaction. It has to give an age that is never too short. Without one, the answer is `unknown` for a transaction the server has no trace of. The question changes nothing, so the client asks again when its answer is lost or has the class `Transient`, until the settling time ends. Then it fails with `TransactionOutcomeUnknown` and the id that was asked about, never with that of the question's own transaction.
 
 ## When another server takes over
 
+A change can be planned, as for maintenance, or come when a server dies. Until another server takes writes, the one before may refuse them, end its connections or answer nothing. A pool's transaction functions, declared reads and the writes a server refused wait for the change and go on by themselves, for up to 15 s ([how often](#how-often-it-is-sent-again)). An application sees no error of a change that is over sooner, unless the outcome of a write is unknown. Give a call a timeout longer than a change takes.
+
 - **A transaction is open.** The server refuses its next statement with a retryable class or ends the connection. A transaction function runs again on the new server. A transaction begun by hand gets the error.
+- **A database is not ready.** A server that says it serves reads may refuse one for a moment, with the class `Transient`, while it opens the database again. A declared read goes to another server that fits, and else asks the same one until it is ready.
 - **Rows are arriving.** They go on when the server does. When the connection ends, the caller gets that error. A declared read starts again only when no row was handed out.
 - **A subscription lives.** It stays on its server. When that server ends it, it fails as on a single server. The client never subscribes again by itself, since it would lose what happened in between without a word.
 
@@ -275,6 +297,8 @@ Timers use a clock that never goes back.
 | Gap between checks | 0.5 s at least from the start of one check of a server to the start of the next. |
 | The next check, [without background work](#pools-and-watches) | When the check begun last has ended, or 1 s after it began. |
 | Choosing a server | 15 s, for every opening and pause of one attempt together. A failed opening does not start it again. |
+| A change | As long as choosing a server, from the end of the first attempt in a row that ended since its server [changed or went away](#how-often-it-is-sent-again). |
+| Pause before the next attempt | From zero up to 20 ms, doubling to 1 s with each attempt of its [kind](#how-often-it-is-sent-again), drawn at random from the whole of the step. |
 | Checks of a `Down` server | 0.5 s after the failure, doubling to 10 s with each check that fails, each drawn at random between half of the step and the whole. |
 | Checks of a `Refused` server | 10 s after the refusal, not drawn. The same refusal on another connection meanwhile puts none off. |
 | Pause before a `Connect` that was refused for now | 20 ms, doubling to 1 s with each such refusal of one call, each drawn at random between half of the step and the whole. |
@@ -285,10 +309,10 @@ Timers use a clock that never goes back.
 1. When the group is `Split`, or every server is `Refused`, the call fails at once. All refused, it fails with the latest refusal of the user or the certificate, and with `SERVERS_NOT_ONE_GROUP` when there is none.
 2. A write takes the server that takes writes, whether the list names it or not. A declared read takes, by its `reads`, that one or the others that serve it.
 3. A server that only reads serves a declared read when it is `Up`, the list names it and its report has the highest epoch. A current read needs the flag for current reads. A read with a `staleness` needs the flag for reads within one, and a reported age of at most the larger of `staleness` and 2 s.
-4. The servers this call already failed on count only when no other fits. A declared read with `prefer-read-only` or `nearest` that failed on a server takes the one that takes writes next, and another reader only after it. When it failed on every server, the one that takes writes is next too.
+4. The servers this call already failed on count only when no other fits, and not before the [pause](#how-often-it-is-sent-again) after its last attempt is over. A declared read with `prefer-read-only` or `nearest` that failed on a server takes the one that takes writes next, and another reader only after it. When it failed on every server, the one that takes writes is next too.
 5. Of several, the client keeps those whose round trip is within 15 ms of the fastest, and those not measured yet. It draws two different ones at random and takes the one with fewer connections in use, the first drawn when they have the same number.
 6. When none fits, the call may be carried on by another server. That needs a call that may go to the one that takes writes, and the newest report of the highest epoch to name one that is `Down` or `Refused`. The client then opens a connection to another server that is `Up`, listed and of that epoch, without [`ServedHere`](../Protocol/server-groups.md#what-a-client-asks-for), so that it may take the session to the right one. When it refuses the `Connect`, or none comes about, nothing was sent. The server stays `Up`, and the call tries each such server once and then waits. The client closes such connections when a server that takes writes is `Up` again.
-7. Otherwise the call waits for a change. After the time to choose a server it fails with one of the [errors](#errors) above, or with the failure to open when it had a server and the connection did not open in time.
+7. Otherwise the call waits for a change. After the time to choose a server it fails with one of the [errors](#errors) above, or with the failure to open when it had a server and the connection did not open in time. While it waits out a pause, it fails with [what ended its last attempt](#how-often-it-is-sent-again).
 
 **The draw.** With the servers in the order of their ids, counted from 0, and *n* of them, the client draws two numbers *x* and *y* from 0 up to 1, 1 not included. The first place is ⌊*x*·*n*⌋. The second is ⌊*y*·(*n*−1)⌋, and one more when that is not below the first place.
 
@@ -304,7 +328,7 @@ The report in a new connection's own Connect-Ok is taken like any other. When th
 
 - **One pool for each server**, of the [size](conventions.md#defaults) the application set for an address. At most 2 connections are being opened to one server at once, so a takeover does not bring every client to one server's sign-in in the same moment. A check, whose connection becomes the watch, does not count among them.
 - **One watch for each server and pool.** It is a [server-level connection](../Protocol/connection.md#server-level-connections) that asks for `ServerGroup` and `ServedHere` and gives no session parameters. For the server it is a [watch](../Protocol/connection.md#watches), which counts toward `MNEMIC_MAX_WATCHES` and not toward its connections. That limit is five watches for each connection the server allows, unless it is set. It holds for a `Connect` of exactly this kind, and only until the first statement: that one takes a session's place, or is refused when there is none. So a client sends no statement on a watch.
-- **A call moves with the group.** A call that has no connection yet gives up a server that stops fitting and chooses again at once. It does so too when its server moved to another address, and is told the new one. When the server it had lost the right to take writes, which its own report or a higher epoch says, the time to choose a server starts again, once for each attempt. A server that failed starts nothing again. A call that has its connection stays there.
+- **A call moves with the group.** A call that has no connection yet gives up a server that stops fitting and chooses again at once. It does so too when its server moved to another address, and is told the new one. When the server it had lost the right to take writes, which its own report or a higher epoch says, the time to choose a server starts again, once for each attempt. The time of a [change](#how-often-it-is-sent-again) does not. A server that failed starts nothing again. A call that has its connection stays there.
 - **A full pool** fails with `PoolExhausted`, since that is the application's own limit. The time a call waits for a place there and the time to choose a server run together. When the second ends first, the call fails with `PoolExhausted` too, for no server failed it. A call refused there for another reason, such as a group that is `Split`, fails with that reason.
 
 **Without background work.** PHP without an event loop and Cloudflare Workers keep no watch and send no Ping. They read the report of each Connect-Ok, and of any push a connection holds when it is used.
@@ -349,7 +373,7 @@ The name is all that follows the second colon. An application passes the text on
 ### Servers that misbehave
 
 - **One that never answers** delays nothing: all given addresses are checked at once, each for its own [time](#timers), and the first that answers starts the work. A client [without background work](#pools-and-watches) waits 1 s for it, and then asks the next server beside it.
-- **One that says it takes writes and refuses them** is asked and refuses, so nothing is written. While another server claims the same epoch too, a call that was refused goes there. While it alone does, each call ends with its refusal after the last attempt.
+- **One that says it takes writes and refuses them** is asked and refuses, so nothing is written. While another server claims the same epoch too, a call that was refused goes there. While it alone does, each call ends with its refusal once the time for a [change](#how-often-it-is-sent-again) is over.
 - **One that lies about the group** can name at most 64 addresses, each checked as a URL's host is. It can send a client elsewhere, but it already read the client's password. A server of another group is `Refused`.
 
 ### TLS

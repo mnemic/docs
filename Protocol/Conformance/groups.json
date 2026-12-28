@@ -27,6 +27,7 @@
     "position 9, current": "30000000a600000000020f6d6e656d69632e706f736974696f6e0309000000000000000e6d6e656d69632e63757272656e740501",
     "Transient/BUSY, in doubt": "270000008100000000000800526566757365642e010442555359010193f2a17b5c7d118e2a91b7c4d05f13",
     "Conflict/WRITE_CONFLICT, nothing in doubt": "210000008100000000000800526566757365642e020e57524954455f434f4e464c49435400",
+    "Conflict/WRITE_CONFLICT, in the transaction": "210000008100000000010800526566757365642e020e57524954455f434f4e464c49435400",
     "User/INVALID_STATEMENT, nothing in doubt": "240000008100000000000800526566757365642e0011494e56414c49445f53544154454d454e5400",
     "User/INSUFFICIENT_PRIVILEGE, nothing in doubt": "290000008100000000000800526566757365642e0016494e53554646494349454e545f50524956494c45474500",
     "Transient/STATEMENT_DRAINED, nothing in doubt": "240000008100000000000800526566757365642e011153544154454d454e545f445241494e454400",
@@ -298,16 +299,16 @@
     },
     {
       "name": "a server that refuses every write",
-      "about": "It says that it takes writes and refuses them. The call ends with the refusal after five attempts.",
+      "about": "It says that it takes writes and refuses them. The call ends with the refusal when the time for a change is over.",
       "section": "servers-that-misbehave",
       "url": "tcp://app:secret@{a}/shop",
       "servers": {
         "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["Transient/BUSY, nothing in doubt"]}}
       },
       "run": [
-        {"execute": "WORK", "then": {"outcome": "Transient/BUSY"}}
+        {"execute": "WORK", "atLeastMs": 1900, "withinMs": 4000, "then": {"outcome": "Transient/BUSY"}}
       ],
-      "then": {"received": {"a": ["WORK", "WORK", "WORK", "WORK", "WORK"]}}
+      "then": {"atMost": {"a": 40}}
     },
     {
       "name": "a refusal in doubt",
@@ -975,6 +976,144 @@
         {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
       ],
       "then": {"received": {"a": ["WORK"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
+      "name": "a planned change of the server that takes writes",
+      "about": "It refuses the work six times before the other server takes over, while it says that it takes writes. The function runs until it commits.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, {"push": {"epoch": 8, "flags": ["reads"], "writable": "b"}}, "Transient/BUSY, nothing in doubt"]]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 7}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK"], "b": ["BEGIN", "WORK", "COMMIT"]}}
+    },
+    {
+      "name": "a server whose connections end until another takes over",
+      "about": "Each attempt loses its connection before the COMMIT, more than five times. The function runs until it commits.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["(close)"], ["(close)"], ["(close)"], ["(close)"], ["(close)"], [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "(close)"]]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 7}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK"], "b": ["BEGIN", "WORK", "COMMIT"]}}
+    },
+    {
+      "name": "five conflicts",
+      "about": "A conflict is counted, so the function runs five times and fails with the last one.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["Conflict/WRITE_CONFLICT, nothing in doubt"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "Conflict/WRITE_CONFLICT", "runs": 5}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK"], "b": []}}
+    },
+    {
+      "name": "conflicts and a change",
+      "about": "Three conflicts, then the server goes away, then one more conflict on the next. The change is not counted, so the sixth attempt commits.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [["Conflict/WRITE_CONFLICT, nothing in doubt"], ["Conflict/WRITE_CONFLICT, nothing in doubt"], ["Conflict/WRITE_CONFLICT, nothing in doubt"], [{"change": {"b": {"epoch": 8, "flags": ["writes"]}}}, "(close)"]]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"WORK": [["Conflict/WRITE_CONFLICT, nothing in doubt"], ["done"]]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 6}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK"], "b": ["BEGIN", "WORK", "BEGIN", "WORK", "COMMIT"]}}
+    },
+    {
+      "name": "a refused write and no server that takes writes",
+      "about": "The server says that it no longer takes writes and refuses the write. Nobody takes over, so the call fails with that when the time is over.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": [{"push": {"epoch": 8, "flags": ["reads"]}}, "Transient/BUSY, nothing in doubt"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"]}}
+      },
+      "run": [
+        {"execute": "WORK", "atLeastMs": 1900, "withinMs": 4000, "then": {"outcome": "NO_WRITABLE_SERVER"}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": []}}
+    },
+    {
+      "name": "a caller that gives up during a change",
+      "about": "The caller cancels before the time for a change is over.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["Transient/BUSY, nothing in doubt"]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "cancelAfterMs": 600, "atLeastMs": 550, "withinMs": 1500, "then": {"outcome": "cancelled"}}
+      ],
+      "then": {"atMost": {"a": 60}}
+    },
+    {
+      "name": "a declared read of a database that is not ready",
+      "about": "The only server that reads says so and refuses the read six times. The read is sent again until it is answered.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": [["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["Transient/BUSY, nothing in doubt"], ["schema", "row", "end of rows"]]}}
+      },
+      "run": [
+        {"query": "ROWS", "read": {"reads": "read-only"}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": [], "b": ["ROWS", "ROWS", "ROWS", "ROWS", "ROWS", "ROWS", "ROWS"]}}
+    },
+    {
+      "name": "a ROLLBACK lost with its connection",
+      "about": "Each attempt meets a conflict, and its connection ends before the ROLLBACK is answered. Nothing was committed, so the function runs again on another connection, and the conflicts are counted.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["Conflict/WRITE_CONFLICT, in the transaction"], "ROLLBACK": ["(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "Conflict/WRITE_CONFLICT", "runs": 5}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK", "BEGIN", "WORK"], "b": []}}
+    },
+    {
+      "name": "a ROLLBACK lost with the connection to a single server",
+      "about": "The same with a server that tells of no group.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"answers": {"WORK": [["Conflict/WRITE_CONFLICT, in the transaction"], ["done"]], "ROLLBACK": ["(close)"]}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 2}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK", "BEGIN", "WORK", "COMMIT"]}}
+    },
+    {
+      "name": "a ROLLBACK answered with an error",
+      "about": "The session may still hold the transaction, so nothing runs again. The function fails with what ended its attempt.",
+      "section": "how-often-it-is-sent-again",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["Conflict/WRITE_CONFLICT, in the transaction"], "ROLLBACK": ["User/INVALID_STATEMENT, nothing in doubt"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"transaction": ["WORK"], "then": {"outcome": "Conflict/WRITE_CONFLICT", "runs": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "WORK"], "b": []}}
     }
   ]
 }
