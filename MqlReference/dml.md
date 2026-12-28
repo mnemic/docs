@@ -728,7 +728,7 @@ A write finds its documents first and then changes them one after the other. Ano
 - **Outside a transaction, the write looks at that document again.** It changes only a document its `WHERE` still matches, by the values the document has now. One that has stopped matching stays as the other session left it, and is neither counted nor returned. This holds for `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION`, and for the statements of a trigger.
 - **A document that has come to match in the meantime is not looked for**, so run the statement again to reach it.
 - **In a transaction the document is a conflict**, and the write fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
-- **What the statement changes itself**, by a removal action or a trigger, takes no document out of it.
+- **What the statement changes itself**, by a removal action or a trigger, takes no document out of it. The statement changes each of its documents once, also when the change makes the `WHERE` match again.
 - **On a temporal collection** the version that is current by then is looked at, or the one valid at the instant the statement names.
 
 This `DELETE` therefore never removes an order that another session marks as paid while the statement runs:
