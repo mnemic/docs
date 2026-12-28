@@ -90,14 +90,14 @@ One address that answers is enough, since a server tells the client of the other
 | `Direct` | `direct` | false | Stays on the one address given, whatever its group. |
 | `Group` | `group` | none | Refuses the servers of any other group. |
 | `CertificateFingerprints` | `fingerprint` | none | More [fingerprints](connecting.md#a-servers-own-certificate) beside `CertificateFingerprint`. A server's certificate must match one of them. |
-| `SelectTimeout` | none | 15 s | How long a call waits for a server that fits. |
+| `SelectTimeout` | none | 15 s | How long a call waits for a server that fits, and how long it goes on once its server changed or went away. |
 
 These are fields of the `PoolConfig` alone:
 
 | Field | Default | What it does |
 |---|---|---|
 | `IgnoreOwnWrites` | false | Lets a declared read run before its server has what this pool wrote. |
-| `SettleTimeout` | 30 s | How long `RunTx` asks what became of a transaction whose `COMMIT` got no answer. |
+| `SettleTimeout` | 30 s | How long `RunTx` asks what became of a transaction whose `COMMIT` got no answer, and `TransactionOutcome` what became of any. |
 | `OnServersChanged` | none | Is told what the pool knows of its servers each time that changes. |
 
 ### Details
@@ -236,7 +236,12 @@ It prints:
 
 ## When another server takes over
 
-A pool sends a statement again when the first sending certainly had no effect, up to five times in all, and on another server when there is one ([what is sent again](../server-groups.md#what-is-sent-again)). `RunTx` runs its function again. When the answer to its `COMMIT` is lost, it asks the servers what became of the transaction, and returns as if the answer had arrived.
+A change of the server that takes writes stays hidden from your program's calls: they take longer, and succeed. A pool sends a statement again when the first sending certainly had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). It goes to another server as soon as one fits, and to the one it failed on after a short random wait. `RunTx` runs its function again in the same way, and `Batch` its statements. When the answer to a `COMMIT` of `RunTx` is lost, it asks the servers what became of the transaction, and returns as if the answer had arrived.
+
+- A call goes on for 15 seconds, the `SelectTimeout`, from the end of its first attempt that a change of its server ended. An attempt that has its connection runs on past that time.
+- A `Conflict` or a `ResourcePressure` is no change of a server. Only `RunTx` runs again after one, for the attempts of its [retry policy](transactions.md#write-a-function-that-may-run-again).
+- When the time is over and a server fits, the call returns the failure of its last attempt. When none fits, it returns a `*mnemic.NoServerError` whose `Cause` is that failure.
+- When another server takes over the writes, the one before has two seconds to show that it is alive, instead of five. So a call does not wait long for the answer of a server that is gone.
 
 What stays unknown is a `*mnemic.TxOutcomeUnknownError`: a statement whose answer was lost, or a `COMMIT` no server could tell about within the `SettleTimeout`. Ask about it later by the transaction's id and how long ago it began:
 
@@ -300,7 +305,7 @@ A call that finds no server within the `SelectTimeout` fails with a `*mnemic.NoS
 | `NO_SERVER_ANSWERED` | None of the servers answers. |
 | `SERVERS_NOT_ONE_GROUP` | The addresses lead to two groups, or to servers without one. The call fails at once. |
 
-`Waited` says how long the call waited, and `NothingSent` that nothing of it reached a server. `Servers` holds what the client knew of each server, as `Pool.Servers()` does at any time: its `ID`, `Address`, `State`, whether it `TakesWrites`, how old its data may be, its `RoundTrip` and its `LastFailure`. The error's text, one line, names them all:
+`Waited` says how long the call waited, and `NothingSent` that nothing of it reached a server. `Cause` is the failure that ended the call's last attempt, or `nil` when it had none, and `errors.As` and `errors.Is` find it. `Servers` holds what the client knew of each server, as `Pool.Servers()` does at any time: its `ID`, `Address`, `State`, whether it `TakesWrites`, how old its data may be, its `RoundTrip` and its `LastFailure`. The error's text, one line, names them all:
 
 ```text
 mnemic: no server takes writes: db1.example.com:5150 reads only (MAINTENANCE),
