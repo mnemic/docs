@@ -34,7 +34,7 @@ A report has the same layout in a Connect-Ok, right after `serverVersion`, and a
 | 8 | `instance` | Eight bytes the server drew at random when it started, only ever compared for equality. |
 | 8 | `number` | Signed 64-bit number of the report within `instance`, `1` or more. It rises with each new report. |
 | 8 | `epoch` | Signed 64-bit number, never negative, that rises each time another server takes the writes. Two servers never take writes in the same epoch. |
-| 16 | `revision` | The version of the server list. Two are compared byte for byte from the first, as unsigned bytes, and the higher list is the newer. |
+| 16 | `revision` | The version of the server list. Two are compared byte for byte from the first, as unsigned bytes, and the higher list is the newer. No two different lists of a group ever have the same one, not even when the group is set up again under its id. |
 | 1 | `flags` | What this server does ([flags of a report](#flags-of-a-report)). |
 | 4 | `stalenessMs` | Unsigned 32-bit number of milliseconds this server's data is behind at most, or `4294967295` when it does not know. It holds until the next report. |
 | 1 | `reasonLen` | Unsigned 8-bit byte length of `reason`, `0` to `64`. |

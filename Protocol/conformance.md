@@ -9,7 +9,7 @@ The conformance kit is a set of files a client in any language tests itself agai
 | `results.json` | Statements a server answered, with the result schema payload, the row documents and the end of each answer, and what they decode to, and result schemas and rows a client must reject. | Decode the bytes and compare the schema and rows offline. Run the setup and each statement against a server and compare what comes back. Feed each malformed schema and row to the decoders and expect a protocol fault. |
 | `sessions.json` | Session scenarios: the frames a client sends and receives on its connections, step by step, and the outcome a client reaches after each step, both for what a server answers and for server frames a client must fault on or route around. | Replay each scenario against the client's protocol core, comparing the frames it writes and the outcomes it reports. Replay the server scenarios against a live server and compare what it answers. |
 | `urls.json` | Connection URLs a client accepts, with the parts it reads from each, its certificate fingerprint and session parameters among them, and URLs it refuses before it connects, with the rule each breaks. | Read each accepted URL and compare its parts. Read each refused URL and expect a refusal, by the same rule where the client names one. |
-| `group-rules.json` | Events of several servers that hold the same data, each at a time, and what a client then holds true of them. | Play each trace to the part of the client that keeps what it knows of the servers, without a socket or a clock, and compare after each step. |
+| `group-rules.json` | Events of several servers that hold the same data, each at a time, and what a client then holds true of them. The table of what is sent again. | Play each trace to the part of the client that keeps what it knows of the servers, without a socket or a clock, and compare after each step. |
 | `groups.json` | Scenarios of up to three scripted servers: what each tells and answers, what an application does, what it gets and what each server received. | Play each scenario to a pool on loopback, and compare what the application got and what each server received. |
 | `names.json` | Names with the bracketed text a client writes each as, names it refuses to write, bracketed texts with the name each reads as or the rule it breaks, and statements with what each `[` in them opens. | Write each name and compare the text, and refuse each refused name. Read each text as one name or refuse it. Scan each statement and compare what each `[` opens and where it ends. |
 | `fingerprints.json` | Certificates as PEM, each with its fingerprint, the SHA-256 of the `subjectPublicKeyInfo` bytes it holds. | Compute each certificate's fingerprint from its DER and compare it. |
@@ -316,7 +316,15 @@ A client passes when it writes each `written` name as its `text`, refuses each `
 
 ## group-rules.json
 
-The file holds `timers`, the [timers](../Clients/server-groups.md#timers) the traces run by, in milliseconds, and `traces`. A trace plays events to the part of a client that keeps what it knows of the servers ([the rules](../Clients/server-groups.md#the-rules)). It has no socket and no clock: every step gives the time, so a trace has the same result in every language.
+The file tests the part of a client that keeps what it knows of several servers ([the rules](../Clients/server-groups.md#the-rules)). That part has no socket, no clock and no random numbers of its own: every step gives the time and what was drawn, so a trace has the same result in every language. The file is written by hand, and holds:
+
+| Member of the file | Meaning |
+|---|---|
+| `timers` | The [timers](../Clients/server-groups.md#timers) and limits the traces run by, those that end in `Ms` in milliseconds. |
+| `rules` | Every rule by name, with one sentence that says what it is. |
+| `sentAgain`, `keepsServer`, `settled` | The tables of [what is sent again](#what-is-sent-again). |
+| `positions` | Texts of a [position](../Clients/server-groups.md#own-writes), each with its `group`, its `value` as a string and its `database`, or with `valid` set to `false`. |
+| `traces` | The traces. |
 
 A letter stands for a server: `a` has the id `a` and the address `a.test:5150`. A number stands for a group: `1` is `00000000-0000-4000-8000-000000000001`.
 
@@ -324,52 +332,93 @@ A letter stands for a server: `a` has the id `a` and the address `a.test:5150`. 
 |---|---|
 | `name`, `about` | What the trace is called, unique in the file, and what it shows. |
 | `section` | The section of [several servers](../Clients/server-groups.md) it exercises, as the anchor. |
+| `rules` | The rules it shows. Each rule has at least one trace. A client that notes which rule decides can hold itself to this list. |
 | `given` | The addresses the application gave, in its order. |
-| `servers` | The servers every report of the trace lists, unless the report has its own. |
-| `options` | The application's settings, where they are not the defaults: `direct`, `group`, `ownWrites`, and `watches`, `false` for a client without background work. |
+| `servers` | The servers every report of the trace lists, unless the report has its own. `b@x` is the server `b` at the address `x.test:5150`. An object holds the `server` and its `fingerprint`. |
+| `options` | The application's settings, where they are not the defaults: `direct`, `group`, `ownWrites`, `trustsFingerprints`, `true` when it trusts by fingerprint, and `watches`, `false` for a client without background work. |
+| `random` | The part of its step a `Down` server's check waits, a number from 0.5 to 1. The whole step when it is left out. |
 | `steps` | The steps, in order. |
 
-A random draw is given. A `Down` server's checks wait the whole step, unless the trace has `random`, a number from 0.5 to 1 to multiply each step by. A choice between two servers has its `draw`.
-
-Each step has `at`, the milliseconds since the first step, one event, and `then`. The client first acts on every timer due up to `at` and then on the event, and `then` covers both:
+Each step has `at`, the milliseconds since the first step, one event, and `then`. The client first acts on every timer due up to `at`, each at its own time, and then on the event. `then` covers both:
 
 | Event | Meaning |
 |---|---|
 | `start` | The application makes its first call, which asks nothing yet. Always the first step. |
-| `report` | The client read a [report](server-groups.md#the-report) from the server `from`. When a check of that server runs, its Connect-Ok carried the report. |
-| `noReport` | The server's Connect-Ok carried no report, though the client asked. |
-| `failed` | Something failed on `server`, named in `by`: `opening`, a connection or a check that could not be opened, `ping`, a watch that got no Pong in time, `ended`, a connection that ended in use, `watchEnded`, a watch that ended while idle, `credentials`, a refused sign-in, or `certificate`, one the client does not trust. |
-| `pong` | The watch of `from` measured a round trip of `roundTripMs`. The first value is the average. |
+| `report` | The client read a [report](server-groups.md#the-report) at the address `from`. When a check runs there, its Connect-Ok carried the report. |
+| `noReport` | The Connect-Ok read at the address `from` carried no report, though the client asked. |
+| `failed` | Something failed on `server`, named in `by`, which the next table explains. With `call`, it was the connection opened for that call. |
+| `pong` | The watch of `from` measured a round trip of `roundTripMs`. |
 | `inUse` | The number of connections in use from now on, for each server named. |
-| `choose` | The call numbered `call` asks for a server: a write without `reads`, and a declared read with `reads` and, unless it is current, `stalenessMs`. `failedOn` lists the servers it already failed on. `draw` holds the two places drawn among the servers left to draw from, counted from 0 in the order of their ids. |
-| `position` | An answer from `database` carried `value` and `current`, or `lost` is `true`: the answer to a write was lost. |
+| `choose` | The call numbered `call` asks for a server: a write without `reads`, and a declared read with `reads` and, unless it is current, `stalenessMs`. `after` is a position as text, `database` the call's database, `shop` when left out, and `failedOn` the servers the call already failed on. `draw` holds the two numbers it [draws](../Clients/server-groups.md#choosing-a-server), 0 and 0 when left out. |
+| `left` | The call numbered `call` has its connection, or its caller gave up. |
+| `pause` | Work is sent again after its attempt numbered `attempt`. `failedOn` and `reads` are those of the next attempt, and `unit` is the number drawn from 0 up to 1. |
+| `position` | An answer from `database` carried `value` and, when `true`, `current`, to a statement sent at `sentAt`, now when left out. Or `lost` is `true`: the client learned that the answer to a write was lost. |
+| `close` | The application closes the pool. |
 | `wait` | Nothing but time passed. |
+
+| `by` | What failed |
+|---|---|
+| `opening` | A connection could not be opened: the one for `call`, or else the running check. |
+| `ping` | A watch got no Pong in time. |
+| `ended` | A connection ended in use. |
+| `watchEnded` | A watch ended while idle. |
+| `credentials` | The server refused the sign-in. |
+| `certificate` | The client does not trust the server's certificate. |
 
 A `report` has the fields of the wire, those left out at these values:
 
 | Member | When left out |
 |---|---|
-| `group`, `instance`, `revision` | `1` |
+| `group`, `revision` | `1` |
+| `instance` | `1`. It counts the starts of one server, and no two servers ever share an instance on the wire. |
 | `number` | One more than the last report of the same server and `instance`, `1` for the first. |
 | `epoch`, `flags` | Never left out. `flags` holds `writes`, `reads`, `staleReads` and `outcomes`, for the bits `0x01` to `0x08`. |
 | `stalenessMs` | `0`. `null` stands for unknown. |
 | `reason` | None. |
 | `servers` | The trace's `servers`. |
+| `self` | The server whose letter is that of the address. `null` stands for none. |
 | `writable` | The server itself when `flags` holds `writes`, otherwise none. |
+| `over` | The check that runs at the address, or else a connection of the pool. `connection` is one of the pool although a check runs. `through` is one opened without `ServedHere`, to be carried on. |
 
-`then` names only what the step checks. A member it holds is compared whole:
+`then` names only what the step checks. A member it holds is compared whole. A server is named by its id, or by its address until it has one, and `a@g` is the server `a` at the address `g.test:5150`:
 
 | Member of `then` | What the client holds |
 |---|---|
 | `group` | The group's [state](../Clients/server-groups.md#states). |
-| `states` | The state of each server named. The others are not compared. |
+| `states` | The state of each server named, `null` for one the client does not know. The others are not compared. |
 | `writable` | The server a write would go to now, or `null`. |
-| `check` | Every server whose check began at this step, in the order of their ids. |
-| `ping` | Every server whose watch sent a Ping at this step, in that order. |
-| `chosen` | What each call was given at this step, by its number: a server, `wait`, `{"through": "b"}` for a connection to `b` that does not ask for `ServedHere`, or `{"error": "<code>"}`. It holds every call given something, and a call that goes on waiting is given nothing. |
-| `bounds` | What a declared read chosen at this step is sent with: `maxStalenessMs` and `minPosition`. |
+| `check` | Every server whose check began at this step, with its address when that is not its own letter's, sorted. |
+| `ping`, `probe` | Every server whose watch sent a Ping, and every one whose connections that await an answer did, sorted. |
+| `close`, `closeThrough`, `forget` | Every server whose idle connections closed, whose connections that carry work on closed, and that the client knows no more, sorted. |
+| `chosen` | What each call was given at this step, by its number: a server, `wait`, `{"through": "b"}` for a connection to `b` that does not ask for `ServedHere`, or `{"error": …}`. It holds every call given something, and a call that goes on waiting is given nothing. |
+| `bounds` | What the call chosen at this step is sent with, if it were sent now: `maxStalenessMs` and `minPosition`, or `null` when it is sent without the Read flag. |
+| `trusts` | The fingerprint of the list the client trusts for each server named, or `null`. |
+| `roundTrips` | The average round trip of each server named, or `null`. |
+| `changed` | Whether the application is told of a change. |
+| `pauseMs` | How long the `pause` of this step is. |
 
-A client passes when every trace matches after every step. One without background work passes over the traces that hold `ping`, and plays those with `watches` set to `false`.
+An `error` is a code of the client's own [errors](../Clients/server-groups.md#errors), `opening`, `credentials` or `certificate` for a server's own failure, `after` for a refused position, or `closed` for a closed pool.
+
+A client passes when every trace matches after every step. One that always has background work passes over the traces with `watches` set to `false`, and one that never has plays only those.
+
+### What is sent again
+
+`sentAgain` is the table of [what is sent again](../Clients/server-groups.md#what-is-sent-again), whole. Each row holds what it is about and `next`, and a member it leaves out stands for every value. So each combination of work and end is in exactly one row, and a client tests them all:
+
+| Member | Values |
+|---|---|
+| `work` | `statement`, a statement that is not a declared read, or a batch, `declaredRead`, `transaction`, a transaction function, and `pinned`, what runs on a lease, in a transaction begun by hand or on a single connection. |
+| `end` | `notWritten`, `notRun`, when a SessionEnded or SessionTerminated failed it, `answered`, with an error, and `lost`. |
+| `class` | For `answered`, the error's [class](requests.md#error-classes), or `unknown` for a byte the client does not know. |
+| `outcome` | For `answered`, `0`, `1`, or `null` when the error does not say it. |
+| `refusedUser` | For `answered` on a declared read, whether a server that only reads refused the user. |
+| `rows` | Whether the application was handed a row. |
+| `commitWritten` | For a transaction, whether its `COMMIT` was written. |
+| `next` | `again`, `uncounted`, again without counting the attempt, `onWritable`, once on the server that takes writes, `settle`, ask what became of the transaction, `unknown`, fail with an unknown outcome, or `fail`, with the error that ended the attempt. |
+
+`keepsServer` lists the classes after which the server does not count as one the call failed on.
+
+`settled` holds what follows when the client asked [what became of a transaction](../Clients/server-groups.md#a-lost-commit): after the `answer`, after an error of one of the classes in `refused`, when the answer was `lost`, and when the server does not answer such questions or the time is over, `notAnswered`. `next` is `return`, `again`, `ask`, once more after a pause, or `unknown`.
 
 ## groups.json
 
