@@ -267,6 +267,7 @@ CREATE VECTOR INDEX [in_migration] ON [Shop].[Products] ([Embedding]) USING VAMA
 
 ### Details
 
+- A search measures every point of the index that can match when there are no more than twice `SEARCH_LIST` times `MAX_DEGREE` of them, 12,800 with the default options, and reads no page then. Among more points it walks the index's graph, from the points nearest to the query. Vectors spread evenly over hundreds of dimensions, and narrow groups very far apart, may need a larger `SEARCH_LIST` than the default. Compare with an exact search, which leaves out `APPROXIMATE`, to see what your data needs.
 - `FILTER_FIELDS` accepts one to four stored scalar paths, and traversal admits only matching labels while the engine still checks the whole `WHERE`. A `PINNED REFERENCES` filter field labels the referenced identifier, so equality on the identifier uses the index whatever the revision.
 - A `STRING` label is the canonical text of a parameter: round-trip dates and times, Base64 for bytes, and invariant number text, compared without regard to case. An empty byte array is present empty text, apart from NULL.
 - A numeric label applies only when the value has an exact key at the field's width. Integer text such as `'1.0'` and `'100e-2'` works, floating-point and `DECIMAL` text keep the numeric comparison, and a conversion that would lose digits leaves the condition to exact execution.
