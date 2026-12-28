@@ -348,7 +348,7 @@ Each step has `at`, the milliseconds since the first step, one event, and `then`
 | Event | Meaning |
 |---|---|
 | `start` | The application makes its first call, which asks nothing yet. Always the first step. |
-| `report` | The client read a [report](server-groups.md#the-report) at the address `from`. When a check runs there, its Connect-Ok carried the report. |
+| `report` | The client read a [report](server-groups.md#the-report) at the address `from`. When a check runs there, its Connect-Ok carried the report. `openedFor` names the server the connection was opened for, where another has the address by now. |
 | `noReport` | The Connect-Ok read at the address `from` carried no report, though the client asked. |
 | `failed` | Something failed on `server`, named in `by`, which the next table explains. With `call`, it was the connection opened for that call. |
 | `answer` | A statement was answered on a connection to `from`, which counts as its [last answer](../Clients/server-groups.md#pools-and-watches) for a client without watches. |
@@ -358,17 +358,18 @@ Each step has `at`, the milliseconds since the first step, one event, and `then`
 | `left` | The call numbered `call` has its connection, or its caller gave up. |
 | `pause` | Work is sent again after its attempt numbered `attempt`. `failedOn` and `reads` are those of the next attempt, and `unit` is the number drawn from 0 up to 1. |
 | `position` | An answer from `database` carried `value` and, when `true`, `current`, to a statement sent at `sentAt`, now when left out. Or `lost` is `true`: the client learned that the answer to a write was lost. |
-| `close` | The application closes the pool. |
+| `close` | The application closes the pool. What follows changes nothing. |
 | `wait` | Nothing but time passed. |
 
 | `by` | What failed |
 |---|---|
 | `opening` | A connection could not be opened: the one for `call`, or else the running check. |
 | `ping` | A watch got no Pong in time. |
-| `ended` | A connection ended in use. |
+| `ended` | A connection ended in use, or a watch read SessionEnded or SessionTerminated. |
 | `watchEnded` | A watch ended while idle. |
 | `credentials` | The server refused the sign-in. |
 | `certificate` | The client does not trust the server's certificate. |
+| `connectRefused` | The server refused the `Connect` of `call` for [another reason](../Clients/server-groups.md#choosing-a-server) than the user. |
 
 A `report` has the fields of the wire, those left out at these values:
 
@@ -385,7 +386,7 @@ A `report` has the fields of the wire, those left out at these values:
 | `writable` | The server itself when `flags` holds `writes`, otherwise none. |
 | `over` | The check that runs at the address, or else a connection of the pool. `connection` is one of the pool although a check runs. `through` is one opened without `ServedHere`, to be carried on. |
 
-`then` names only what the step checks. A member it holds is compared whole. A server is named by its id, or by its address until it has one, and `a@g` is the server `a` at the address `g.test:5150`. In an event, an address still names the server the client reaches there, also when that server has an id:
+`then` names only what the step checks. A member it holds is compared whole. A server is named by its id, and by its address only until it has one, and `a@g` is the server `a` at the address `g.test:5150`. In an event, an address still names the server the client reaches there, also when that server has an id:
 
 | Member of `then` | What the client holds |
 |---|---|
@@ -402,7 +403,7 @@ A `report` has the fields of the wire, those left out at these values:
 | `changed` | Whether the application is told of a change. |
 | `pauseMs` | How long the `pause` of this step is. |
 
-An `error` is a code of the client's own [errors](../Clients/server-groups.md#errors), `opening`, `credentials` or `certificate` for a server's own failure, `after` for a refused position, or `closed` for a closed pool.
+An `error` is a code of the client's own [errors](../Clients/server-groups.md#errors), `opening`, `credentials`, `certificate` or `connectRefused` for a server's own failure, `after` for a refused position, or `closed` for a closed pool.
 
 A client passes when every trace matches after every step. One that always has background work passes over the traces with `watches` set to `false`, and one that never has plays only those.
 

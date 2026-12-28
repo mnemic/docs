@@ -30,6 +30,7 @@
     "User/INVALID_STATEMENT, nothing in doubt": "240000008100000000000800526566757365642e0011494e56414c49445f53544154454d454e5400",
     "User/INSUFFICIENT_PRIVILEGE, nothing in doubt": "290000008100000000000800526566757365642e0016494e53554646494349454e545f50524956494c45474500",
     "Transient/BUSY": "160000008100000000000800526566757365642e010442555359",
+    "User/INSUFFICIENT_PRIVILEGE": "280000008100000000000800526566757365642e0016494e53554646494349454e545f50524956494c454745",
     "User/AUTHENTICATION_FAILED": "270000008100000000000800526566757365642e001541555448454e5449434154494f4e5f4641494c4544"
   },
   "scenarios": [
@@ -678,6 +679,36 @@
         {"transaction": ["WORK"], "then": {"outcome": "success", "runs": 1}}
       ],
       "then": {"received": {"a": ["BEGIN", "WORK", "COMMIT", "SHOW"]}}
+    },
+    {
+      "name": "a database that a server that only reads does not have yet",
+      "about": "It was made a moment ago. The server that only reads refuses the Connect, and the one that takes writes has the last word, though the read asks for no such server. Neither is taken for a failed one.",
+      "section": "choosing-a-server",
+      "url": "tcp://app:secret@{a}/shop?reads=read-only",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "refuses": {"session": "User/INSUFFICIENT_PRIVILEGE"}}
+      },
+      "run": [
+        {"query": "ROWS", "withinMs": 500, "then": {"outcome": "success", "rows": 1}},
+        {"query": "ROWS", "withinMs": 500, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["ROWS", "ROWS"], "b": []}}
+    },
+    {
+      "name": "a database nobody has",
+      "about": "The server that takes writes refuses the Connect, and its word is final. The call fails at once with that error, and asks nobody else.",
+      "section": "choosing-a-server",
+      "url": "tcp://app:secret@{a},{b}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "refuses": {"session": "User/INSUFFICIENT_PRIVILEGE"}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}}
+      },
+      "run": [
+        {"execute": "WORK", "withinMs": 500, "then": {"outcome": "User/INSUFFICIENT_PRIVILEGE"}},
+        {"query": "ROWS", "withinMs": 500, "then": {"outcome": "User/INSUFFICIENT_PRIVILEGE", "rows": 0}}
+      ],
+      "then": {"received": {"a": [], "b": []}}
     }
   ]
 }

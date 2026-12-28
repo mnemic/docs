@@ -57,6 +57,7 @@ To read a write another process made, pass that process's `position` on as text 
 |---|---|---|---|---|---|
 | The pool | `MnemicPool` | `Pool` | `ConnectionPool`, `AsyncConnectionPool` | `Pool` | The pool each has |
 | Addresses | `Addresses` | `Addresses` | `addresses` | `with_addresses` | `addresses` |
+| Several fingerprints | `CertificateFingerprints` | `CertificateFingerprints` | `certificate_fingerprints` | `with_certificate_fingerprints` | `fingerprints` |
 | Where reads go, `writable` | `Reads` | `Reads` | `reads` | `with_reads` | `reads` |
 | Age of a read, none | `Staleness` | `Staleness` | `staleness` | `with_staleness` | `staleness` |
 | Stay on one address, off | `Direct` | `Direct` | `direct` | `with_direct` | `direct` |
@@ -72,6 +73,10 @@ To read a write another process made, pass that process's `position` on as text 
 | Told of a change | `ServersChanged` | `OnServersChanged` | `on_servers_changed` | `with_servers_changed` | `onServersChanged` |
 
 Java sets them on its options builder and reads them by methods. TypeScript gives times in milliseconds, in names that end in `Ms`: `stalenessMs`, `selectTimeoutMs`, `settleTimeoutMs`. The values of `reads` are the language's own enumeration or, in Python, TypeScript and PHP, the text the URL uses.
+
+An option for one host and port, where a client has it, stands for the first address. Beside `addresses` it is left out or says the same, and so it is with the option for one fingerprint beside the one for several.
+
+The time to wait for a server holds for a single connection and a lease too, which choose theirs when they open.
 
 The servers known now are, for each, its id, address, [state](#states), whether it takes writes, its epoch, how old its data may be, its reason, its round trip and its last failure. The callback gets the same view. The client runs one callback at a time and passes over a view a newer one replaced.
 
@@ -169,11 +174,13 @@ For the group:
 
 The client's group is the one of the option `group`, or else the first one a server told of. It stays the same until the pool closes.
 
-**One address and no group.** While one address is given and no group is known, the client works as with any single server. Each call opens the address itself, and a failure there is the failure of that call alone. There is no watch, no check and no timer, and nothing is sent again but by the rules of a single server. The option `group` changes none of this: the group is known only once a server told of it. The first report of a group ends that. The client then follows the group and opens a watch to each server, also to the first.
+**One address and no group.** While one address is given and no group is known, the client works as with any single server. Each call opens the address itself, and a failure there is the failure of that call alone. There is no watch, no check and no timer, and nothing is sent again but by the rules of a single server.
 
-**Split.** An address splits the group when no server of the client's group has ever answered there, and its last answer told of another group or of none. That is a mistake in the addresses, also when the list of the client's group names the address: which group the client follows depends on who answered first, and the outcome must not. A call whose server was chosen before that answer came runs there, but one that is being [carried on](#choosing-a-server) fails like those that wait.
+The option `group` changes none of this: the group is known only once a server told of it. When the address told of another group, or of none, and then nothing answers there, the client works like this again and no check runs. The first report of its group ends that. The client then follows the group and opens a watch to each server, also to the first.
 
-The state ends when the address tells of the client's group, or stops answering. A given address whose server belonged to the group once is only `Refused` when it tells of another later, and so is a server at an address only the list named. One address that tells of no group splits nothing unless the option `group` is set.
+**Split.** An address splits the group when no server of the client's group has ever answered there, and its last answer told of another group or of none. That is a mistake in the addresses, also when the list of the client's group names the address: which group the client follows depends on who answered first, and the outcome must not. A call that has its connection runs on. One that has none yet fails like those that wait, and so does one that is being [carried on](#choosing-a-server).
+
+The state ends when the address tells of the client's group, stops answering, or belongs to a server that answers for the group at another address. The client then reaches that server, whichever of its addresses answered first. A given address whose server belonged to the group once is only `Refused` when it tells of another later, and so is a server at an address only the list named. One address that tells of no group splits nothing unless the option `group` is set.
 
 **`direct`.** The state is always `Single`. A report then only fills [the servers known](#options-in-each-language) and gives a declared read its bounds. The list brings no server, and nothing [starts again](#who-takes-writes), so the pool keeps its [own writes](#own-writes) for its life. When `group` is set too and the server tells of another group or of none, the calls under way fail with `SERVERS_NOT_ONE_GROUP`.
 
@@ -214,16 +221,18 @@ A list that no `Up` server has had for two heartbeats is replaced by the newest 
 
 A server is known by its id, which its own reports name as `self`. A given address has no id until a server answers there. For each server the client keeps the given addresses that led to it, in the order it found them, and after them the one the list names. It uses the one that answered last. When a check fails there, or the server refuses the client, on a call's connection too, it turns to the next in that order, and after the last to the first. A failure at another address than the one in use, as of a check that began before the server answered elsewhere, turns to nothing.
 
+A given address belongs to the server that answered there last, also when the connection was opened for another one before the address led elsewhere. So it is never the given address of two servers.
+
 Whether the list names a server goes by its id in the list the client holds, whenever it is asked. A server the list names is never forgotten.
 
 | Who answers | What the client does |
 |---|---|
 | At a given address, a server it knows by another address | Adds the address to that server. |
 | At a given address, another server than before | Moves the address to the server that answered. The one before is reached by the address the list names, though it be the same one, and becomes `Suspect` when it has no other. It is forgotten when the list does not name it. |
-| At a told address, another server than the list says | Counts the check as failed. |
+| At a told address, another server than the list says, or one that names nobody yet | Counts the check as failed, also when the address is a given one that belongs to the server that answered. |
 | A server that names nobody, since it is in no list yet | Takes it for the server it expected, when the report has the `instance` of that server's last one, or when neither the client's list nor the report's names that server. Otherwise it is another server, without an id. |
 
-An address in the list that is also a given one belongs to the listed server at once, before it answered, also when the client knows that server by another address. A server that is not `Up` and is told another address than before is checked at once, starting at its first address. A watch whose server turns out to be another is closed, and each of the two gets its own.
+An address in the list that is also a given one belongs to the listed server as soon as the client takes the list, before that server answered, also when the client knows it by another address. A server that then answers there without a name parts the two again, and they stay apart until it names itself or a new list comes. A server that is not `Up` and is told another address than before is checked at once, starting at its first address. A watch whose server turns out to be another is closed, and each of the two gets its own.
 
 ### Events
 
@@ -231,15 +240,16 @@ An address in the list that is also a given one belongs to the listed server at 
 |---|---|
 | A report, on any connection that asked for `ServedHere` | Ignores it when it is not [newer](../Protocol/server-groups.md#when-reports-arrive), for the epoch and the list too, unless a check brought it. Otherwise the server is `Up`, the choice is worked out again and waiting calls go on. |
 | A server the list did not name before | Checks it. Its pool is made when it is first used. |
-| A server gone from the list | Forgets it, and closes its watch and idle connections. Leased ones finish their work and are closed. A server with a given address stays known as a place to begin: its idle connections close and it gets no read, but it keeps its watch. It is asked at the address that answered last, when that is a given one. |
-| A connection cannot be opened, or a watch answers no Ping within 5 s | `Up` to `Suspect`. The connections of that server that await an answer send a Ping at once. In any other state, only a check changes the state. |
-| A connection ends in use, or reads SessionEnded or SessionTerminated | The same. |
+| A server gone from the list | Forgets it, and closes its watch and idle connections. Leased ones finish their work and are closed, and a report that comes on one is ignored. A server with a given address stays known as a place to begin: its idle connections close and it gets no read, but it keeps its watch. It is asked at the address that answered last, when that is a given one. |
+| A connection cannot be opened, or a watch answers no Ping within 5 s. A `Connect` refused with the class `Transient` or `ResourcePressure`, or by the end of the session, is such an opening, and so is a watch refused for anything but the user | `Up` to `Suspect`. The connections of that server that await an answer send a Ping at once. In any other state, only a check changes the state. |
+| A connection ends in use, or reads SessionEnded or SessionTerminated, a watch too | The same. |
 | A server refuses the sign-in or its certificate is not trusted, on any connection | The server is `Refused`. |
+| A server refuses the `Connect` of a call for another reason, such as a database it does not have | The server stays as it is. The call [asks another, or fails](#choosing-a-server). |
 | A server becomes `Down` or `Refused` | Its round trip is forgotten, and its idle connections close. One that never was `Up` has none. Without watches, one that is `New` again may still have them. |
 | A watch ends while idle | Opens it again at once, and the server stays `Up`. Only a failed opening counts, since an idle limit may have ended the watch. |
 | [`STATEMENT_DRAINED`](../MqlReference/errors.md#statement_drained), or a conflict | Nothing. It says nothing about the server. |
 | A call finds no server | Checks every `Down` server now, and their waits start again at 0.5 s. Only the first of the calls that wait does so. One that begins to wait beside another changes no check, so the waits grow while calls wait. |
-| The pool closes | Closes every connection and watch. Waiting calls fail as for a closed pool, and a settlement ends as unknown. |
+| The pool closes | Closes every connection and watch. Waiting calls fail as for a closed pool, and a settlement ends as unknown. Nothing that happens later changes anything. |
 
 *At once* always leaves the gap between two checks of a server. A server that has neither a watch nor a check to come is checked too, whatever took its watch away.
 
@@ -256,7 +266,7 @@ Timers use a clock that never goes back.
 | Gap between checks | 0.5 s at least from the start of one check of a server to the start of the next. |
 | Choosing a server | 15 s, for every opening and pause of one attempt together. A failed opening does not start it again. |
 | Checks of a `Down` server | 0.5 s after the failure, doubling to 10 s with each check that fails, each drawn at random between half of the step and the whole. |
-| Checks of a `Refused` server | 10 s after the refusal, not drawn. |
+| Checks of a `Refused` server | 10 s after the refusal, not drawn. The same refusal on another connection meanwhile puts none off. |
 | Settling a lost commit | 30 s. |
 
 ### Choosing a server
@@ -272,6 +282,8 @@ Timers use a clock that never goes back.
 **The draw.** With the servers in the order of their ids, counted from 0, and *n* of them, the client draws two numbers *x* and *y* from 0 up to 1, 1 not included. The first place is ⌊*x*·*n*⌋. The second is ⌊*y*·(*n*−1)⌋, and one more when that is not below the first place.
 
 **A refused sign-in.** A server that only reads may not know a new user yet. A declared read it refused goes to the server that takes writes, whatever its `reads`. When that server refuses the user, the call fails at once with that refusal. When none takes writes in time, the call fails with the first refusal.
+
+**A refused `Connect`.** A server that only reads may not have a database yet that was made a moment ago, or may not open it. A declared read whose `Connect` it refused, for another reason than the user, counts it as a server it failed on and does not ask it again. When no other that only reads is left, the read goes to the server that takes writes, whatever its `reads`. The refusal of that server is final: the call fails at once with it, as each write does. When none takes writes in time, the call fails with the first refusal. With one address and no group, every refusal is final.
 
 The report in a new connection's own Connect-Ok is taken like any other. When the server does not fit after all, the connection goes to the pool of the server that answered, and the call chooses again.
 
@@ -297,7 +309,7 @@ The position of a write is unknown in each of these cases:
 - The answer is in doubt, with `outcome` 1.
 - The answer reports success without a position. The server leaves it out when it cannot tell it in time. That goes for each answer to a statement that is not a declared read, since the client cannot know that it wrote nothing. Inside a transaction only the answer to its `COMMIT` counts. The client's own question about a lost `COMMIT` writes nothing.
 
-The pool then sends declared reads as current until an answer says `mnemic.current`, to a statement it sent after it knew of the loss. An answer to a statement already under way may not cover the write.
+The pool then sends declared reads as current until an answer says `mnemic.current`, to a statement it sent after it knew of the loss. An answer to a statement already under way may not cover the write, and neither may one to a statement sent in the same millisecond.
 
 When a [lost COMMIT](#a-lost-commit) is settled as `committed`, the `Position` of that answer is the position of the write. Without one it is unknown. When it is settled as `not-committed`, nothing was written.
 
