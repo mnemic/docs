@@ -290,10 +290,29 @@ Returns:
 |---|---|
 | 1 | 'Ada L.' |
 
+Documents of one list that share a key take effect in list order, so the second one updates what the first one wrote:
+
+```sql
+INSERT INTO [Shop].[Products] (
+  ([Sku]: 'HOM-3010', [Name]: 'Tea towel', [Price]: 60, [Stock]: 5),
+  ([Sku]: 'HOM-3010', [Name]: 'Tea towel', [Price]: 60, [Stock]: 7)
+)
+ON CONFLICT DO UPDATE SET ([Stock]: [Stock] + EXCLUDED.[Stock])
+RETURNING [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'HOM-3010' | 5 |
+| 'HOM-3010' | 12 |
+
 ### Rules
 
 - **`EXCLUDED.[Field]` reads the value the `INSERT` proposed**, after its defaults and expressions. A plain `[Field]` reads the stored document, so `[Stock] + EXCLUDED.[Stock]` adds the two. A nested path, as `EXCLUDED.[Dimensions].[Width]`, and a function of the field, as `ENUM_LABEL(EXCLUDED.[Status])`, keep the field's type.
 - **Without a target, the conflict is on the primary key.** A target lists the fields of one unique index exactly, in one or several fields, nested scalar fields among them (`ON CONFLICT ([Address].[Email])`). A target that matches a non-unique index, or no index, could match several documents, so it fails with [`INVALID_STATEMENT`](errors.md#invalid_statement): `ON CONFLICT ([Country]): no index covers the target. ON CONFLICT requires a UNIQUE index on the target field(s).`, or `…: the index on this target is not UNIQUE.`
+- **A list that repeats a key conflicts with itself.** A document with the primary key of an earlier one in the list, or with its value under the target, meets that one as if it had been stored before the statement. `DO NOTHING` keeps the earlier one. `DO UPDATE` updates it, and counts 1 for each document. This holds inside a transaction too, and the list's order decides the result ([multi-row INSERT](#multi-row-insert)).
 - **`DO NOTHING` counts 0, and `DO UPDATE` counts 1.** The `SET` list of `DO UPDATE` follows [UPDATE](#update)'s rules, and it changes the fields it names.
 - **The proposed document is checked whole, also when a conflict wins**: unknown fields, `NOT NULL`, enums, `CHECK`s and validity, for `DO NOTHING` too. An unknown `EXCLUDED` path fails before the probe with [`UNKNOWN_FIELD`](errors.md#unknown_field) (`EXCLUDED field 'Nope' does not exist in the proposed row's schema.`).
 - **The probe uses the value the insert would store.** Defaults, generated keys, expressions and `NOW` are evaluated once before the probe, and an insert after a miss stores that same document. A NULL key part is no conflict.

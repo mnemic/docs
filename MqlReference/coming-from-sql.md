@@ -219,7 +219,7 @@ Written the SQL way, each statement below fails with an error that names what MQ
 | `INSERT … SELECT` | Read the rows, then insert them | An `INSERT` takes documents, not a query. | [INSERT](dml.md#insert) |
 | `UPDATE t SET Stock = 1` | `UPDATE [Shop].[Products] SET ([Stock]: 1) WHERE [Sku] = 'HOM-3002'` | `SET` takes a document of the fields it changes. | [UPDATE](dml.md#update) |
 | `UPDATE` or `DELETE` without `WHERE` | Add `WHERE`, or `CONFIRM UPDATE ALL` and `CONFIRM DELETE ALL` | A statement that changes every document says so. | [UPDATE](dml.md#update) |
-| `ON CONFLICT (Id) DO UPDATE SET Stock = excluded.Stock` | `ON CONFLICT DO UPDATE SET ([Stock]: EXCLUDED.[Stock])` | The same upsert, with a document in `SET`. | [ON CONFLICT](dml.md#insert--on-conflict-upsert) |
+| `ON CONFLICT (Id) DO UPDATE SET Stock = excluded.Stock` | `ON CONFLICT DO UPDATE SET ([Stock]: EXCLUDED.[Stock])` | The same upsert, with a document in `SET`. A list that repeats a key updates the document once for each, in list order, where PostgreSQL refuses the statement. | [ON CONFLICT](dml.md#insert--on-conflict-upsert) |
 
 ### Schema
 
