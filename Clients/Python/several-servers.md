@@ -64,7 +64,7 @@ One address that answers is enough, since a server tells the client of the other
 | `direct` | `direct` | `False` | Stays on the one address given, whatever its group. |
 | `group` | `group` | none | Refuses the servers of any other group than the one with this id. |
 | `own_writes` | none | `True` | Has a declared read wait until its server has what this pool wrote. |
-| `select_timeout` | none | 15 | How long a call waits for a server that fits, in seconds. |
+| `select_timeout` | none | 15 | How long a call waits for a server that fits, and how long it goes on while the servers change, in seconds. |
 | `settle_timeout` | none | 30 | How long `run_transaction` asks what became of a transaction whose `COMMIT` got no answer, and how long `transaction_outcome` asks, in seconds. |
 | `on_servers_changed` | none | none | Is told what the pool knows of its servers each time that changes. |
 
@@ -169,7 +169,13 @@ It prints:
 
 ## When another server takes over
 
-A pool sends a statement again when the first sending certainly had no effect, up to five times in all, and on another server when there is one ([what is sent again](../server-groups.md#what-is-sent-again)). `run_transaction` runs its function again as it does on one server ([when transactions collide](transactions.md#when-transactions-collide)). When the answer to its `COMMIT` is lost, it asks the servers what became of the transaction, and returns as if the answer had arrived.
+The calls of a pool ride out such a change: one that meets it takes longer and then succeeds. The pool sends a statement again when the first sending certainly had no effect, on another server that fits, or on the same one after a short pause ([what is sent again](../server-groups.md#what-is-sent-again)). `run_transaction` runs its function again for the same reasons. Both go on for the `select_timeout`, counted from the first attempt the change ended, and not for a number of attempts.
+
+When that time is over, the call raises what its last attempt failed with. It raises a `NoServerError` with that failure as its `__cause__` when no server fits it by then.
+
+Two transactions that collide are another matter. The `attempts` and the waits of a `RetryPolicy` count only the attempts that ended in a conflict or in a lack of resources ([when transactions collide](transactions.md#when-transactions-collide)). With `attempts=1` or `retry=None` the function runs once, also during a change.
+
+When the answer to the `COMMIT` of `run_transaction` is lost, the pool asks the servers what became of the transaction. It returns as if the answer had arrived when it committed, and runs the function again when it did not.
 
 What stays unknown is a `TransactionOutcomeUnknownError`: a statement whose answer was lost, or a `COMMIT` no server could tell about within the `settle_timeout`. Ask about it later by the transaction's id and how many seconds ago it began:
 
@@ -198,9 +204,11 @@ with mnemic.ConnectionPool(os.environ["MNEMIC_URL"]) as pool:
 
 The answer's `outcome` is `committed`, `not-committed`, `running` or `unknown`, whose `reason` then says why. An age that is too short can make the answer wrong, since the server may take a transaction it forgot for one it never saw. Measure it with a clock that goes on while the machine sleeps, which `time.monotonic()` does not do everywhere. Without an age, the answer is `unknown` for a transaction the server has no trace of.
 
-The question changes nothing, so `transaction_outcome` asks again when its own answer is lost or the server is busy. After the `settle_timeout` it raises a `TransactionOutcomeUnknownError` with the id you asked about. It raises a `NoServerError` when it found no server to ask.
+The question changes nothing, so `transaction_outcome` asks again when its own answer is lost or the server is busy. After the `settle_timeout` it raises a `TransactionOutcomeUnknownError` with the id you asked about, whatever its last question met. It raises a `NoServerError` when it found no server to ask within the `select_timeout`.
 
 A task that is cancelled, or a program that is interrupted, while `run_transaction` waits for its `COMMIT` gets a `TransactionOutcomeUnknownError` too, not the cancellation, since the transaction may have committed. So does a call that still asks what became of a transaction when the pool closes.
+
+Cancel the task to give up an asyncio `run_transaction`. A blocking one is given up by the `CancelHandle` you give the statements of its function: once it is cancelled, the next statement is refused, and the function does not run again.
 
 > [!IMPORTANT]
 > Never repeat a write whose outcome is unknown without asking first. It may have committed, and would then take effect twice.
@@ -239,7 +247,7 @@ NO_SERVER_ANSWERED True
 127.0.0.1:2 Down
 ```
 
-`waited` says how many seconds the call waited, and `servers` holds what the client knew of each server, as the pool's `servers` does at any time: its `id`, `address`, `state`, whether it `takes_writes`, how old its data may be, its `round_trip` and its last `failure`. The error's text names them all, and ends with `Nothing was sent.` when nothing of the call reached a server.
+`waited` says how many seconds the call waited, and `servers` holds what the client knew of each server, as the pool's `servers` does at any time: its `id`, `address`, `state`, whether it `takes_writes`, how old its data may be, its `round_trip` and its last `failure`. The error's text names them all, and ends with `Nothing was sent.` when nothing of the call reached a server. When an attempt of the call failed before, that failure is the error's `__cause__`.
 
 Three limits can end a call that waits:
 
