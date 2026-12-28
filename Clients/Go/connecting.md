@@ -79,7 +79,8 @@ db.example.com 5150 app shop true
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it. Any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns, and starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used.
 - The user name, when the URL has user information, is never empty. A URL without user information leaves the credentials to the `Config`.
-- The query, on a `tcps://` URL alone, may hold one `fingerprint` parameter: the fingerprint of the server's certificate, by which the client trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)).
+- The query, on a `tcps://` URL alone, may hold one `fingerprint` parameter: with one server, the fingerprint of the server's certificate, by which the client trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)).
+- A URL may name several servers that hold the same data, separated by commas, and say with `reads`, `staleness`, `direct` and `group` how to use them ([several servers](several-servers.md#give-the-addresses)).
 - On either scheme, `set.` parameters, such as `?set.slow_query_threshold=500ms`, start the session with their values ([session parameters at connect](#session-parameters-at-connect)).
 - A user name, password or database name that holds a character a URL reserves, such as a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded in a URL. The `Config`'s `User`, `Password` and `Database` fields take it as it is.
 
@@ -88,7 +89,7 @@ A URL that breaks the grammar is refused with a `*mnemic.URLError` before anythi
 ### Details
 
 - An IPv6 host may be written in any of its text forms, such as `[::ffff:192.0.2.1]`, and never with a zone.
-- These are refused: a query other than one `fingerprint` and `set.` parameters, a fingerprint named twice, of another form or on a `tcp://` URL, and a fragment.
+- These are refused: a query parameter of another name than `fingerprint`, `reads`, `staleness`, `direct`, `group` and `set.` with a parameter's name, a fingerprint named twice, of another form or on a `tcp://` URL, and a fragment.
 - So is a `set.` parameter without `=`, with an empty name, a name over 127 bytes or a value over 4,096 bytes, or named twice without regard to case, and more than 64 of them. So is a `set.` name with a character other than an ASCII letter, a digit, `_` and `.`.
 - These are refused too: a second path segment, a second `@`, an empty user name, an empty host or port, a port that is not 1 to 5 ASCII digits and a `%` without two hexadecimal digits behind it.
 - Every client reads a URL by the same rules ([connection URLs](../conventions.md#connection-urls)).
