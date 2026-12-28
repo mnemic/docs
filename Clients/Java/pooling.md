@@ -45,7 +45,7 @@ It prints:
 
 `query`, `execute`, `runTransaction`, `batch` and `subscribe` on the pool each lease a connection for one call. A query's lease is held until its rows run out or are closed, and a subscription's until it ends ([subscriptions](subscriptions.md)). A batch of no statements sends nothing and so leases none ([batches](transactions.md#batches)).
 
-Every connection of a pool has the URL's server, database, user and TLS setup, and the `ConnectionOptions` that `PoolOptions.connection` gives. Two pools never share one. A pool is safe to share between threads, and opens connections as leases need them.
+Every connection of a pool has the URL's database, user and TLS setup, and the `ConnectionOptions` that `PoolOptions.connection` gives. Two pools never share one. A pool is safe to share between threads, and opens connections as leases need them. They go to one server, or to each of [several servers](several-servers.md) that hold the same data.
 
 ## Leasing a connection
 
@@ -105,7 +105,7 @@ An `acquire` that opens a new connection takes as long as opening one does, at m
 
 | Option | Default | What it bounds |
 |---|---|---|
-| `maxSize` | 16 | The connections the pool holds. |
+| `maxSize` | 16 | The connections the pool holds to a server. |
 | `acquireTimeout` | 10 s | How long an `acquire` waits for a lease to come back. Zero fails at once when every connection is leased. |
 | `idleTimeout` | 5 min | How long an idle connection stays open. Zero keeps idle connections. |
 | `evictionInterval` | 1 min | How often the pool closes the idle connections past their timeout, and idle connections the server ended. |
@@ -163,6 +163,7 @@ exhausted: 1 connection, held: true
 ## See also
 
 - [Connection pools](../conventions.md#connection-pools)
+- [Several servers](several-servers.md)
 - [Connecting](connecting.md)
 - [Transactions](transactions.md)
 - [Telemetry](telemetry.md)

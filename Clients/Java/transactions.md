@@ -136,7 +136,7 @@ A statement the client refused before sending it aborts nothing, and why the cli
 - One refused for what it holds, such as a value outside its type's range, or one cancelled before it was written, is the function's own failure when the function throws it, and nothing when the function catches it.
 - One refused because the connection had already ended reports that end: a `ConnectionException`, including after you closed the connection, or the `SessionTerminatedException` the client throws for every request once the server ended the session. It decides as the connection's end when the function throws it, and is nothing when the function catches it.
 
-A `COMMIT` that was written and never answered, because the connection ended before its answer arrived, has an unknown outcome, since it may have committed. The function never runs again for it.
+A `COMMIT` that was written and never answered, because the connection ended before its answer arrived, has an unknown outcome, since it may have committed. The function never runs again for it. A pool of [several servers](several-servers.md#when-the-outcome-is-unknown) asks first what became of it.
 
 ### Rollbacks
 

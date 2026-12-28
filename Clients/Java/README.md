@@ -347,6 +347,7 @@ A statement or a sign-in the server refuses throws a `ServerException`, whose `e
 - [Subscriptions](subscriptions.md): change, dependency and plugin notifications.
 - [Temporal collections](temporal.md): every version of a document, written for an instant and read as of one or over a range.
 - [The pool](pooling.md): leasing connections, resetting sessions and sizing the pool.
+- [Several servers](several-servers.md): one pool for servers that hold the same data, where its reads go, and what it does when one fails.
 - [Cancellation](cancellation.md): timeouts, cancel handles, interrupts and what a cancelled write reports.
 - [Telemetry](telemetry.md): OpenTelemetry spans and metrics, and telemetry of your own.
 - [Code generation](codegen.md): the same records, generated from a database's catalog.

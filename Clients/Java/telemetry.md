@@ -89,6 +89,7 @@ Where the server answered no error, `error.type` is one of these ([telemetry](..
 | `ConnectionFailed` | A connection that could not be opened or ended, including rows held after a cancel past their bound. |
 | `ProtocolFault` | A frame that broke the protocol. |
 | `PoolExhausted` | A pool's statement that no connection was leased for within the acquire timeout. |
+| `NoServer` | None of several servers fitted the call within the time to choose one. |
 | `Refused` | A statement or value the client refused before sending it, for what it holds, for a limit or on a handle you finished. That is text that is not strict UTF-8 or a connection that used every request identifier. It is also a pool you closed, a lease you gave back, including a transaction made through it, or a transaction that already ended. |
 | `_OTHER` | Any other failure. |
 
@@ -108,6 +109,8 @@ A span ends when the statement's answer ends, including the last row of a query,
 | `db.client.connection.create_time` | s | Opening a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
+
+With [several servers](several-servers.md), each attempt at a statement is an operation of its own, and the pool has these metrics for each server by itself. `server.address` and `server.port` name the server.
 
 A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the `PoolOptions`' `name`. They also carry `db.system.name`, `db.namespace`, `server.address` and `server.port`, and report to the `Instrumentation` of the pool's connection options:
 
@@ -163,7 +166,7 @@ db.client.operation.duration s
 
 - The client calls `startOperation` on the thread that runs each statement, and each batch as one, with an `OperationInfo` holding the values above. Those are its `name()`, as `db.operation.name` names it, the `database()`, the `serverAddress()` and `serverPort()`, its `text()` and a batch's `batchSize()`.
 - The `Operation` it returns is ended once, with the failure the application receives or `null`. It may be ended on another thread, since a query ends with its rows, so it keeps what it needs itself.
-- `startPool` is called when a pool is made, with a `PoolInfo` of its name, address, port, database, `maxSize()` and `counts()`, the pool's statistics when they are read.
+- `startPool` is called when a pool is made, and once for each other server it connects to, with a `PoolInfo` of its name, address, port, database, `maxSize()` and `counts()`, the pool's statistics when they are read.
 - The `PoolInstruments` it returns hears each connection opened, each wait for a lease and each lease's use, and each acquire that timed out, until the pool closes it.
 - An implementation must not throw, since what it throws reaches the application.
 

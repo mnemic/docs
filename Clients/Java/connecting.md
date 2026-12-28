@@ -39,11 +39,12 @@ tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<va
 - The port is `5150` when the URL names none, the port a server listens on unless its operator chose another.
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it. Any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns. It starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used.
-- A `tcps` URL may end in `?fingerprint=` and the fingerprint of the server's certificate, which the client then trusts the server by ([a server's own certificate](#a-servers-own-certificate)).
+- Several servers that hold the same data are named one after another, separated by commas, and `reads`, `staleness`, `direct` and `group` in the query say how the client chooses among them ([several servers](several-servers.md)).
+- A `tcps` URL may end in `?fingerprint=` and the fingerprint of the server's certificate, which the client then trusts the server by ([a server's own certificate](#a-servers-own-certificate)). With several servers it may hold several, separated by commas.
 - A URL of either scheme may hold `set.` parameters, such as `?set.slow_query_threshold=500ms`, which start the session with their values ([session parameters at connect](#session-parameters-at-connect)).
 - Percent-encode a user name, password or database name that holds a character a URL reserves: a space, `@`, `:`, `/`, `?`, `#` or `%`. Or give the user and password to `ConnectionOptions.credentials`, which takes them as they are.
 
-The client refuses a URL it cannot read with an `IllegalArgumentException` before anything is sent. Such a URL has a query other than one `fingerprint` and `set.` parameters, a fragment or a second path segment, an empty user, host or port, or a `%` without two hexadecimal digits behind it ([URLs](../../Protocol/connection.md#urls)).
+The client refuses a URL it cannot read with an `IllegalArgumentException` before anything is sent. Such a URL has a query parameter it does not know, a fragment or a second path segment, an empty user, host or port, or a `%` without two hexadecimal digits behind it ([URLs](../../Protocol/connection.md#urls)).
 
 ## One connection, one session
 
