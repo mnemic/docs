@@ -511,7 +511,9 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
 
 ### Rotate the storage key
 
-1. Add a new key as the first line of the key file, and keep the current key below it:
+1. Back up the server identity and every database ([back up the server identity](backup-restore.md#back-up-the-server-identity)). The change writes every page of every database again. An interruption loses nothing, but a disk that fails under that load can.
+
+2. Add a new key as the first line of the key file, and keep the current key below it:
 
    ```sh
    echo "$(cat /proc/sys/kernel/random/uuid) $(head -c 32 /dev/urandom | base64)" \
@@ -522,7 +524,7 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
    sudo mv mnemic-storage-key.txt.new mnemic-storage-key.txt
    ```
 
-2. Start the server again on the new file. A container keeps the secret file it was created with, so recreate it:
+3. Start the server again on the new file. A container keeps the secret file it was created with, so recreate it:
 
    ```sh
    docker compose up --wait \
@@ -531,7 +533,9 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
 
    With a storage key, the server opens every database at its start and rewrites each one whose key is not the first line's under it. A start that rotates takes longer than one that rotates nothing.
 
-3. Check it worked. A database the start could not open keeps the key it had, and the start logs it in a row whose message begins `Database '<name>' did not open at the start`. A plugin that refuses its settings as a database opens is not logged that way: the server stops with exit code `2` and an `Invalid server configuration:` line instead, and serves nothing until the setting is fixed ([plugin settings](configuration.md#what-the-server-leaves-at-its-defaults)):
+   While a database's key changes, its pages pass through a file beside it, `<database>.mnemic.key-change`. It takes up to 16 MiB, and is deleted when the change ends. When the disk has no room for it, the database keeps the key it had and nothing of it is changed. Make room, and start the server again.
+
+4. Check it worked. A database the start could not open keeps the key it had, and the start logs it in a row whose message begins `Database '<name>' did not open at the start`. A plugin that refuses its settings as a database opens is not logged that way: the server stops with exit code `2` and an `Invalid server configuration:` line instead, and serves nothing until the setting is fixed ([plugin settings](configuration.md#what-the-server-leaves-at-its-defaults)):
 
    ```sh
    docker compose logs mnemic \
@@ -545,7 +549,9 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
    Every database opened under the new key
    ```
 
-   The old line may then leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken. A server plugin that protects files of its own under the old key may need the line longer, and its own documentation says when the line can go.
+   Once every database has opened under the new key, the old line may leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken. A server plugin that protects files of its own under the old key may need the line longer, and its own documentation says when the line can go.
+
+**If the power fails or the server is killed during the change**, start the server again with the same key file. The start goes on with the change, and no row is lost, however often it is interrupted. The log says so in a row whose message begins `A change of the storage key was interrupted and goes on`. Until the change has ended, a database needs both keys, and its `.key-change` file. Going back to the old key works the same way: put its line first again, keep the new key below it, and start the server.
 
 A start whose key file lists none of the keys the master database was encrypted under exits with code `2`. It prints `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE lists no key the databases of the data directory '/data' were encrypted under (ENCRYPTION_KEY_MISSING): they need the key '<key id>'. Keep every key a database still needs in the file, the current one first.`
 

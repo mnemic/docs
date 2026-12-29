@@ -123,6 +123,7 @@ The server keeps everything it stores in its data directory, `/data` in the cont
 | `_master.mnemic` | The server's own database: its users, roles, grants, TLS key, catalog of databases and audit state. |
 | `<database>.mnemic` | A database's file. |
 | `<database>.mnemic.wal` and `<database>.mnemic.wal.d` | The database's write-ahead log. |
+| `<database>.mnemic.key-change` | Pages on their way into the database's file while its [storage key changes](security.md#rotate-the-storage-key). After an interruption the next start needs it. |
 | `mnemic.lock` and `<database>.mnemic.lock` | The locks that keep a second server or a second open out. |
 | `required-plugins.json` | The plugins the data directory requires, once a plugin has recorded that it guards the directory's data ([plugins a data directory requires](#plugins-a-data-directory-requires)). |
 | `format-ceiling` | The data directory's [write format ceiling](#the-write-format-ceiling), and whether the operator holds it. |
