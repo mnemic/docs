@@ -87,8 +87,9 @@ A client reads its own writes, but not those of another process, when a read's d
 ```ts
 import { createClient, mql } from '@mnemic/client';
 
-await using writer = createClient(process.env['MNEMIC_URL'] ?? '');
-await using reader = createClient(process.env['MNEMIC_URL'] ?? '', { reads: 'nearest', stalenessMs: 60_000 });
+const url = process.env['MNEMIC_URL'] ?? '';
+await using writer = createClient(url);
+await using reader = createClient(url, { reads: 'nearest', stalenessMs: 60_000 });
 
 const { position } = await writer.execute(mql`UPDATE [Shop].[Products]
 SET ([Stock]: ${30})
