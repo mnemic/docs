@@ -64,7 +64,17 @@ Plan for two parts, and measure both on your own disk:
 
 The server reads the file in pieces of a megabyte, several at once. A file of 5 GB took 2.5 seconds on a local SSD that reads 2 GB a second. On a disk that reads 250 MB a second, 100 GB take about 7 minutes.
 
-A long open says every five seconds how far it is:
+Recovery reads and writes each page that the WAL changed once. It took 4 to 9 seconds for a WAL of 80 to 180 MB with changes of 25,000 to 65,000 pages, on a laptop that was busy with other work.
+
+A long open says every five seconds how far it is. Recovery comes first, and the log calls the WAL the recovery log. The first line estimates how long the recovery takes, and the last one says how long each part took:
+
+```text
+The database was not closed cleanly: recovery redoes the 381432 page changes of its recovery log (177 MB), in about 7 s. The database opens when this is done.
+Recovery has checked 13888 of 65013 pages against the log (21%), about 11 s left of this step. It writes no page until all are checked.
+Accelerated recovery complete in 12019 ms (log read in 1646 ms, pages checked in 4177 ms and redone in 3350 ms, data file made durable in 2845 ms): 383885 records, 320599 applied, 53920 PageLSN skips, 0 incarnation skips, 6913 left out.
+```
+
+Then the server reads the data pages:
 
 ```text
 Reading all 640101 pages of the file (5000 MB): the last data page and the row count of a collection are not kept for this file, so they are taken from its pages. The database opens when this is done.
@@ -72,7 +82,7 @@ Reading all 640101 pages of the file (5000 MB): the last data page and the row c
 Read all 640101 pages of the file in 12.2 s.
 ```
 
-Give an orchestrator's start limit room for it. A start that is ended before the database is open begins again from nothing.
+Give an orchestrator's start limit room for both. A start that is ended before the database is open begins again from nothing, and loses no committed write.
 
 ## Change the server's settings
 
