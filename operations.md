@@ -55,12 +55,11 @@ docker compose up --wait
 
 ### How long a database takes to open
 
-An open takes about as long for a large database as for a small one. The database keeps each collection's row count, its next generated key and the place where its next row goes, and an open reads a page or two for each collection and each index. Three things can make it longer:
+An open takes about as long for a large database as for a small one. The database keeps each collection's row count, its next generated key and the place where its next row goes, and an open reads a page or two for each collection and each index. Two things can make it longer:
 
 | Part | When | It takes longer with |
 |---|---|---|
 | Recovery | After a kill or a crash | The WAL written since the last checkpoint |
-| Reading the data pages of some collections | At every open, for a collection with temporal rows | The size of those collections |
 | Reading all data pages | At the first open after an upgrade from a release that did not keep the counts, after a restore, and at every open while the [write format ceiling](#the-write-format-ceiling) is held at level 1 | The size of the database file, and the disk's throughput |
 
 Recovery reads and writes each page that the WAL changed once. It took 4 to 9 seconds for a WAL of 80 to 180 MB with changes of 25,000 to 65,000 pages, on a laptop that was busy with other work.
@@ -82,6 +81,8 @@ Read all 640101 pages of the file in 12.2 s.
 ```
 
 Give an orchestrator's start limit room for both. A start that is ended before the database is open begins again from nothing, and loses no committed write.
+
+When a database with temporal collections is open, the server reads their rows once in the background. Queries and writes do not wait for it. Notifications of versions that begin or end do, and so do the referential actions and view updates of those instants ([subscriptions](MqlReference/subscriptions.md#rules)). While a collection is read, `DEFRAGMENT` makes room for the reading as it does for a long query.
 
 ## Change the server's settings
 
