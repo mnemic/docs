@@ -310,7 +310,9 @@ ALTER ENGINE RESUME 'EngineWide';
 RECLAIM ORPHAN PAGES;
 ```
 
-The first statement is needed only when the engine is quarantined. When `VERIFY DATABASE` reports `Healthy` after [`REOPEN DATABASE`](MqlReference/databases.md#reopening-a-database), nothing is lost, and you need no backup. The repair changes nothing when a page that is in use is damaged. Go on with step 2 then.
+The first statement is needed only when the engine is quarantined. When `VERIFY DATABASE` reports `Healthy` after [`REOPEN DATABASE`](MqlReference/databases.md#reopening-a-database), nothing is lost, and you need no backup. The repair changes nothing when a page that is in use is damaged: the database does not open then, or the damage is reported again. Go on with step 2.
+
+The message about the page names this way too, unless the server knows what uses the page. A page of an index that is in use looks the same to it, so try the way only when `BACKUP`, `VERIFY DATABASE` or the check in the background alone meets the page, and no query does.
 
 ### `VERIFY DATABASE` finds rows that only an index reaches
 
