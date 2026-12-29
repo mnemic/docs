@@ -55,7 +55,7 @@ docker compose up --wait
 
 ### How long a database takes to open
 
-An open takes about as long for a large database as for a small one. The database keeps each collection's row count, its next generated key and the place where its next row goes, and an open reads a page or two for each collection and each index, and one page for each 500 MB of the file. Two things can make it longer:
+An open takes about as long for a large database as for a small one. The database keeps each collection's row count, its next generated key and the place where its next row goes. An open reads a page or two for each collection and each index, and one page for each 500 MB of the file. So it does not find a damaged data page: a statement or a backup that reads the page does, or [the check of the pages](#check-integrity). Two things can make it longer:
 
 | Part | When | It takes longer with |
 |---|---|---|
