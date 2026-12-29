@@ -563,6 +563,8 @@ A user database whose key the file does not list does not stop the start. The se
 
 A plaintext backup cannot become a database of an encrypted server, so take the backups an encrypted server restores from that server, and keep each key its backups need in the key file. `RESTORE` refuses a plaintext backup with `The backup is a plaintext database and this database is encrypted, so the backup cannot be restored into it. Restore a backup of an encrypted database.`
 
+A copy of an encrypted data directory can be used beside its original, and a volume can go back to an older snapshot, because every start of the server encrypts with keys of its own. The one exception is a snapshot of a running machine that includes its memory. Resume it once at most: two servers that go on from the same memory encrypt different data with the same keys and counters, and somebody who has both data volumes can learn from that what they hold.
+
 The engine never derives a key from a password.
 
 ### The archive key
