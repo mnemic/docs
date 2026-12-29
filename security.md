@@ -535,9 +535,9 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
 
    With a storage key, the server opens every database at its start and rewrites each one whose key is not the first line's under it. A start that rotates takes longer than one that rotates nothing.
 
-   While a database's key changes, its pages pass through a file beside it, `<database>.mnemic.key-change`. It takes up to 16 MiB, and is deleted when the change ends. When the disk has no room for it, the database keeps the key it had and nothing of it is changed. Make room, and start the server again.
+   While a database's key changes, its pages pass through a file beside it, `<database>.mnemic.key-change`. It takes up to 16 MiB, and is deleted when the change ends. When the disk has no room for it, the start changes nothing. The database keeps the key it had, or still needs both keys when a change was interrupted before. Make room, and start the server again.
 
-4. Check it worked. A database the start could not open keeps the key it had, and the start logs it in a row whose message begins `Database '<name>' did not open at the start`. A plugin that refuses its settings as a database opens is not logged that way: the server stops with exit code `2` and an `Invalid server configuration:` line instead, and serves nothing until the setting is fixed ([plugin settings](configuration.md#what-the-server-leaves-at-its-defaults)):
+4. Check it worked. A database the start could not open is not under the new key alone, so keep the old line. The start logs the database in a row whose message begins `Database '<name>' did not open at the start`. A plugin that refuses its settings as a database opens is not logged that way: the server stops with exit code `2` and an `Invalid server configuration:` line instead, and serves nothing until the setting is fixed ([plugin settings](configuration.md#what-the-server-leaves-at-its-defaults)):
 
    ```sh
    docker compose logs mnemic \
