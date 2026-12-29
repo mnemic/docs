@@ -513,6 +513,8 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
 
 1. Back up the server identity and every database ([back up the server identity](backup-restore.md#back-up-the-server-identity)). The change writes every page of every database again. An interruption loses nothing, but a disk that fails under that load can.
 
+   A backup reads every page, so it also fails at a damaged one, and the key of a database with a damaged page does not change. [See to the page](troubleshooting.md#verify-database-reports-corruption) first.
+
 2. Add a new key as the first line of the key file, and keep the current key below it:
 
    ```sh
@@ -552,6 +554,12 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
    Once every database has opened under the new key, the old line may leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken. A server plugin that protects files of its own under the old key may need the line longer, and its own documentation says when the line can go.
 
 **If the power fails or the server is killed during the change**, start the server again with the same key file. The start goes on with the change, and no row is lost, however often it is interrupted. The log says so in a row whose message begins `A change of the storage key was interrupted and goes on`. Until the change has ended, a database needs both keys, and its `.key-change` file. Going back to the old key works the same way: put its line first again, keep the new key below it, and start the server.
+
+**If a page of a database is damaged**, the start refuses the change with [`PAGE_AUTHENTICATION`](MqlReference/errors.md#page_authentication), and the message names the key to put first again. The server serves the other databases, unless the page is in its own database, `_master`: then it ends.
+
+1. Put the old key's line first again, keep the new key below it, and start the server. The damaged database opens as it did before the change. The log names its damaged pages in a row whose message begins `The database goes back to its key with`.
+2. [See to the pages](troubleshooting.md#verify-database-reports-corruption). `RECLAIM ORPHAN PAGES` frees one that nothing uses. No connection can run it in `_master`: stop the server, create an empty file `_master.mnemic.reclaim-orphans` in the data directory, and start the server.
+3. Change the key again.
 
 A start whose key file lists none of the keys the master database was encrypted under exits with code `2`. It prints `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE lists no key the databases of the data directory '/data' were encrypted under (ENCRYPTION_KEY_MISSING): they need the key '<key id>'. Keep every key a database still needs in the file, the current one first.`
 
