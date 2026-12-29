@@ -982,7 +982,7 @@ INSERT INTO [Shop].[Products] ([Sku]: 'ELE-2001', [Name]: 'Aurora headphones', [
   [Stock]: 1);
 ```
 
-To fix it, change the value, or write with `ON CONFLICT` to skip or update the document that holds it ([upserts](dml.md#insert--on-conflict-upsert)). Not retryable: the same write collides again. SQLSTATE `23505`.
+To fix it, change the value, or write with `ON CONFLICT` to skip or update the document that holds it ([upserts](dml.md#insert--on-conflict-upsert)). Not retryable: the same write collides again. An insert that leaves out an `AUTOINCREMENT` key is the exception: it fails when another session [forces](dml.md#force-id) the number it was given, and gets the next number when you send it again, in a transaction after `ROLLBACK`. SQLSTATE `23505`.
 
 ### `UNKNOWN_FIELD`
 
