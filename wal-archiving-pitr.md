@@ -436,6 +436,8 @@ A server that was killed, or that stops at its start, can leave WAL behind that 
 
    It prints a line that begins `Published the WAL tail of 'shop', which ends at LSN`, and then says how far the archive now covers the database. The capture holds the data directory's lock, so no server starts on it meanwhile, and publishes only the last complete, validated group of records.
 
+   When the log ends in an unfinished transaction, the capture leaves that out and keeps its files in a directory beside the log, whose name ends in `.unfinished-` and a position. The report names it. Delete it once the database is restored and complete.
+
 3. Start the server once its fault is fixed, then restore from step 3 of [restore during an incident](#restore-during-an-incident):
 
    ```sh
