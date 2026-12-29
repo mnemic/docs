@@ -68,7 +68,7 @@ Recovery reads and writes each page that the WAL changed once. It took 4 to 9 se
 
 A long open says every five seconds how far it is. Recovery comes first, and the log calls the WAL the recovery log. The first line estimates how long the recovery takes, and the last one says how long each part took:
 
-```text
+```text generated
 The database was not closed cleanly: recovery redoes the 381432 page changes of its recovery log (177 MB), in about 7 s. The database opens when this is done.
 Recovery has checked 13888 of 65013 pages against the log (21%), about 11 s left of this step. It writes no page until all are checked.
 Accelerated recovery complete in 12019 ms (log read in 1646 ms, pages checked in 4177 ms and redone in 3350 ms, data file made durable in 2845 ms): 383885 records, 320599 applied, 53920 PageLSN skips, 0 incarnation skips, 6913 left out.
@@ -76,7 +76,7 @@ Accelerated recovery complete in 12019 ms (log read in 1646 ms, pages checked in
 
 Then the server reads the data pages:
 
-```text
+```text generated
 Reading all 640101 pages of the file (5000 MB): the last data page and the row count of a collection are not kept for this file, so they are taken from its pages. The database opens when this is done.
 262144 of 640101 pages read (40%), 410 MB/s.
 Read all 640101 pages of the file in 12.2 s.
