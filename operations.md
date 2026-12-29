@@ -60,9 +60,9 @@ An open takes about as long for a large database as for a small one. The databas
 | Part | When | It takes longer with |
 |---|---|---|
 | Recovery | After a kill or a crash | The WAL written since the last checkpoint |
-| Reading all data pages | At the first open after an upgrade from a release that did not keep the counts, after a restore, and at every open while the [write format ceiling](#the-write-format-ceiling) is held at level 1 | The size of the database file, and the disk's throughput |
+| Reading all data pages | At the first open after an upgrade from a release that did not keep the counts, after a restore, and at every open while the [write format ceiling](#the-write-format-ceiling) is held at level 1. An encrypted database reads them too when its recovery was itself cut off, and a collection whose count `VERIFY DATABASE` found wrong is read at the next open | The size of the database file, and the disk's throughput |
 
-When a write of the WAL fails while the database opens, the database opens and answers reads, but it refuses every write, naming `WAL_FLUSH_FAILED`, until you have corrected the disk fault and reopened the database ([writes return `WAL_FLUSH_FAILED`](troubleshooting.md#writes-return-wal_flush_failed)).
+When a write of the WAL fails while the database opens, for example on a full disk, the database can open and answer reads but refuse every write, naming `WAL_FLUSH_FAILED`. It takes writes again once you have corrected the disk fault and reopened the database ([writes return `WAL_FLUSH_FAILED`](troubleshooting.md#writes-return-wal_flush_failed)). After a crash the open can also fail with the error of the disk, as it does for an encrypted database. Nothing is lost then: correct the disk fault and open the database again.
 
 Recovery reads and writes each page that the WAL changed once. It took 4 to 9 seconds for a WAL of 80 to 180 MB with changes of 25,000 to 65,000 pages, on a laptop that was busy with other work.
 
