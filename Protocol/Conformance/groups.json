@@ -979,6 +979,86 @@
       "then": {"received": {"a": ["WORK"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
     },
     {
+      "name": "own writes after an answer in doubt that tells a position",
+      "about": "The position is the one the group had then, and says nothing of a write that may still take effect. So the next read asks for current data all the same.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["position 9, current", "Transient/BUSY, in doubt"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": ["schema", "row", "position 9, current", "end of rows"]}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "unknown"}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["ROWS", "ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}, {"maxStalenessMs": 5000, "minPosition": 9}]}}
+    },
+    {
+      "name": "own writes after an answer that breaks off behind its position",
+      "about": "The connection ends before the answer does. The write is lost as if nothing of its answer had come, and its position with it.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"WORK": ["position 9, current", "(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": ["schema", "row", "position 9, current", "end of rows"]}}
+      },
+      "run": [
+        {"execute": "WORK", "then": {"outcome": "unknown"}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["WORK"], "b": ["ROWS", "ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}, {"maxStalenessMs": 5000, "minPosition": 9}]}}
+    },
+    {
+      "name": "own writes after a lost answer inside a transaction",
+      "about": "The INSERT went with its transaction when the connection ended, so the next read may be as old as it asks. GRANT commits beside the transaction and may have taken effect, so the read after it asks for current data.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"INSERT": ["(close)"], "GRANT": ["(close)"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": ["schema", "row", "position 9, current", "end of rows"]}}
+      },
+      "run": [
+        {"lease": ["BEGIN TRANSACTION", "INSERT INTO [Test].[Rows] ([Id]: 1)"]},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}},
+        {"lease": ["BEGIN TRANSACTION", "GRANT [Writer] TO [app] ON DATABASE [shop]"]},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "INSERT", "BEGIN", "GRANT"], "b": ["ROWS", "ROWS", "ROWS"]}, "declared": {"b": [{"maxStalenessMs": 5000, "minPosition": null}, {"maxStalenessMs": 0, "minPosition": null}, {"maxStalenessMs": 5000, "minPosition": 9}]}}
+    },
+    {
+      "name": "own writes after an answer in doubt inside a transaction",
+      "about": "The server says that GRANT, which commits beside the transaction, may have taken effect, and not where.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"GRANT": ["Transient/BUSY, in doubt"]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": ["schema", "row", "position 9, current", "end of rows"]}}
+      },
+      "run": [
+        {"lease": ["BEGIN TRANSACTION", "GRANT [Writer] TO [app] ON DATABASE [shop]"]},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "GRANT"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
+      "name": "own writes after a lost answer inside a function",
+      "about": "The transaction function runs again after its connection ended, and the server then refuses GRANT. What the first GRANT did beside its transaction may stay all the same, so the next read asks for current data.",
+      "section": "own-writes",
+      "url": "tcp://app:secret@{a}/shop",
+      "servers": {
+        "a": {"tells": {"epoch": 7, "flags": ["writes", "reads", "staleReads"]}, "answers": {"GRANT": [["(close)"], ["User/INSUFFICIENT_PRIVILEGE, nothing in doubt"]]}},
+        "b": {"tells": {"epoch": 7, "flags": ["reads", "staleReads"], "writable": "a"}, "answers": {"ROWS": ["schema", "row", "position 9, current", "end of rows"]}}
+      },
+      "run": [
+        {"transaction": ["GRANT [Writer] TO [app] ON DATABASE [shop]"], "then": {"outcome": "User/INSUFFICIENT_PRIVILEGE", "runs": 2}},
+        {"query": "ROWS", "read": {"reads": "read-only", "stalenessMs": 5000}, "then": {"outcome": "success", "rows": 1}}
+      ],
+      "then": {"received": {"a": ["BEGIN", "GRANT", "BEGIN", "GRANT"], "b": ["ROWS"]}, "declared": {"b": [{"maxStalenessMs": 0, "minPosition": null}]}}
+    },
+    {
       "name": "a planned change of the server that takes writes",
       "about": "It refuses the work six times before the other server takes over, while it says that it takes writes. The function runs until it commits.",
       "section": "how-often-it-is-sent-again",
