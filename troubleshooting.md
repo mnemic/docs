@@ -64,6 +64,8 @@ Each client's *Connecting* page shows how it takes the fingerprint ([clients](Cl
 
 A server whose mutual TLS requires a client certificate refuses, in the TLS handshake, a client that presents none or one its client authorities did not issue ([mutual TLS](security.md#mutual-tls)). Under TLS 1.3 the client has finished its side of the handshake by then. So the refusal reaches the client as a connection that ends before the server's first answer, and the server logs `TLS handshake failed from` with the client's address. `mnemic-shell` prints `Could not connect: The connection to <host>:<port> ended after the TLS handshake, before the server answered the Connect`, followed by what such a server does and the reason the platform gives. The .NET client's open fails with the same message.
 
+Under TLS 1.2, which the shell and the .NET client speak on macOS, the refusal comes within the handshake. The message then begins with `The connection to <host>:<port> ended in the TLS handshake`, and the .NET client's open fails with an `AuthenticationException`.
+
 - Present a certificate one of the server's client authorities issued, as each client guide shows, such as the [.NET client's](Clients/DotNet/connecting.md#mutual-tls).
 - `mnemic-shell` on another computer, in a container of its own, presents the certificate `--certificate` names ([present a client certificate](shell.md#present-a-client-certificate)). The shell in the server's container needs none of yours: it connects through loopback without one under the default `MNEMIC_TLS_CLIENT_CERTIFICATES=require-remote`, and under `require` presents the one the server issued for its own host. If it runs as another user than the server's, it cannot read that certificate's file and says so.
 

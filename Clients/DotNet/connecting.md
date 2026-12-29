@@ -152,7 +152,7 @@ It prints:
 Connected with a certificate that holds its key: True
 ```
 
-The fingerprint in `MNEMIC_URL` still trusts the server's certificate, beside the client certificate. The server decides whether it accepts the client certificate, and refuses the handshake when it does not ([security](../../security.md#certificate-fingerprints)). Under TLS 1.3 that refusal reaches the client after its side of the handshake, so the open throws an `IOException` saying the connection ended after the TLS handshake, before the server answered the Connect ([troubleshooting](../../troubleshooting.md#the-connection-ends-after-the-tls-handshake)). Opens with different client certificates never share a pooled connection.
+The fingerprint in `MNEMIC_URL` still trusts the server's certificate, beside the client certificate. The server decides whether it accepts the client certificate, and refuses the handshake when it does not ([security](../../security.md#certificate-fingerprints)). Under TLS 1.3 that refusal reaches the client after its side of the handshake, so the open throws an `IOException` saying the connection ended after the TLS handshake, before the server answered the Connect ([troubleshooting](../../troubleshooting.md#the-connection-ends-after-the-tls-handshake)). Under TLS 1.2, which .NET speaks on macOS, it reaches the client within the handshake, so the open throws an `AuthenticationException` saying the connection ended in the TLS handshake. Opens with different client certificates never share a pooled connection.
 
 ## Credentials outside the connection string
 
