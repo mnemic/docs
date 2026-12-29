@@ -719,6 +719,7 @@ It answers `Shrink complete.`, or [`Shrink incomplete.`](#what-an-incomplete-ans
 - Rebuilding a secondary index after `DEFRAGMENT`, by `DROP INDEX` and `CREATE INDEX` in a migration, writes the new index into the lowest free pages and frees the old one, after which `SHRINK` can return more.
 - It returns only pages that no running read or write still uses, and it leaves a data page that a running write holds where it is. A page a read or a write holds waits for a later `SHRINK`.
 - It waits for an open transaction that has deleted or updated a row for at most the lock timeout for each collection, 30 seconds by default, and otherwise leaves the pages of that collection where they are. It does not fail for it, and names the collection in its answer.
+- A migration of another session that begins or commits while it runs ends it, as it ends other statements, with [`STATEMENT_DRAINED`](errors.md#statement_drained) or [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). What it moved stays moved, so run it again.
 
 ## RECLAIM ORPHAN PAGES
 
