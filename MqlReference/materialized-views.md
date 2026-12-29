@@ -563,6 +563,13 @@ Writers of one such view's sources take turns: a write outside a transaction wai
 
 A view of a [temporal collection](temporal.md) runs its whole query on each write, including `CANCEL VERSION`. It also runs it when a future version starts or a current one ends, including a scheduled `DELETE ... AT`. A run that fails at such a moment is retried, and the moment counts as delivered only once the view is current. The rows a temporal expiry's `ON REMOVE Cascade` or `SetNull` action changes maintain their own collections' views too.
 
+A query of the collection sees a version begin or end at its instant. The view, the rows that refer to an ended version and the subscribers of the collection follow within milliseconds as a rule, and later in two cases:
+
+- **An open transaction has written the collection.** It holds the view until it ends, so the view and the subscribers wait for that.
+- **Clients write the collection without a pause.** The server lets them go first, and holds out longer against the next one each time. The change comes through in about half a second when the view's query takes 100 milliseconds. A query that takes longer needs about four times as long as it takes itself. A client that writes at that moment waits for the server and does not fail because of it.
+
+Other collections wait in neither case.
+
 A query that reads a [`SERIES`](series.md#series) runs whole when its stored collection changes, and samples `NOW` in the series bounds then. An `INCREMENTAL` query that reads no stored collection, such as a series alone, has nothing to stay current from, and fails with [`INVALID_DEFINITION`](errors.md#invalid_definition). Use `REFRESH = MANUAL` for it.
 
 <a id="plain-views-as-maintained-sources"></a>
