@@ -433,12 +433,12 @@ To fix it, give the key a stable, non-empty id. Not retryable. No SQLSTATE analo
 
 Message: `A change of the storage key has not ended, so the key cannot change to another one yet. Nothing was written. Put the key '<id>' first in the key file to end the change, or '<id>' to go back, and keep the other keys below it. Once the database has opened, its key can change again.`
 
-A change of the storage key was interrupted, or refused at a damaged page, and the key file now has a third key first. The database's pages are under the old key and the one the change goes to, so it opens only with one of those two first. The database stays closed, and nothing in it changed:
+A change of the storage key was interrupted, or refused at a damaged page, and the key file now has a third key first. The database's pages are under the old key and the one the change goes to, so one of those two goes first. The database stays closed, and nothing in it changed:
 
 - When it is the server's own database, the server exits with code `2`. Its line begins `Invalid server configuration: the first key of MNEMIC_STORAGE_KEY_FILE does not fit`.
 - When it is a user database, the server serves the others. Every connect to that one fails with this code.
 
-To fix it, put one of the two keys the message names first in the key file, keep the other below it, and start the server again. After that start, any key can go first ([rotate the storage key](../security.md#rotate-the-storage-key)). Not retryable until the key file has changed. SQLSTATE `55000`.
+To fix it, put one of the two keys the message names first in the key file, keep the other below it, and start the server again. The key to go back to opens the database as before the change, also when a page is damaged. The key that ends the change does not: the start then answers [`PAGE_AUTHENTICATION`](#page_authentication), and the message names the key to go back to. Once the database has opened, any key can go first ([rotate the storage key](../security.md#rotate-the-storage-key)). Not retryable until the key file has changed. SQLSTATE `55000`.
 
 ### `ENCRYPTION_KEY_ID_MISMATCH`
 
