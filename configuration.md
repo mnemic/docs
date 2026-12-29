@@ -510,6 +510,7 @@ A key setting that does not fit the data directory stops the server at its start
 | `MNEMIC_STORAGE_KEY_FILE` on a data directory whose databases are not encrypted | [`ENCRYPTION_DOWNGRADE`](MqlReference/errors.md#encryption_downgrade) |
 | No `MNEMIC_STORAGE_KEY_FILE` on an encrypted data directory | [`ENCRYPTION_KEY_REQUIRED`](MqlReference/errors.md#encryption_key_required) |
 | A storage key file that lists no key the master database was encrypted under | [`ENCRYPTION_KEY_MISSING`](MqlReference/errors.md#encryption_key_missing) |
+| A storage key file with a third key first while a change of the master database's key has not ended | [`ENCRYPTION_KEY_CHANGE_UNFINISHED`](MqlReference/errors.md#encryption_key_change_unfinished) |
 | `MNEMIC_ARCHIVE_KEY_FILE` over a WAL archive the databases wrote without it, or no `MNEMIC_ARCHIVE_KEY_FILE` over a sealed one | [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](MqlReference/errors.md#wal_archive_protection_unsupported) |
 | An archive key file that lists no key the WAL archive was sealed under | [`WAL_ARCHIVE_KEY_MISSING`](MqlReference/errors.md#wal_archive_key_missing) |
 
