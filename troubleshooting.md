@@ -303,6 +303,15 @@ This goes for a page that fails its checksum ([`PAGE_CHECKSUM`](MqlReference/err
 
 When a collection's row says that it is quarantined, a statement met the damage first. [Resume its domain](MqlReference/health.md#alter-engine-resume) and run the statement again.
 
+**After a power loss while an index was being built,** the damaged page can be one of that index, which does not exist any more. Nothing uses the page, and every row is whole. Save the rows as in step 1 all the same. Then ask for the repair, and open the database again:
+
+```sql
+ALTER ENGINE RESUME 'EngineWide';
+RECLAIM ORPHAN PAGES;
+```
+
+The first statement is needed only when the engine is quarantined. When `VERIFY DATABASE` reports `Healthy` after [`REOPEN DATABASE`](MqlReference/databases.md#reopening-a-database), nothing is lost, and you need no backup. The repair changes nothing when a page that is in use is damaged. Go on with step 2 then.
+
 ### `VERIFY DATABASE` finds rows that only an index reaches
 
 `UnreachedRows` counts rows that an index finds and reading the whole collection does not, and rows on a page where no read looks for them. The message says which. A query that reads the whole collection leaves them out, and so does `COUNT(*)`. The rows are in the file. `[Mnemic].[Health]` names the collection:
