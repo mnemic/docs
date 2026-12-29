@@ -92,7 +92,7 @@ The planner chose a left-deep tree: the `StreamingLeftDeep` node `JoinPlan:join:
 | Strategy | When |
 |---|---|
 | `PkEquality` | A primary-key point read. |
-| `PkInList` | One primary-key seek per distinct member of an `IN` list on the primary key, or of an equality `OR` on it, read in page order with every row checked again. On a temporal collection each seek finds the version at the instant that is read. `Notes` names the seek count. |
+| `PkInList` | One primary-key seek per distinct member of an `IN` list on the primary key, or of an equality `OR` on it, read in page order with every row checked again. When the key also leads the `ORDER BY` and `SKIP` and `LIMIT` together need fewer rows than the list has members, the seeks follow that order and stop once the page is full, and `Direction` names it. On a temporal collection each seek finds the version at the instant that is read. `Notes` names the seek count. |
 | `PkRange` | A primary-key range scan. |
 | `TemporalIndex` | A declared-primary-key read at an instant of a temporal collection. |
 | `TemporalRange` | A bounded scan of the overlapping retained versions of one declared primary key. |
