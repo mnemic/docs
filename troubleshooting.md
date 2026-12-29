@@ -284,7 +284,7 @@ The code's class is `StructuralCorruption`. A file whose length is not a whole n
 
 ### Writes return `WAL_FLUSH_FAILED`
 
-A write of the WAL to disk failed after the server accepted a commit ([engine faults](MqlReference/errors.md#engine-faults)). The database refuses further writes and keeps answering reads that are safe.
+A write of the WAL to disk failed, after the server accepted a commit or while the database opened ([engine faults](MqlReference/errors.md#engine-faults)). The database refuses further writes and keeps answering reads that are safe.
 
 1. Stop writes, and keep the storage error and the database's files.
 2. Correct the disk or permission fault underneath.

@@ -62,6 +62,8 @@ An open takes about as long for a large database as for a small one. The databas
 | Recovery | After a kill or a crash | The WAL written since the last checkpoint |
 | Reading all data pages | At the first open after an upgrade from a release that did not keep the counts, after a restore, and at every open while the [write format ceiling](#the-write-format-ceiling) is held at level 1 | The size of the database file, and the disk's throughput |
 
+When a write of the WAL fails while the database opens, the database opens and answers reads, but it refuses every write, naming `WAL_FLUSH_FAILED`, until you have corrected the disk fault and reopened the database ([writes return `WAL_FLUSH_FAILED`](troubleshooting.md#writes-return-wal_flush_failed)).
+
 Recovery reads and writes each page that the WAL changed once. It took 4 to 9 seconds for a WAL of 80 to 180 MB with changes of 25,000 to 65,000 pages, on a laptop that was busy with other work.
 
 A long open says every five seconds how far it is. Recovery comes first, and the log calls the WAL the recovery log. The first line estimates how long the recovery takes, and the last one says how long each part took:
