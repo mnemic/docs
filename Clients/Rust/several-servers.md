@@ -201,6 +201,7 @@ It prints:
 A pool hides the change from your calls. Its `transaction`, its declared reads and the writes a server refused wait until another server takes writes, and go on there at once. A change that is over within the select timeout, 15 s, shows as a call that took longer, and not as an error:
 
 - A statement or a batch is sent again when the first sending certainly had no effect ([what is sent again](../server-groups.md#what-is-sent-again)). `transaction` runs its closure again.
+- A batch with a statement that may commit by itself, such as `COMMIT`, `GRANT` or an online `CREATE INDEX`, is sent again only when nothing of it was written. Otherwise it fails, and a part of it may be saved. A batch is safe when each of its statements begins with `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`.
 - When the answer to the `COMMIT` of `transaction` is lost, the pool asks the servers what became of it, and returns as if the answer had arrived.
 - The attempts and the waits of a `RetryPolicy` are for transactions that collide, and a change uses up none of them. With `with_max_attempts(1)`, a closure that ran never runs again, for a change neither.
 - When the change takes longer, the call fails with an [`Error::NoServer`](#when-no-server-fits), whose `source()` is the failure of its last attempt. When a server fits again but keeps failing the call, it fails with that failure itself.

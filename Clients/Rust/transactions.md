@@ -394,6 +394,7 @@ statement 1 failed, so nothing committed: Some("UNIQUE_VIOLATION")
 - Its `step()` is `BatchStep::Statement` with the failing statement's position, `BatchStep::Begin` when `BEGIN TRANSACTION` failed or `BatchStep::Commit` when `COMMIT` did. Its `outcomes()` hold the answers before it, and its `error()` is the failure, which `code()` and `class()` read through.
 - Its `rollback()` is the failure of the `ROLLBACK` when the server answered that one with an error, and otherwise `None`.
 - A batch does not run again on its own, except on a pool of [several servers](several-servers.md#when-another-server-takes-over) when it certainly had no effect. `batch_with` takes its `Isolation`.
+- Leave `COMMIT`, `ROLLBACK` and what commits by itself, such as `GRANT`, out of a batch. A failure after such a statement does not take back what it saved.
 - An empty batch returns an empty `Vec` and sends nothing, not even its `BEGIN TRANSACTION`.
 
 ## Unknown commit outcomes
