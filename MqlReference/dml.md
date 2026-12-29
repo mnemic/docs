@@ -176,6 +176,7 @@ Returns:
 
 - The key is required, and a `FORCE ID` without one fails with [`INVALID_STATEMENT`](errors.md#invalid_statement). 0 and negative values are valid forced keys. A forced 0 does not conflict with an insert that leaves the key out, while `ON CONFLICT` with `FORCE ID` handles a conflict on that exact key.
 - The generator moves past a forced key and never goes back below its highest value. A forced key at the type's ceiling uses up the generator, so a later generated insert fails with `INVALID_VALUE` and the counter keeps its value, as a PostgreSQL sequence at its limit does.
+- One key names one row, forced or generated. Forcing a number that the generator has given to a row of an open transaction fails with [`UNIQUE_VIOLATION`](errors.md#unique_violation), also when that transaction rolls back later. An insert that leaves the key out fails the same way when another session forces its number at that moment; send it again, and it gets the next number.
 - Numbers the generator handed out are never given back, so a failed insert or a rollback leaves a gap. After a crash, a number that left no durable trace may be handed out again.
 - `EXPLAIN INSERT … FORCE ID` notes the forced key and the generator's move past it.
 
