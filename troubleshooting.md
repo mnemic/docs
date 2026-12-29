@@ -304,7 +304,7 @@ Do not resume writes merely because the storage device appears writable again.
 
 This goes for a page that fails its checksum ([`PAGE_CHECKSUM`](MqlReference/errors.md#page_checksum), or `PAGE_AUTHENTICATION` in an encrypted database), whether `VERIFY DATABASE`, the check in the background or a query found it. It goes for [`COLLECTION_PAGES_DAMAGED`](MqlReference/errors.md#collection_pages_damaged) as well, where each page is intact and pages of one collection do not fit together. `VERIFY DATABASE` goes on to the end of its scan. Its count is evidence, not an instruction to edit the pages it names.
 
-When a collection's row says that it is quarantined, a statement met the damage first. [Resume its domain](MqlReference/health.md#alter-engine-resume) and run the statement again.
+When a collection's row says that it is quarantined, a statement met the damage first, or the work the database does by itself after a start. That work reads the temporal collections each time, so the row can come back after a restart. [Resume its domain](MqlReference/health.md#alter-engine-resume) and run the statement again.
 
 **After a kill or a power loss**, the start can write the whole file of an encrypted database again. It does so when the server ended as it began the log again, and for a database copied without its `.wal` file. Damaged pages stay as they are, and the database opens, unless it needs one of them to open. The log names them in a row whose message contains `was rewritten with`. See to them with the steps above.
 
