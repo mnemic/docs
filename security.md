@@ -553,7 +553,9 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
 
    Once every database has opened under the new key, the old line may leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken. A server plugin that protects files of its own under the old key may need the line longer, and its own documentation says when the line can go.
 
-**If the power fails or the server is killed during the change**, start the server again with the same key file. The start goes on with the change, and no row is lost, however often it is interrupted. The log says so in a row whose message begins `A change of the storage key was interrupted and goes on`. Until the change has ended, a database needs both keys, and its `.key-change` file. Going back to the old key works the same way: put its line first again, keep the new key below it, and start the server.
+**If the power fails or the server is killed during the change**, start the server again with the same key file. The start goes on with the change, and no row is lost, however often it is interrupted. The log says so in a row whose message begins `A change of the storage key was interrupted and goes on`.
+
+**Until the change has ended**, a database needs both keys, and its `.key-change` file. Let no earlier release open it before then: it does not know the file, and pages that only the file holds whole are lost. Going back to the old key works the same way: put its line first again, keep the new key below it, and start the server.
 
 **If a page of a database is damaged**, the start refuses the change with [`PAGE_AUTHENTICATION`](MqlReference/errors.md#page_authentication), and the message names the key to put first again. The server serves the other databases, unless the page is in its own database, `_master`: then it ends.
 
