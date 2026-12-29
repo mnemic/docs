@@ -314,8 +314,10 @@ The keyboard is still in stock: True
 
 - The first statement that fails stops the batch. The client cancels the statements still unanswered, rolls the transaction back and raises `BatchError`.
 - `BatchError`'s `index` names the failing statement, its `outcomes` hold the answers before it, and its `error`, also its cause, is the failure.
-- A `BEGIN TRANSACTION` or `COMMIT` that fails raises its own error, and a batch does not run again on its own.
+- A `BEGIN TRANSACTION` or `COMMIT` of the client's that fails raises its own error.
 - An empty batch returns an empty list and sends nothing, not even its `BEGIN TRANSACTION`.
+
+A batch does not run again on its own, except on a pool of [several servers](several-servers.md#when-another-server-takes-over), which sends one again that certainly had no effect. That holds for a batch whose statements all begin with `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`. Any other statement may save something by itself, as a `COMMIT` or a `GRANT` among them does, so such a batch is sent again only when nothing of it was written. What it saved itself stays, also when it raises a `BatchError` ([what is sent again](../server-groups.md#what-is-sent-again)).
 
 ## Distributed transactions
 

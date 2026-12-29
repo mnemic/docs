@@ -169,7 +169,7 @@ It prints:
 
 ## When another server takes over
 
-The calls of a pool ride out such a change: one that meets it takes longer and then succeeds. The pool sends a statement again when the first sending certainly had no effect, on another server that fits, or on the same one after a short pause ([what is sent again](../server-groups.md#what-is-sent-again)). `run_transaction` runs its function again for the same reasons. Both go on for the `select_timeout`, counted from the first attempt the change ended, and not for a number of attempts.
+The calls of a pool ride out such a change: one that meets it takes longer and then succeeds. The pool sends a statement again when the first sending certainly had no effect, on another server that fits, or on the same one after a short pause ([what is sent again](../server-groups.md#what-is-sent-again)). A [batch](transactions.md#batches) counts as one statement, unless one of its statements may save something by itself. `run_transaction` runs its function again for the same reasons. Both go on for the `select_timeout`, counted from the first attempt the change ended, and not for a number of attempts.
 
 When that time is over, the call raises what its last attempt failed with. It raises a `NoServerError` with that failure as its `__cause__` when no server fits it by then.
 
