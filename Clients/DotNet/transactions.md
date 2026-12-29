@@ -149,7 +149,7 @@ The first failure decides what happens next:
 | A `COMMIT` written and never answered | Throws: the outcome is unknown, since it may have committed. It throws the connection's failure, or `TransactionOutcomeUnknownException` with [`ReportUnknownCommitOutcomes`](#unknown-commit-outcomes). |
 | A `COMMIT` answered with an unknown outcome | Throws `TransactionOutcomeUnknownException` and never runs again, whatever its class. |
 | A statement failed with `ROLLBACK_CLEANUP_FAILED`, an [engine fault](../../MqlReference/errors.md#engine-faults) | Throws, since the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |
-| Your cancellation token stopped it | Throws `OperationCanceledException` and never runs again. |
+| Your cancellation token stopped it | Throws `OperationCanceledException` and never runs again. When it stopped the call between two runs, the `InnerException` is what the last one failed with. |
 | A statement's own token cancelled the statement, or the function left its rows before their end | Rolls back and throws what the statement ended with, `OperationCanceledException` as a rule. It never runs again, whatever answered the statement. |
 
 ### Details
@@ -312,6 +312,7 @@ Statement 1 failed with UNIQUE_VIOLATION, after 1 that succeeded, so nothing com
 
 - The first statement that fails stops the batch with `MqlBatchException`. Its `StatementIndex` is the failed statement's position, `CompletedResults` the answers before it, and `InnerException` the failure.
 - The statements written after it are cancelled, those still unwritten are never sent, and the transaction rolls back, so nothing of the batch commits, also when the failure was a read.
+- A `COMMIT` or a `ROLLBACK` among your own statements ends the batch's transaction there. What was committed before the failure stays, although the batch throws `MqlBatchException`: `CompletedResults` says how far it came.
 - A `COMMIT` whose outcome is unknown throws `TransactionOutcomeUnknownException` naming the batch's transaction, not `MqlBatchException`, since the batch may have committed ([unknown commit outcomes](#unknown-commit-outcomes)). One written whose answer never came throws `IOException` without `ReportUnknownCommitOutcomes`, and its message says that running the batch again may apply it twice.
 - A `ROLLBACK` answered with an error closes the connection, as a transaction function's does. The client throws a `TransactionCleanupException` whose first inner exception is the `MqlBatchException` and which answers as the batch's failure.
 - An empty batch sends nothing and returns no answers.
