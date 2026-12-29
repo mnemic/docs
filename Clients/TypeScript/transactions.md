@@ -167,7 +167,9 @@ It prints:
 Statement 1 failed, so nothing committed.
 ```
 
-The first statement that fails stops the batch: the client cancels the statements still unanswered, rolls the transaction back and throws `MnemicBatchError`. Its `index` names the failing statement, `-1` for `BEGIN TRANSACTION` and the number of statements for `COMMIT`. Its `results` hold the answers before it, and its `cause` is the failure. A batch does not run again on its own.
+The first statement that fails stops the batch: the client cancels the statements still unanswered, rolls the transaction back and throws `MnemicBatchError`. Its `index` names the failing statement, `-1` for `BEGIN TRANSACTION` and the number of statements for `COMMIT`. Its `results` hold the answers before it, and its `cause` is the failure.
+
+A batch does not run again on its own, except on a client of [several servers](several-servers.md#when-the-outcome-is-unknown), which sends one again that certainly had no effect. A batch whose statements may commit by themselves is sent again only when nothing of it was written. That is each batch with a statement that begins with another word than `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`, such as a `COMMIT` or a `GRANT` ([why](../server-groups.md#what-is-sent-again)). What such a statement committed stays committed, also when the batch throws `MnemicBatchError`.
 
 ## Unknown commit outcomes
 
