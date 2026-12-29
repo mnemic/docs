@@ -561,7 +561,7 @@ Writers of one such view's sources take turns: a write outside a transaction wai
 
 ### Temporal sources
 
-A view of a [temporal collection](temporal.md) runs its whole query on each write, including `CANCEL VERSION`. It also runs it when a future version starts or a current one ends, including a scheduled `DELETE ... AT`. A run that fails at such a moment is retried, and the moment counts as delivered only once the view is current. The rows a temporal expiry's `ON REMOVE Cascade` or `SetNull` action changes maintain their own collections' views too.
+A view of a [temporal collection](temporal.md) runs its whole query on each write, including `CANCEL VERSION`. It also runs it when a future version starts or a current one ends, including a scheduled `DELETE ... AT`. A run that fails at such a moment is retried, and the moment counts as delivered only once the view is current. Moments that pass while the database is closed, or before its first statement after a start, are made up for in the background when that statement comes. Until that is done, a moment after the start, the view can still show the rows from before. The rows a temporal expiry's `ON REMOVE Cascade` or `SetNull` action changes maintain their own collections' views too.
 
 A query of the collection sees a version begin or end at its instant. The view, the rows that refer to an ended version and the subscribers of the collection follow within milliseconds as a rule, and later in two cases:
 
