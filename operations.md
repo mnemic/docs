@@ -55,14 +55,13 @@ docker compose up --wait
 
 ### How long a database takes to open
 
-Plan for two parts, and measure both on your own disk:
+An open takes about as long for a large database as for a small one. The database keeps each collection's row count and the place where its next row goes, and an open reads a page or two for each collection and each index. Three things can make it longer:
 
 | Part | When | It takes longer with |
 |---|---|---|
 | Recovery | After a kill or a crash | The WAL written since the last checkpoint |
-| Reading the data pages | At every open | The size of the database file, and the disk's throughput |
-
-The server reads the file in pieces of a megabyte, several at once. A file of 5 GB took 2.5 seconds on a local SSD that reads 2 GB a second. On a disk that reads 250 MB a second, 100 GB take about 7 minutes.
+| Reading the data pages of some collections | At every open for a collection with temporal rows, and after a kill or a crash for one with generated keys | The size of those collections |
+| Reading all data pages | At the first open after an upgrade from a release that did not keep the counts, after a restore, and at every open while the [write format ceiling](#the-write-format-ceiling) is held at level 1 | The size of the database file, and the disk's throughput |
 
 Recovery reads and writes each page that the WAL changed once. It took 4 to 9 seconds for a WAL of 80 to 180 MB with changes of 25,000 to 65,000 pages, on a laptop that was busy with other work.
 
@@ -74,7 +73,7 @@ Recovery has checked 13888 of 65013 pages against the log (21%), about 11 s left
 Accelerated recovery complete in 12019 ms (log read in 1646 ms, pages checked in 4177 ms and redone in 3350 ms, data file made durable in 2845 ms): 383885 records, 320599 applied, 53920 PageLSN skips, 0 incarnation skips, 6913 left out.
 ```
 
-Then the server reads the data pages:
+When the server reads all pages, it does so after the recovery, in pieces of a megabyte, several at once. A file of 5 GB took 2.5 seconds on a local SSD that reads 2 GB a second. On a disk that reads 250 MB a second, 100 GB take about 7 minutes. Its lines in the log:
 
 ```text generated
 Reading all 640101 pages of the file (5000 MB): the last data page and the row count of a collection are not kept for this file, so they are taken from its pages. The database opens when this is done.

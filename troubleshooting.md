@@ -332,7 +332,7 @@ This is what to do whatever is damaged, unless `VERIFY DATABASE` says to drop an
 
 **Repair nothing in place.** An index built again from rows that are older, lost or out of reach makes that final. So does a schema change.
 
-1. **Stop writing to the database, and do not restart it yet, since it may not open again.** An open reads each collection's pages in their order, and fails when they do not fit together.
+1. **Stop writing to the database, and do not restart it yet, since it may not open again.** An open that has to read a collection's pages, as after a crash, fails when they do not fit together.
 2. **Copy its files:** the database's file, the one that ends in `.wal`, and the directory that ends in `.wal.d` ([restore a database](backup-restore.md#restore-a-database)). The server can go on running.
 3. **Read the rows, past whatever is damaged, and save them:**
 
