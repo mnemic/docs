@@ -57,7 +57,9 @@ A 1.x release that changes a format writes it under a new version of that format
 
 The database file and the WAL also have a version `2`, which records the commit origin position a plugin that takes part in a database's commits needs. Only such a database is written in it. It begins at the open where that plugin first registers, or with the first change a plugin offers it from another database, even one the database then refuses.
 
-From then on the database's file header is version `2`, in both of its copies. So are the WAL segments it writes, including the copies of them that its backups and its WAL archive hold. The backup and WAL archive formats themselves stay at version `1`. Every other database stays at version `1`, byte for byte. A database at version `2` stays there, also when it is opened without the plugin.
+From then on the database's file header is version `2`, in both of its copies. The backup and WAL archive formats themselves stay at version `1`. A database at version `2` stays there, also when it is opened without the plugin.
+
+Every other database keeps version `1` in its file header. Unless the write format ceiling is held at level `1`, the WAL of every database is written at version `4`, and its catalog keeps the row counts, which 1.0 refuses with `CATALOG_METADATA_CORRUPT`.
 
 1.0.0 and 1.0.1 read only version `1`. They refuse a database whose header is version `2` with `HEADER_FORMAT_VERSION`, before they write anything:
 
@@ -75,7 +77,7 @@ A file, a record or a message of a version no 1.x release wrote is refused rathe
 
 ## Format levels
 
-A format level names the formats a release may write. Level `1` holds every format 1.0 writes, version `1` of each. Level `2` adds version `2` of the database file, the WAL and vector-index data, the portable state cut a plugin writes, and two records: the plugins a data directory requires, and the mark of a staged snapshot as another host's. It also adds a role that carries a server permission. A release reads every level of its major up to its newest, and writes no level above its data directory's write format ceiling ([the write format ceiling](operations.md#the-write-format-ceiling)).
+A format level names the formats a release may write. Level `1` holds every format 1.0 writes, version `1` of each. Level `2` adds version `2` of the database file and of vector-index data, versions `2` to `4` of the WAL, and the row counts a database keeps in its catalog. It also adds the portable state cut a plugin writes, a role that carries a server permission, and two records: the plugins a data directory requires, and the mark of a staged snapshot as another host's. A release reads every level of its major up to its newest, and writes no level above its data directory's write format ceiling ([the write format ceiling](operations.md#the-write-format-ceiling)).
 
 While the ceiling is held at level `1`, the server writes only what 1.0 reads: every database, backup, WAL and WAL archive keeps version `1`, and every statement 1.0 accepted keeps its answer. What would write level `2` is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised) before anything is written:
 

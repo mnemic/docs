@@ -136,7 +136,11 @@ After going back, the earlier release shows the last sign-ins it recorded itself
 
 ## Roll back
 
-To go back to the release you upgraded from, start that release on a new data volume and restore the backups you took before the upgrade. The upgraded volume stays as it is, because a later release may write data an earlier one cannot read. A role that carries a server permission is such data: 1.0 refuses to start on a data directory that holds one. It logs [`AUTH_CATALOG_SEMANTICS`](MqlReference/errors.md#auth_catalog_semantics) and exits with code `3`, and that is the sign to roll back to the backups ([roles and permissions](MqlReference/auth-admin.md#roles-and-permissions)). While the write format ceiling is held at a level the earlier release writes, start that release on the same data volume instead ([keep going back possible](#keep-going-back-possible)).
+To go back to the release you upgraded from, start that release on a new data volume and restore the backups you took before the upgrade. The upgraded volume stays as it is, because a later release may write data an earlier one cannot read.
+
+From its first start on, a later release keeps row counts in the catalog of every database, which 1.0 does not know. So 1.0 refuses to start on the data directory. It logs [`CATALOG_METADATA_CORRUPT`](MqlReference/errors.md#catalog_metadata_corrupt) with `contains unknown flag bits` and exits with code `3`, and that is the sign to roll back to the backups. Nothing is damaged: the later release still starts on the directory.
+
+While the write format ceiling is held at a level the earlier release writes, start that release on the same data volume instead ([keep going back possible](#keep-going-back-possible)).
 
 > [!WARNING]
 > A rollback restores the state of the backups: every write made since the upgrade is lost. Keep the upgraded data volume until you are sure you need none of it.
