@@ -292,7 +292,8 @@ Statement 1 failed with UNIQUE_VIOLATION, so nothing committed
 - Every statement is checked before anything is sent, its parameters and its length, which one frame bounds, and one refused stops the batch with a `BatchException` at its index.
 - The first statement that fails stops the batch: the client cancels the statements still unanswered, the last first, rolls the transaction back and throws a `BatchException`. Its `index` names the failing statement, its `outcomes` hold the answers before it, and its previous exception is the failure.
 - `index` is -1 when `BEGIN TRANSACTION` failed and the number of statements when `COMMIT` did.
-- A batch does not run again on its own. It takes an `Isolation`, a `timeout` and a `CancelHandle` after its statements.
+- A batch does not run again on its own, except on a pool of [several servers](several-servers.md#when-the-outcome-is-unknown), which sends one again that certainly had no effect. A batch whose statements may commit by themselves is sent again only when nothing of it was written. That is each batch with a statement that begins with another word than `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`, such as a `COMMIT` or a `GRANT` ([why](../server-groups.md#what-is-sent-again)). What such a statement committed stays committed, also when the batch throws a `BatchException`.
+- It takes an `Isolation`, a `timeout` and a `CancelHandle` after its statements.
 - An empty batch returns an empty list and sends nothing, not even its `BEGIN TRANSACTION`. A pool leases no connection for it, so it returns the empty list also when every connection is leased or the pool is closed, while a lease given back refuses it.
 
 ## Unknown commit outcomes

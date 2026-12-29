@@ -51,6 +51,7 @@ A pool lives in its process, and PHP decides how long that is:
 - An FPM application gains the lease guarantees and the reuse within a request, not reuse across requests, and a request that runs one statement after another needs one connection. The client keeps no persistent socket across requests, since a later request could not know the session its connection holds.
 - A long-running worker, such as FrankenPHP's worker mode, a RoadRunner worker, a queue consumer or an AMPHP or ReactPHP server, makes its pool once, outside the code that serves each request, and keeps it across requests.
 - A worker that serves one request at a time leaves the pool on the default waiter. One that runs an event loop gives its pool's connections the Revolt waiter ([blocking or fibers](connecting.md#blocking-or-fibers)), so its fibers' leases run at once on different connections.
+- A command that starts child processes with `pcntl_fork` closes its pool before the fork, and makes one in each child, before an event loop runs there. The connections a parent keeps over a fork stay its own: a pool opens new ones in the child, and a connection or a lease fails there before anything is sent. But over `tcps`, PHP ends the parent's TLS sessions as the child ends, so the parent's next call may fail.
 
 The Revolt waiter needs the `revolt/event-loop` package:
 
