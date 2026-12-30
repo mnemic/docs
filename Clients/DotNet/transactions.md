@@ -88,6 +88,10 @@ A transaction belongs to the session, so a `MnemicDatabase` has at most one open
 
 End a transaction through its own object, never with a `COMMIT` or `ROLLBACK` sent as text. `CommitAsync` commits whatever transaction the session has open, also one that another caller began since.
 
+When your own `COMMIT` or `ROLLBACK` statement ends a transaction from `BeginTransactionAsync`, disposing or rolling back that transaction sends nothing. If you then begin another one with a `BEGIN TRANSACTION` statement, it stays open, and later statements run in it, until you send its `COMMIT` or `ROLLBACK`. The same holds inside `RunTransactionAsync`.
+
+When several callers share one database object and one of them rolls back, the client closes the connection if it cannot tell whose transaction the `ROLLBACK` would end. Another caller's `BEGIN TRANSACTION` sent behind a read that is still unanswered is enough. Every call in flight then fails with an `IOException`, and the next call opens a new connection.
+
 A statement that fails inside a transaction leaves it able only to roll back: every later statement is refused with `TX_ABORTED`, so dispose the transaction and begin again ([a failed statement aborts the transaction](../../MqlReference/transactions.md#a-failed-statement-aborts-the-transaction)).
 
 ## When transactions collide
