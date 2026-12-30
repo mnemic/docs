@@ -289,7 +289,7 @@ The code's class is `StructuralCorruption`. A file whose length is not a whole n
 
 After a crash, the server's log can say `The recovery log ended in a commit without its end` and name a directory beside the database's `.wal.d` directory. Normally the crash interrupted a transaction that was never confirmed, and nothing is missing.
 
-If the last file of `.wal.d` was deleted or cut short, that transaction may have been confirmed. With the undamaged file, you can put it back until something new is written to the database:
+If the last file of `.wal.d` was deleted or cut short, that transaction may have been confirmed. With the undamaged file, you can put it back until something new is written to the database. Rows that expire, temporal periods and the upkeep of views write without a user, so stop the server at once:
 
 1. Stop the server and copy the data directory.
 2. Compare the names. The last file in `.wal.d` must have the same name as the first `.wal` file in the named directory. Otherwise something new was written: restore a backup instead.
@@ -299,7 +299,7 @@ If the last file of `.wal.d` was deleted or cut short, that transaction may have
 
 With a [log archive](wal-archiving-pitr.md), the start fails with `Archive progress hash does not match the active WAL chain` when the archive already took the shortened log. Start the server without the archive setting, back up the database and [restore that backup](backup-restore.md#restore-a-database).
 
-The server deletes the named directory at the first start after something new was written, or when a later crash interrupts another transaction. Until something is written, a stopped database is not closed cleanly: copy its `.wal` file and `.wal.d` directory with it.
+The server deletes the named directory at the first start after something new was written, or when a later crash interrupts another transaction. Until something is written, a stopped database is not closed cleanly: copy its `.wal` file and `.wal.d` directory with it. `RECLAIM ORPHAN PAGES` also waits for the first write.
 
 ### Writes return `WAL_FLUSH_FAILED`
 

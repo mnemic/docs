@@ -1393,6 +1393,8 @@ The WAL archive fell so far behind that the WAL it still has to archive passed i
 
 To fix it, restore the archive's health. Writes run again once the archive catches up. Retryable. No SQLSTATE analogue.
 
+After a crash, writes can stay refused although the archive works, when the server's log also names [a directory with the files of an interrupted transaction](../troubleshooting.md#a-confirmed-transaction-is-missing-after-a-log-file-was-lost). If no transaction is missing, stop the server, move that directory out of the data directory and start the server. If writes are still refused, restart it once more.
+
 ### `WAL_ARCHIVE_WRITER_LEASE_LOST`
 
 Messages include `The WAL archive write carried a writer lease that was revoked; nothing was published, and the next publication acquires the lease again.` and, at a restore, `The archive writer lease of the restored database was revoked before its child timeline was published; nothing was published.`
