@@ -99,6 +99,7 @@ AbortError
 - When the last `COMMIT`, the one the client sends, still succeeded, the call succeeds.
 - When a `COMMIT` got no answer, the call rejects with [that failure](transactions.md#unknown-commit-outcomes).
 - When a `COMMIT` among your own statements of a batch had succeeded, its work is saved. The batch then rejects with a `MnemicBatchError` whose `cause` is the signal's reason ([batches](transactions.md#batches)).
+- When the batch stopped at a statement outside a transaction, as behind a `ROLLBACK` of your own, and that statement got no answer, it may be saved. The batch then rejects with a `MnemicBatchError` whose `cause` is the connection's failure.
 
 ## Statement timeouts
 

@@ -138,6 +138,8 @@ The code generator's own failures are a `*codegen.Error` ([the codegen package](
 
 Run a transaction again only when the failure that decides it says so, as `RunTx` does on its own ([when transactions collide](transactions.md#when-transactions-collide)). That failure is an error of class `Conflict`, `Transient` or `ResourcePressure`, or, on a pool, a connection that ended before the `COMMIT` was written. Never run one again after a `*mnemic.TxOutcomeUnknownError`, since it may have committed. A failure of class `User` is your statement's, and running it again fails again.
 
+When the `*mnemic.Error` inside a `*mnemic.BatchError` has `BatchSaved` set, part of the batch is saved already: `Retryable()` is then false whatever the class, so read `Results` and send only what is missing, never the whole batch ([batches](transactions.md#batches)).
+
 ## See also
 
 - [Errors](../../MqlReference/errors.md) — every code, by class, with what it means and how to fix it

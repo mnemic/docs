@@ -113,6 +113,8 @@ An `Error::Refused` reached no server. The client refuses to:
 
 An error whose `is_retryable()` holds, of class `Conflict`, `Transient` or `ResourcePressure`, may succeed when the whole transaction runs again. `transaction` runs the whole transaction again for you, by the rule in [when transactions collide](transactions.md#when-transactions-collide). `execute` runs nothing again on one server, so run a single statement again yourself. On a pool of [several servers](several-servers.md#when-another-server-takes-over) it sends a statement again when the first sending certainly had no effect. Every other class needs a change to the statement, the data or the server first ([should I retry?](../../MqlReference/errors.md#should-i-retry)).
 
+The error inside an `Error::Batch` is never retryable once part of the batch is saved, whatever its class. To test your own retry code against such an error, make one with `ServerError::with_batch_saved`, whose `is_retryable()` is then `false` ([batches](transactions.md#batches)).
+
 ## See also
 
 - [Errors](../../MqlReference/errors.md) — every error code, its class and what to do
