@@ -119,6 +119,8 @@ A client can therefore run a list of statements as one atomic batch in about thr
 4. At the first Error, or when the caller cancels the batch, send one [CancelRequest](#cancellation) for every statement written and still unanswered, withdraw the statements not written yet, which then never reach the server, read each written statement's answer to its terminal frame, and, when the last answer's session state still holds a transaction, send `ROLLBACK` and read its answer. Report the first failure. Nothing the batch sent can commit, since `COMMIT` was never sent.
 5. When those answers do not arrive within a bound the client sets (the .NET client allows 5 seconds), close the connection. Its end rolls the session back ([closing](connection.md#closing)).
 
+A list with a `COMMIT`, a `ROLLBACK` or a `BEGIN` of its own needs more care, since a `COMMIT` written behind a failed read would commit. A client must send such a statement only after it read a successful answer to every statement before it, and nothing behind it before its own. Where the last answer's session state reports no transaction, each statement commits on its own, so the client must send them one at a time ([batches](../Clients/conventions.md#batches-that-end-their-transaction-themselves)).
+
 ## Answers
 
 Each request is answered by frames that carry its request identifier, ending in exactly one terminal frame. Ping is answered by a Pong ([heartbeat](connection.md#heartbeat)), and CancelRequest is not answered at all.

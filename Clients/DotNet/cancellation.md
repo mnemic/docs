@@ -92,7 +92,7 @@ A LINQ query read with `await foreach` takes its token through `WithCancellation
 
 ## Transactions and batches
 
-`RunTransactionAsync` and `ExecuteBatchAsync` take a token too. Cancelling it cancels the statement running, rolls the transaction back and throws `OperationCanceledException`, unless the `COMMIT` already succeeded or one got no answer ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)). A transaction function never runs again after its token was cancelled ([transactions](transactions.md)):
+`RunTransactionAsync` and `ExecuteBatchAsync` take a token too. Cancelling it cancels the statement running, rolls the transaction back and throws `OperationCanceledException`. A transaction function never runs again after its token was cancelled ([transactions](transactions.md)):
 
 ```csharp
 using Mnemic.Abstractions;
@@ -133,6 +133,10 @@ It prints:
 ```text
 Nothing committed: 0 products NEW-0001
 ```
+
+- When the last `COMMIT`, the one the client sends, still succeeded, the call succeeds.
+- When a `COMMIT` got no answer, the call throws [that failure](transactions.md#unknown-commit-outcomes).
+- When a `COMMIT` among your own statements of a batch had succeeded, its work is saved. The batch then throws `MqlBatchException` whose `InnerException` is the `OperationCanceledException` ([batches](transactions.md#batches)).
 
 ## Statement timeouts
 

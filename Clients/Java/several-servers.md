@@ -96,6 +96,12 @@ The server refuses a statement that writes when `reads` sent it elsewhere, so `q
 
 The URL's scheme, user and password hold for every server, also for one the pool was told of. So use `tcps`, and give a [fingerprint](connecting.md#a-servers-own-certificate) unless an authority issued the certificates. One is enough when the servers tell each other's. Otherwise the URL's `fingerprint` takes several, separated by commas, as does `TlsOptions.Builder.fingerprints`. The host of each address is the name its certificate must carry.
 
+### Host names whose address changes
+
+The JVM keeps the address it found for a host name for 30 seconds by default. A server that comes back under the same name with a new address, as a container often does, is found again only after that. Until then the client reaches the old address, where TLS refuses any server that is not yours.
+
+To find it sooner, set the security property `networkaddress.cache.ttl` to fewer seconds before the program looks up its first host name. Call `java.security.Security.setProperty("networkaddress.cache.ttl", "5")` first in `main`, or set the property in the JDK's `conf/security/java.security`. It is no system property, so `-Dnetworkaddress.cache.ttl` has no effect.
+
 ## Read what another process wrote
 
 A pool reads its own writes, but not those of another process, when a read's data may be old. Send that process's position along, as text, and give it as `after`:
