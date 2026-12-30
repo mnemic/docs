@@ -92,7 +92,7 @@ A LINQ query read with `await foreach` takes its token through `WithCancellation
 
 ## Transactions and batches
 
-`RunTransactionAsync` and `ExecuteBatchAsync` take a token too. Cancelling it cancels the statement running, rolls the transaction back and throws `OperationCanceledException`, unless the `COMMIT` already succeeded. A transaction function never runs again after its token was cancelled ([transactions](transactions.md)):
+`RunTransactionAsync` and `ExecuteBatchAsync` take a token too. Cancelling it cancels the statement running, rolls the transaction back and throws `OperationCanceledException`, unless the `COMMIT` already succeeded or one got no answer ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)). A transaction function never runs again after its token was cancelled ([transactions](transactions.md)):
 
 ```csharp
 using Mnemic.Abstractions;

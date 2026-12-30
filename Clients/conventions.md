@@ -134,7 +134,7 @@ The error a client returns when a `ROLLBACK` after an attempt's failure is answe
 A commit's outcome is unknown when the client cannot tell whether it committed: running its work again may apply it twice, and dropping it may lose it. A client reports such a failure as an error of its own kind, which names the transaction that may have committed and is still the error it was answered with, with the same class and code, so code that decides by the code goes on deciding so. A client reports these always:
 
 - an Error the server marked with the transaction it left in doubt, which a request asks for with `ExecuteMql` flag `0x08` ([flags](../Protocol/requests.md#flags)), a statement's, an autocommit write's or a `COMMIT`'s;
-- a `COMMIT` of a transaction it began answered with [`COMMIT_OUTCOME_UNKNOWN`](../MqlReference/errors.md#commit_outcome_unknown), named by the transaction its `BEGIN TRANSACTION` returned.
+- a `COMMIT` of a transaction it began answered with [`COMMIT_OUTCOME_UNKNOWN`](../MqlReference/errors.md#commit_outcome_unknown), named by the transaction its `BEGIN TRANSACTION` returned. A batch may hold several transactions, and [its own rule](#batches) says which one is named.
 
 It reports these only when the application asks for them, since a client of the 1.0 releases reports the connection's failure there, and a caller catching that failure would stop catching it. A pool that follows [several servers](server-groups.md#what-is-sent-again) needs no asking and always reports them, a batch's `COMMIT` too:
 
@@ -188,12 +188,19 @@ No page calls a user name or a password blank: a URL refuses only an empty user 
 
 A client that runs a list of statements as one batch, in one transaction ([pipelining and transactions](../Protocol/requests.md#pipelining-and-transactions)), returns an empty list for an empty batch and sends nothing for it, not even its `BEGIN TRANSACTION`. Its telemetry still reports the batch, as one of size 0 ([telemetry](#telemetry)). A pool leases no connection for an empty batch, so it returns the empty list, a success, also when the application closed it or no connection would come within its wait. A lease the application gave back refuses an empty batch, as it refuses every statement ([telemetry](#telemetry)).
 
-A batch's error says that nothing of it committed but what its statements [commit by themselves](server-groups.md#what-is-sent-again), so a batch whose `COMMIT` has an outcome the client cannot know never reports it as the batch's error or as a cancellation:
+A batch's error says that nothing of it committed but what its statements [commit by themselves](server-groups.md#what-is-sent-again), so a batch whose last `COMMIT`, the one the client sends, has an outcome the client cannot know never reports it as the batch's error or as a cancellation:
 
-- an outcome a client always reports as unknown, and one the application asked it to, is reported as a transaction's `COMMIT` reports it, named by the transaction the batch's `BEGIN TRANSACTION` returned ([unknown commit outcomes](#unknown-commit-outcomes));
-- a `COMMIT` written and never answered, where the application did not ask, is reported as the connection's failure, an error of the kind any other request gets there. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
+- an outcome a client always reports as unknown, and one the application asked it to, is reported as a transaction's `COMMIT` reports it, named by the transaction that `COMMIT` was sent into ([unknown commit outcomes](#unknown-commit-outcomes));
+- a `COMMIT` written and never answered, where the application did not ask or no transaction can be named, is reported as the connection's failure, an error of the kind any other request gets there. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
 
-A batch's timeout or cancellation covers its `COMMIT` too, where the client gives a batch one.
+The statements of a batch may end its transaction with a `COMMIT` or a `ROLLBACK` of their own and begin another with `BEGIN TRANSACTION`. The transaction the batch began with is then not the one its last `COMMIT` is sent into. A server asked about the first would say that it committed, though the batch's last statements are not saved. So the client goes by the answers it has read:
+
+- **The last `COMMIT`**, sent once every statement is answered, is named by the transaction the session holds by then. That is at first the one the batch's own `BEGIN TRANSACTION` returned. An answer whose [session state](../Protocol/requests.md#session-state) reports no transaction the session began leaves none, and a later answer that names a transaction the session began puts that one in its place. When none is left, the outcome names none, and never an earlier one.
+- **A `COMMIT` among the statements**, written and never answered, is reported as that failure of the connection and names no transaction, also where the application asked and on a pool that follows several servers. The statements behind it are not saved, so what became of its transaction does not tell what became of the batch. The same holds when the batch stopped at a statement in front of that `COMMIT` whose answer was lost, or whose rows ended early for a cancellation, since the server may have run both.
+- **A connection that ends with every `COMMIT` written so far answered** leaves no `COMMIT` in doubt. The batch's error names the statement it stopped at, and the answers it holds tell which `COMMIT` among the statements took effect.
+- **An error the server answered to a `COMMIT` among the statements** is that statement's, also one marked as unknown. The batch's error holds it at that statement's position, and the transaction it names is the one that `COMMIT` was sent into.
+
+A batch's timeout or cancellation covers its `COMMIT` too, where the client gives a batch one. When it closes the connection because a `COMMIT` got no answer in time, the last one or one among the statements, the outcome of that `COMMIT` is reported as above. Where the language itself ends the call, as Python does with a cancelled `asyncio` task, the call ends as the language says.
 
 ## Cancellation
 

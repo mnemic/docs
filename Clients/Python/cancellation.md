@@ -149,7 +149,7 @@ A cancelled task raises `CancelledError` whatever the statement did, so give a w
 
 ## Transactions and batches
 
-`batch` takes a `timeout` and a `cancel` handle, and so does each statement of a transaction, in either API. A batch that is cancelled cancels the statement running, rolls the transaction back and raises the cancellation, unless its `COMMIT` already succeeded.
+`batch` takes a `timeout` and a `cancel` handle, and so does each statement of a transaction, in either API. A batch that is cancelled cancels the statement running, rolls the transaction back and raises the cancellation, unless its `COMMIT` already succeeded or a `COMMIT` of it got no answer ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)).
 
 ## Statement timeouts
 

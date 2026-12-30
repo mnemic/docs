@@ -349,7 +349,7 @@ A `*mnemic.TxOutcomeUnknownError` says that a commit may have committed: running
 
 A `COMMIT` written whose answer never came, as when the connection ended, returns a `*mnemic.ConnectionError` whose `Outcome` is `mnemic.OutcomeUnknown`. Set the `Config`'s `ReportUnknownCommitOutcomes`, and it returns a `*mnemic.TxOutcomeUnknownError` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `Cause` the connection's failure, which it wraps too. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
 
-`Batch` returns the same `*mnemic.ConnectionError` there, never a `*mnemic.BatchError`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice.
+`Batch` returns the same `*mnemic.ConnectionError` there, never a `*mnemic.BatchError`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice. When the statements end the batch's transaction themselves and begin another, `TxID` names the one the last `COMMIT` was sent into. A `COMMIT` among the statements whose answer never came names none, so it returns the `*mnemic.ConnectionError` with the option too ([batches](../conventions.md#batches)).
 
 With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs.
 

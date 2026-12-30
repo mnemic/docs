@@ -72,7 +72,7 @@ It prints:
 
 ## Transactions and batches
 
-`transaction` and `batch` take a `signal` too. Aborting it cancels the statement running, rolls the transaction back and rejects with the signal's reason, unless the `COMMIT` already succeeded:
+`transaction` and `batch` take a `signal` too. Aborting it cancels the statement running, rolls the transaction back and rejects with the signal's reason, unless the `COMMIT` already succeeded or one got no answer ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)):
 
 ```ts
 import { createClient } from '@mnemic/client';

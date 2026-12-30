@@ -111,7 +111,7 @@ Until that answer ends, the client holds the rows a cancelled statement's answer
 
 - `Rows.Close` cancels a query whose rows are being read, and leaving a loop over `All()` early does the same.
 - A transaction's statements each take their context, and `RunTx` stops retrying when its context ends. A context that ends between two attempts makes it return a `*mnemic.CanceledError`, not the failure of the attempt before.
-- A batch whose context ends cancels the statements running, rolls the transaction back and returns a `*mnemic.BatchError` wrapping the cancellation, unless its `COMMIT` already succeeded.
+- A batch whose context ends cancels the statements running, rolls the transaction back and returns a `*mnemic.BatchError` wrapping the cancellation, unless its `COMMIT` already succeeded or a `COMMIT` of it got no answer ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)).
 
 ## Statement timeouts
 

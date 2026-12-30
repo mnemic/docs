@@ -313,11 +313,11 @@ Statement 1 failed with UNIQUE_VIOLATION, after 1 that succeeded, so nothing com
 - The first statement that fails stops the batch with `MqlBatchException`. Its `StatementIndex` is the failed statement's position, `CompletedResults` the answers before it, and `InnerException` the failure.
 - The statements written after it are cancelled, those still unwritten are never sent, and the transaction rolls back, so nothing of the batch commits, also when the failure was a read.
 - A `COMMIT` or a `ROLLBACK` among your own statements ends the batch's transaction there. What was committed before the failure stays, although the batch throws `MqlBatchException`: `CompletedResults` says how far it came.
-- A `COMMIT` whose outcome is unknown throws `TransactionOutcomeUnknownException` naming the batch's transaction, not `MqlBatchException`, since the batch may have committed ([unknown commit outcomes](#unknown-commit-outcomes)). One written whose answer never came throws `IOException` without `ReportUnknownCommitOutcomes`, and its message says that running the batch again may apply it twice.
+- A `COMMIT` whose outcome is unknown throws `TransactionOutcomeUnknownException` naming the transaction that `COMMIT` was sent into, not `MqlBatchException`, since the batch may have committed ([unknown commit outcomes](#unknown-commit-outcomes)). One written whose answer never came throws `IOException` without `ReportUnknownCommitOutcomes`, and its message says that running the batch again may apply it twice. A `COMMIT` among your own statements whose answer never came names no transaction, so it throws that `IOException` with the option too ([batches](../conventions.md#batches)).
 - A `ROLLBACK` answered with an error closes the connection, as a transaction function's does. The client throws a `TransactionCleanupException` whose first inner exception is the `MqlBatchException` and which answers as the batch's failure.
 - An empty batch sends nothing and returns no answers.
 - A batch runs on the database's session, so it cannot run while a transaction is open on it. It is one operation in the client's [telemetry](telemetry.md#spans).
-- Its cancellation token stops it the same way and throws `OperationCanceledException`, unless the `COMMIT` already succeeded ([cancellation](cancellation.md#transactions-and-batches)).
+- Its cancellation token stops it the same way and throws `OperationCanceledException`, unless the `COMMIT` already succeeded or one got no answer ([cancellation](cancellation.md#transactions-and-batches)).
 
 ## Distributed transactions
 

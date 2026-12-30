@@ -145,7 +145,7 @@ Every call waits for its answer on the calling thread, so you stop waiting only 
 - Closing rows before they end cancels the rest of their query.
 - Their `cancel()` cancels the statement from any thread. The thread that reads the rows then sees them end with a `CancelledException`, unless the statement had run to completion, whose rows are its outcome and are still read.
 - A transaction's statements each take their own options, and `runTransaction` stops when its thread is interrupted.
-- A batch given a timeout or a handle in its `BatchOptions`, or whose thread is interrupted, cancels the statements running, rolls the transaction back and throws the cancellation, unless its `COMMIT` already succeeded.
+- A batch given a timeout or a handle in its `BatchOptions`, or whose thread is interrupted, cancels the statements running, rolls the transaction back and throws the cancellation, unless its `COMMIT` already succeeded. When a `COMMIT` of it got no answer, it throws [that failure](transactions.md#unknown-commit-outcomes) instead.
 
 ## Statement timeouts
 
