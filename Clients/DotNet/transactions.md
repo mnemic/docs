@@ -137,7 +137,7 @@ It prints:
 Placed order <uuid>
 ```
 
-The function may run more than once. So it works through the database it is given, reads what it decides on inside the transaction, and leaves effects outside the database, such as sending an email, until `RunTransactionAsync` returns.
+The function may run more than once. So it works through the database it is given, reads what it decides on inside the transaction, and leaves effects outside the database, such as sending an email, until `RunTransactionAsync` returns. What it writes through another `MnemicDatabase` is no part of the transaction: it stays saved, and is written again.
 
 The first failure decides what happens next:
 

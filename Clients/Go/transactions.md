@@ -120,7 +120,7 @@ On a pool of [several servers](several-servers.md#when-another-server-takes-over
 
 ## Write a function that may run again
 
-The function may run more than once. So it reads what it decides on inside the transaction, and sets what it hands back afresh on every run. Effects outside the database, such as sending an email, wait until `RunTx` returned:
+The function may run more than once. So it reads what it decides on inside the transaction, and sets what it hands back afresh on every run. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. Such writes, and effects outside the database such as sending an email, wait until `RunTx` returned:
 
 ```go title="main.go"
 package main

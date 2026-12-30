@@ -75,7 +75,7 @@ Two transactions that write the same data at once cannot both commit: the second
 | A `ConnectionException` after the `COMMIT` was written | Throws it and never runs the function again, since the transaction may have committed. |
 | A `ROLLBACK` the server answers with an error, or [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/health.md) | Closes the connection, whose end rolls the transaction back, and throws the failure with the rollback's suppressed in it. |
 
-The function's work outside the database runs again with it, so write it to be repeatable. `RetryPolicy` and `TransactionOptions` change the attempts and the isolation:
+The function's work outside the database runs again with it, so write it to be repeatable. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. `RetryPolicy` and `TransactionOptions` change the attempts and the isolation:
 
 ```java title="src/main/java/Main.java"
 import io.mnemic.client.Connection;

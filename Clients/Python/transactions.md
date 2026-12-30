@@ -121,7 +121,7 @@ Two transactions that write the same data at once cannot both commit. The second
 
 ## Isolation and retries
 
-The function may run more than once, so read what it decides on inside the transaction. Leave effects outside the database, such as sending an email, until `run_transaction` returned:
+The function may run more than once, so read what it decides on inside the transaction. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. Leave such writes, and effects outside the database such as sending an email, until `run_transaction` returned:
 
 ```python
 import os

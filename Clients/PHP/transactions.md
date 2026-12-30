@@ -92,7 +92,9 @@ Two transactions that write the same data at once cannot both commit: the second
 | Any of these, when the server answered the attempt's `ROLLBACK` with an error | Closes the connection and throws a `RollbackFailedException`. |
 | Any other failure, such as your function's own exception | Throws it at once. |
 
-Every Mnemic client retries by the same rule ([retrying transactions](../conventions.md#retrying-transactions)). The function may therefore run more than once, so it reads what it decides on inside the transaction, and returns what it hands back rather than setting it outside. Leave effects outside the database, such as sending an email, until `runTransaction` returned:
+Every Mnemic client retries by the same rule ([retrying transactions](../conventions.md#retrying-transactions)). The function may therefore run more than once, so it reads what it decides on inside the transaction, and returns what it hands back rather than setting it outside.
+
+What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. Leave such writes, and effects outside the database such as sending an email, until `runTransaction` returned:
 
 ```php title="reserve.php"
 <?php

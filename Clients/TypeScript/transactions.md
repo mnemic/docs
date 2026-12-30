@@ -65,7 +65,7 @@ Two transactions that write the same data at once cannot both commit: the second
 | A `MnemicRollbackFailedError` | Throws it at once. |
 | [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/errors.md#engine-faults), an engine fault, from any statement of the attempt | Throws it at once, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |
 
-The function may therefore run more than once. So read what it decides on inside the transaction, and leave effects outside the database, such as sending an email, until it returned:
+The function may therefore run more than once. So read what it decides on inside the transaction. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. Leave such writes, and effects outside the database such as sending an email, until it returned:
 
 ```ts
 import { createClient, mql } from '@mnemic/client';

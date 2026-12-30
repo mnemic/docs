@@ -110,7 +110,9 @@ A pool that works with [several servers](several-servers.md#when-another-server-
 
 Every Mnemic client retries by this rule ([retrying transactions](../conventions.md#retrying-transactions)). A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pinned at `BEGIN`, plus the transaction's own writes ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)). A reader that falls too far behind fails with [`SNAPSHOT_TOO_OLD`](../../MqlReference/errors.md#snapshot_too_old), a `Conflict` that `transaction` runs again.
 
-The closure may run more than once, so read what it decides on inside the transaction and set what it hands back afresh on every run. Leave effects outside the database, such as sending an email, until `transaction` returned. `TransactionOptions` chooses the isolation, how often the closure runs, how long the client waits between attempts, and the time for all of it together:
+The closure may run more than once, so read what it decides on inside the transaction and set what it hands back afresh on every run. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. Leave such writes, and effects outside the database such as sending an email, until `transaction` returned.
+
+`TransactionOptions` chooses the isolation, how often the closure runs, how long the client waits between attempts, and the time for all of it together:
 
 ```rust title="src/main.rs"
 use std::env;
