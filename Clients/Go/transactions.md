@@ -263,6 +263,7 @@ true
 - `Commit` sends `COMMIT` only once every statement succeeded. After a failed statement, it rolls back instead and returns that failure.
 - When that `ROLLBACK`, or one after a `COMMIT` that failed, fails too, the client closes the connection, whose end rolls the transaction back. It returns the failure joined with the rollback's. Nothing of such a transaction runs again, so a `ROLLBACK` lost with its connection is reported too.
 - A transaction that ended refuses statements with `mnemic.ErrTxDone`. So does `Rollback` after `Commit`, sending nothing, so `defer tx.Rollback(ctx)` ends the transaction on every path.
+- End it with `Commit` or `Rollback`, never with a `COMMIT` or `ROLLBACK` sent as text. On a connection that other callers share, another transaction may have begun since, and the handle could then end that one. Give each caller a lease of its own ([the pool](pooling.md#leasing-a-connection)).
 - A transaction begun on a lease ends when the lease is released ([the pool](pooling.md#leasing-a-connection)).
 - `ID()` is the transaction's identifier, which another connection joins it by ([distributed transactions](#distributed-transactions)).
 

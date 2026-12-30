@@ -235,6 +235,7 @@ Still active: False
 - When the block raises and its `ROLLBACK` was written and failed, the client closes the connection, whose end rolls the transaction back. The block then raises a `RollbackFailedError` of the block's exception and the rollback's failure, as `run_transaction` does. Nothing runs again here, so a `ROLLBACK` lost with its connection is reported so too.
 - An exception that is no `Exception`, such as `KeyboardInterrupt`, goes on with a note that names the rollback's failure.
 - A transaction that ended, `tx.active` then `False`, runs no further statement. `tx.execute`, `tx.query` and `tx.commit()` raise `InterfaceError` before anything is sent, while the connection runs statements as before.
+- End it with `commit()` or `rollback()`, never with a `COMMIT` or `ROLLBACK` sent as text. On a connection that other callers share, another transaction may have begun since, and the handle could then end that one. Give each caller a lease of its own ([the pool](pooling.md#leasing-a-connection)).
 - A transaction a lease made ends when the lease is given back ([the pool](pooling.md#leasing-a-connection)).
 
 ## Batches

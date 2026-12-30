@@ -86,6 +86,8 @@ A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pin
 
 A transaction belongs to the session, so a `MnemicDatabase` has at most one open. The writes of every caller that uses the database while it is open belong to it. Work that should commit on its own opens a database of its own ([how long to keep a database open](connecting.md#how-long-to-keep-a-database-open)).
 
+End a transaction through its own object, never with a `COMMIT` or `ROLLBACK` sent as text. `CommitAsync` commits whatever transaction the session has open, also one that another caller began since.
+
 A statement that fails inside a transaction leaves it able only to roll back: every later statement is refused with `TX_ABORTED`, so dispose the transaction and begin again ([a failed statement aborts the transaction](../../MqlReference/transactions.md#a-failed-statement-aborts-the-transaction)).
 
 ## When transactions collide

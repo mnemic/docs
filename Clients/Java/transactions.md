@@ -203,6 +203,7 @@ committed <uuid>, open: false
 - `commit()` sends `COMMIT` only once every one of them succeeded. After a failed statement it rolls back instead and throws that failure, which `failure()` also holds.
 - When the `ROLLBACK` it writes then, or after a `COMMIT` that failed, fails too, it closes the connection and throws the failure with the rollback's suppressed in it, as `runTransaction` does.
 - `rollback()` of a transaction that ended does nothing. A `ROLLBACK` the server fails throws its failure and closes the connection, whose end rolls the transaction back.
+- End it with `commit()` or `rollback()`, never with a `COMMIT` or `ROLLBACK` sent as text. On a connection that other callers share, another transaction may have begun since, and the handle could then end that one. Give each caller a lease of its own ([the pool](pooling.md#leasing-a-connection)).
 - A transaction begun on a lease ends when the lease is given back ([the pool](pooling.md#leasing-a-connection)).
 - `id()` is the transaction's identifier, which another connection joins it by ([distributed transactions](#distributed-transactions)).
 

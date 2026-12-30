@@ -222,6 +222,7 @@ The transaction ended; its handle runs no statement.
 - The transaction's statements are sent only behind its successful `BEGIN`, and `commit` sends `COMMIT` only once every one of them succeeded.
 - After a failed statement, `commit` rolls back instead and throws that failure, which it keeps even when the program caught it. When that `ROLLBACK` was written and failed too, it closes the connection and throws a `RollbackFailedException`, as `runTransaction` does.
 - A transaction that ended refuses statements with an `InvalidOperationException`. `rollback` after its end does nothing and sends nothing, so a `finally` always calls it.
+- End it with `commit` or `rollback`, never with a `COMMIT` or `ROLLBACK` sent as text. On a connection that other callers share, another transaction may have begun since, and the handle could then end that one. Give each caller a lease of its own ([the pool](pooling.md#leasing-a-connection)).
 - A transaction dropped while open is rolled back, by a `ROLLBACK` written as it is dropped, whose answer the statement that runs on the connection next reads first. One that fails closes the connection before that statement's answer is delivered.
 - `isActive()` says whether the transaction is still open, and `id()` is its identifier, which another connection joins it by ([distributed transactions](#distributed-transactions)).
 - A transaction begun on a lease ends when the lease is released ([the pool](pooling.md#leasing-a-connection)).

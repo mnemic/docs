@@ -316,6 +316,7 @@ UNIQUE_VIOLATION
 - `commit` sends `COMMIT` only once every statement succeeded. After a failed statement it rolls back instead and returns that failure.
 - When the `ROLLBACK` it writes there, or after a `COMMIT` that failed, fails too, it closes the connection and returns an `Error::RollbackFailed`. Here that is also so for a `ROLLBACK` lost with its connection.
 - `commit` and `rollback` consume the transaction, so nothing is sent on it once it ended, and a transaction dropped while open is rolled back.
+- End it with `commit` or `rollback`, never with a `COMMIT` or `ROLLBACK` sent as text. On a connection that other callers share, another transaction may have begun since, and the handle could then end that one. Give each caller a lease of its own ([the pool](pooling.md#leasing-a-connection)).
 - `query` returns its rows as they stream. The transaction commits only once they were read to their end, and rows dropped before that keep it from committing.
 - A lease's `begin` and `begin_with` return a transaction that borrows the lease ([the pool](pooling.md#leasing-a-connection)).
 
