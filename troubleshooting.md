@@ -285,6 +285,22 @@ The database file's header records a page size other than the 8192 bytes the ser
 
 The code's class is `StructuralCorruption`. A file whose length is not a whole number of the engine's pages is refused before its header is read, with `PAGE_FILE_ALIGNMENT`. The server cannot open either file, so restore the database from a backup ([back up and restore](backup-restore.md)).
 
+### A confirmed transaction is missing after a log file was lost
+
+After a crash, the server's log can say `The recovery log ended in a commit without its end` and name a directory beside the database's `.wal.d` directory. Normally the crash interrupted a transaction that was never confirmed, and nothing is missing.
+
+If the last file of `.wal.d` was deleted or cut short, that transaction may have been confirmed. With the undamaged file, you can put it back until something new is written to the database:
+
+1. Stop the server and copy the data directory.
+2. Compare the names. The last file in `.wal.d` must have the same name as the first `.wal` file in the named directory. Otherwise something new was written: restore a backup instead.
+3. Copy all `.wal` files from the named directory into `.wal.d` and replace the file that is there.
+4. Copy the undamaged file into `.wal.d`. It replaces a shortened one.
+5. Start the server and check that the transaction is there.
+
+With a [log archive](wal-archiving-pitr.md), the start fails with `Archive progress hash does not match the active WAL chain` when the archive already took the shortened log. Start the server without the archive setting, back up the database and [restore that backup](backup-restore.md#restore-a-database).
+
+The server deletes the named directory at the first start after something new was written, or when a later crash interrupts another transaction. Until something is written, a stopped database is not closed cleanly: copy its `.wal` file and `.wal.d` directory with it.
+
 ### Writes return `WAL_FLUSH_FAILED`
 
 A write of the WAL to disk failed, after the server accepted a commit or while the database opened ([engine faults](MqlReference/errors.md#engine-faults)). The database refuses further writes and keeps answering reads that are safe.
