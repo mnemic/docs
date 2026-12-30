@@ -279,7 +279,7 @@ A `COMMIT`, a `ROLLBACK` or a `BEGIN TRANSACTION` among your statements is sent 
 ### Details
 
 - The `BatchException` says which statement failed, as `index()`: -1 for the `BEGIN`, and the number of statements for the `COMMIT`. It holds the `outcomes()` before it and the `failure()`.
-- `BatchOptions` gives a batch its isolation, a timeout and a `CancelHandle`. A batch that times out or is cancelled throws a `RequestTimeoutException` or a `CancelledException`, unless a `COMMIT` of yours had succeeded.
+- `BatchOptions` gives a batch its isolation, a timeout and a `CancelHandle`. A batch that times out or is cancelled throws a `RequestTimeoutException` or a `CancelledException`, unless a statement of it saved something, or may have. That is a `COMMIT` of yours that succeeded, or a statement outside a transaction that succeeded or was never answered. Then it throws the `BatchException`.
 - A batch of no statements sends nothing and returns no outcomes, and telemetry reports it as a batch of size 0.
 - On a pool, a batch runs on one lease, and a batch of no statements on none. So it returns no outcomes at once, also on a pool you closed or whose every connection is leased.
 - A pool of [several servers](several-servers.md) sends a batch again when it failed before its `COMMIT` was written and another attempt can help, for as long as it does a statement. That holds for a batch whose every statement begins with `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`. Any other, such as one with a `COMMIT` or a `GRANT`, may have saved something by then, so it is sent again only when nothing of it was written, not even its `BEGIN`.
