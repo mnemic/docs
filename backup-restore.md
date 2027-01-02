@@ -207,20 +207,55 @@ The server identity is the server's own database: its users, roles and grants, i
 1. Back up the identity, then every database the server holds:
 
    ```sh
-   docker compose exec mnemic mnemic-shell -c "BACKUP SERVER TO '/backups/server.mnemic'" \
-     > /dev/null
-   for database in $(docker compose exec mnemic mnemic-shell \
+   (
+     set -e
+     docker compose exec mnemic mnemic-shell \
+       -c "BACKUP SERVER TO '/backups/server.mnemic'" > /dev/null
+     databases=$(docker compose exec mnemic mnemic-shell \
        --format csv \
-       -c "LIST DATABASE" \
-       | tail -n +2 | tr -d '\r'); do
-     docker compose exec mnemic mnemic-shell -d "$database" \
-       -c "BACKUP TO '/backups/$database.mnemic'" > /dev/null
-   done
+       -c "LIST DATABASE")
+     echo "$databases" | tail -n +2 | tr -d '\r' |
+       while IFS= read -r database; do
+         docker compose exec mnemic mnemic-shell -d "$database" \
+           -c "BACKUP TO '/backups/$database.mnemic'" < /dev/null > /dev/null
+         echo "Backed up $database"
+       done
+     echo "Backed up every database"
+   )
    ```
 
-   `LIST DATABASE` prints one name a line after its header, which `tail -n +2` skips. A CSV line ends with a carriage return before its line feed, which `tr -d '\r'` removes.
+   It prints:
 
-2. Check it worked. The identity backup is its owner's alone, because it holds the TLS private key and the password hashes:
+   ```text
+   Backed up shop
+   Backed up every database
+   ```
+
+   The block stops at the first command that fails, and prints its error. Without `Backed up every database` as its last line, a backup is missing: clear the cause and run the block again.
+
+   `LIST DATABASE` prints one name a line after its header, which `tail -n +2` skips. A CSV line ends with a carriage return before its line feed, which `tr -d '\r'` removes. `< /dev/null` keeps `docker compose exec` from reading the names still to come. The parentheses run the block in a shell of its own, so a failure ends that shell and leaves your terminal open.
+
+2. Check it worked. List the databases, and every backup with the time it was written, in UTC:
+
+   ```sh
+   docker compose exec mnemic sh -c \
+     "mnemic-shell -c 'LIST DATABASE' && stat -c '%y %n' /backups/*.mnemic"
+   ```
+
+   It prints:
+
+   ```text
+    Name
+   ------
+    shop
+   (1 row)
+   <instant> /backups/server.mnemic
+   <instant> /backups/shop.mnemic
+   ```
+
+   Every database has a file of its name, written a moment ago. An older time is an earlier backup's.
+
+   The identity backup is its owner's alone, because it holds the TLS private key and the password hashes:
 
    ```sh
    docker compose exec mnemic stat -c '%A %n' /backups/server.mnemic
@@ -330,6 +365,42 @@ A database whose file was deleted stays in the server's catalog, and a connect t
    (1 row)
    ```
 
+## Withdraw a staged restore
+
+A restore staged by mistake, or one whose open keeps failing, is withdrawn before the database opens on it, and the database then opens as it was ([DISCARD RESTORE](MqlReference/maintenance.md#discard-restore)).
+
+1. Withdraw it. `DISCARD RESTORE DATABASE` runs on any connection, whether the database is open or not:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell -c "DISCARD RESTORE DATABASE [shop]"
+   ```
+
+   It prints:
+
+   ```text
+    RestoreDiscarded
+   ------------------
+    true
+   (1 row)
+   ```
+
+2. Check it worked. The database's next open promotes nothing:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell -c "REOPEN DATABASE [shop]"
+   ```
+
+   It prints:
+
+   ```text
+    TerminatedSessions | RestorePromoted
+   --------------------+-----------------
+                     0 | false
+   (1 row)
+   ```
+
+If the open that failed had already removed the database's WAL, the withdrawal fails with `OBJECT_NOT_IN_PREREQUISITE_STATE`: that open had begun installing the restore, so open the database again to finish it, then stage again what the database should hold. A restore staged over it does not replace it, since the next open finishes the one it claimed first.
+
 ## Run a restore drill
 
 A backup proves itself only when it restores. Restore the latest backup into a database of its own on the same server, read it, and drop it again. Do this regularly, such as after each change to the backups or the server.
@@ -429,15 +500,30 @@ To bring the server back on new volumes, you need its identity backup, a backup 
 4. Restore each database the restored catalog lists, under its original catalog entry, so its grants stay, and open it:
 
    ```sh
-   for database in $(docker compose exec mnemic mnemic-shell \
+   (
+     set -e
+     databases=$(docker compose exec mnemic mnemic-shell \
        --format csv \
-       -c "LIST DATABASE" \
-       | tail -n +2 | tr -d '\r'); do
-     docker compose exec mnemic mnemic-shell \
-       -c "RESTORE DATABASE [$database] FROM '/backups/$database.mnemic' VERIFY" \
-       -c "REOPEN DATABASE [$database]" > /dev/null
-   done
+       -c "LIST DATABASE")
+     echo "$databases" | tail -n +2 | tr -d '\r' |
+       while IFS= read -r database; do
+         docker compose exec mnemic mnemic-shell \
+           -c "RESTORE DATABASE [$database] FROM '/backups/$database.mnemic' VERIFY" \
+           -c "REOPEN DATABASE [$database]" < /dev/null > /dev/null
+         echo "Restored $database"
+       done
+     echo "Restored every database"
+   )
    ```
+
+   It prints:
+
+   ```text
+   Restored shop
+   Restored every database
+   ```
+
+   The block stops at the first command that fails, and prints its error. Without `Restored every database` as its last line, a database is missing: clear the cause and run the block again, before any application connects, since it restores every database again.
 
    The restored catalog lists every database the identity backup held, each without its file until its restore. Each restored database, and the server's own, takes a database id of its own, since nothing on the new volumes proves which database held the old ones ([database identity](MqlReference/maintenance.md#database-identity)). On a server with a WAL archive, each archives under its new id from its first open, and the archive keeps the history of the old ids.
 
@@ -465,6 +551,7 @@ These entries cover the refusals:
 - [A backup fails with `BACKUP_DIRECTORY_NOT_FOUND`](troubleshooting.md#a-backup-fails-with-backup_directory_not_found).
 - [A backup fails with `BACKUP_DIRECTORY_UNWRITABLE`](troubleshooting.md#a-backup-fails-with-backup_directory_unwritable).
 - [Restore is rejected](troubleshooting.md#restore-is-rejected), which covers `WAL_ARCHIVE_KEY_MISSING`.
+- A restore staged by mistake, or whose open keeps failing: [withdraw it](#withdraw-a-staged-restore).
 - [The server exits with `AUTH_AUDIT_CATALOG_SEMANTICS` on a new data volume](troubleshooting.md#the-server-exits-with-auth_audit_catalog_semantics-on-a-new-data-volume).
 
 ## See also
@@ -474,3 +561,4 @@ These entries cover the refusals:
 - [Point-in-time recovery](wal-archiving-pitr.md) — restore a database to any moment since a backup.
 - [Operations](operations.md#backups) — where backups fit in running a server.
 - [Data at rest](security.md#data-at-rest) — the storage key and encrypted databases.
+- [Back up and restore a cluster](Clustering/backups.md) — **Enterprise.** What to back up of several servers, and how to restore them.

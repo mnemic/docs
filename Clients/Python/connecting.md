@@ -30,21 +30,24 @@ A connection is one session on the server. `schema_level` is the level its datab
 ## The connection URL
 
 ```text
-tcps://user:password@host:port/database?fingerprint=<fingerprint>
+tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<value>
 ```
 
 - `tcps` connects over TLS 1.2 or 1.3. `tcp` connects without TLS, which a server refuses unless its operator turned TLS off and accepted that passwords travel in the clear ([configuration](../../configuration.md#standalone-server-environment)).
 - The port is `5150` when the URL names none.
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it, and any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - `?fingerprint=` trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)).
+- The URL may name several servers that hold the same data, separated by commas, and say with `reads`, `staleness`, `direct` and `group` how to use them ([several servers](several-servers.md#give-the-addresses)).
+- `?set.slow_query_threshold=500ms` starts the session with that value ([session parameters at connect](#session-parameters-at-connect)).
 - A user name, password or database name that holds a character a URL reserves, a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded, as `urllib.parse.quote(name, safe="")` encodes it.
 
 ### Details
 
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns. It starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used. The blocking and the asyncio API do the same.
 - A name that resolves to no address raises `ConnectionFailedError`, and so does one with an empty label or a label over 63 characters.
-- The client refuses a URL that breaks the [grammar](../../Protocol/connection.md#urls) every client shares before it sends anything, with `mnemic.UrlError`. It is a `ValueError` whose `rule` names the rule the URL breaks: `scheme`, `query`, `fragment`, `path`, `at`, `user`, `ipv6`, `host`, `port`, `percent`, `utf8`, `fingerprint`, `duplicate` or `tls`.
-- A `tcps` URL takes one query parameter, `fingerprint`. Any other query breaks `query`, and a fingerprint named twice breaks `duplicate`.
+- The client refuses a URL that breaks the [grammar](../../Protocol/connection.md#urls) every client shares before it sends anything, with `mnemic.UrlError`. It is a `ValueError` whose `rule` names the rule the URL breaks: `scheme`, `query`, `fragment`, `path`, `at`, `user`, `ipv6`, `host`, `port`, `percent`, `utf8`, `fingerprint`, `duplicate`, `tls`, `set`, `address`, `reads`, `staleness`, `direct` or `group`.
+- A `tcps` URL takes one `fingerprint` query parameter, and a URL of either scheme takes `set.` parameters and those for several servers. Any other query breaks `query`, and a parameter named twice breaks `duplicate`.
+- A `set.` parameter without `=`, with an empty name, a name over 127 bytes or a value over 4,096 bytes, or named twice without regard to case breaks `set`, and so do more than 64. So does a `set.` name with a character other than an ASCII letter, a digit, `_` and `.`.
 - A fingerprint that is not 64 hexadecimal digits, with an optional `:` between two pairs, breaks `fingerprint`, and a fingerprint on a `tcp` URL breaks `tls`.
 - A lone surrogate, as Python reads an undecodable byte of a POSIX argument, breaks `utf8` in any part of a URL, including the host.
 
@@ -269,6 +272,40 @@ It prints:
 ```text
 Signed in at schema level 1
 ```
+
+## Session parameters at connect
+
+A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). Give them as `session_parameters`, a list of `mnemic.SessionParameter`, each a name and a value:
+
+```python
+import os
+
+import mnemic
+
+with mnemic.connect(
+    os.environ["MNEMIC_URL"],
+    session_parameters=[mnemic.SessionParameter("slow_query_threshold", "250ms")],
+) as shop:
+    for row in shop.query("SHOW slow_query_threshold"):
+        print(f"slow_query_threshold is {row['Value']}, from {row['Source']}")
+```
+
+It prints:
+
+```text
+slow_query_threshold is 250ms, from connect
+```
+
+The values are the session's starting point. `SET` changes one for a while, and `SET slow_query_threshold = DEFAULT`, `RESET` and the reset of a pooled connection return it to the value the connect gave. So give at connect what every unit of work wants, and `SET` what one operation needs.
+
+### Details
+
+- `mnemic.SessionParameter(name, value, optional=True)` gives an optional parameter. A database that does not have an optional parameter, or refuses its value, skips it. A required one fails the connect with [`UNKNOWN_OBJECT`](../../MqlReference/errors.md#unknown_object) or [`INVALID_VALUE`](../../MqlReference/errors.md#invalid_value).
+- A URL gives required ones as `set.` query parameters, such as `?set.slow_query_threshold=250ms`, percent-encoded as a database name is. A name the URL and `session_parameters` both give must have the same value in both, required in both, or the connect raises `ValueError` before a socket opens.
+- Two names that differ only in case are the same parameter. A name given twice, an empty name, a name over 127 bytes, a value over 4,096 bytes and more than 64 parameters are refused before a socket opens. So is a name with a character other than an ASCII letter, a digit, `_` and `.`.
+- A server that predates session parameters at connect fails a connect that gives a required one with [`UNKNOWN_OPCODE`](../../MqlReference/errors.md#unknown_opcode). When every one is optional, the client connects without them.
+- The asyncio API and `ConnectionPool` take the same argument, and every connection of a pool gives the parameters ([the pool](pooling.md#session-parameters)).
+- A session parameter is never a credential. Its value shows in `SHOW` and in the audit record of a `SET`, so put no secret in one.
 
 ## A connection to the server
 

@@ -46,18 +46,20 @@ A connection is one session: its statements run one after another, in the order 
 ## The connection string
 
 ```text
-tcps://user:password@host:port/database?fingerprint=<fingerprint>
+tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<value>
 ```
 
 - `tcps` connects over TLS 1.2 or 1.3. `tcp` connects without TLS, which a server refuses unless its operator turned TLS off and accepted that passwords travel in the clear ([configuration](../../configuration.md#standalone-server-environment)).
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns, and starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used. In a Worker the runtime resolves the name and chooses the address itself, and the client makes one attempt ([Cloudflare Workers](#cloudflare-workers)).
 - The port may be left out, which names `5150`, the port a server listens on unless its operator chose another.
+- Several servers that hold the same data are named one after another, separated by commas, and `reads`, `staleness`, `direct` and `group` in the query say how the client chooses among them ([several servers](several-servers.md)).
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it. Any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
-- The query, on a `tcps` string alone, is one `fingerprint` parameter: the fingerprint of the server's certificate, by which the client trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)).
+- The query, on a `tcps` string alone, may hold one `fingerprint` parameter: the fingerprint of the server's certificate, by which the client trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)). With several servers it may hold several, separated by commas.
+- On either scheme, `set.` parameters, such as `?set.slow_query_threshold=500ms`, start the session with their values ([session parameters at connect](#session-parameters-at-connect)).
 - A user name, password or database name with a character a URL reserves, such as a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded, as `encodeURIComponent` does.
-- The client reads the string by the [grammar](../../Protocol/connection.md#urls) every client shares. Before it connects, it refuses a string that breaks it, such as one with a query other than one `fingerprint` parameter, a fingerprint on a `tcp` string, a fragment or a second path segment. The refusal is a `MnemicUrlError`, a `TypeError` whose `rule` names the rule the string breaks, such as `query`.
+- The client reads the string by the [grammar](../../Protocol/connection.md#urls) every client shares. Before it connects, it refuses a string that breaks it, such as one with a query parameter it does not know, a fingerprint on a `tcp` string, a fragment or a second path segment. The refusal is a `MnemicUrlError`, a `TypeError` whose `rule` names the rule the string breaks, such as `query`.
 
-`parseConnectionUrl` reads a connection string by the same grammar without connecting. It returns whether the string is `secure`, its `host`, an IPv6 address without its brackets, its `port` and its `database`. It also returns the decoded `user` and `password` and the `fingerprint` in upper case, each `null` where the string has none:
+`parseConnectionUrl` reads a connection string by the same grammar without connecting. It returns whether the string is `secure`, its `host`, an IPv6 address without its brackets, its `port` and its `database`. It also returns the decoded `user` and `password` and the `fingerprint` in upper case, each `null` where the string has none, and the `sessionParameters` its `set.` parameters give. Of a string with several servers, `addresses` and `fingerprints` hold them all, and `host`, `port` and `fingerprint` are the first:
 
 ```ts
 import { MnemicUrlError, parseConnectionUrl } from '@mnemic/client';
@@ -193,6 +195,39 @@ It prints:
 ```text
 Connected to shop as sa
 ```
+
+## Session parameters at connect
+
+A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). Give them as the `sessionParameters` option, each a `name` and a `value`:
+
+```ts
+import { connect } from '@mnemic/client';
+
+await using db = await connect(process.env['MNEMIC_URL'] ?? '', {
+  sessionParameters: [{ name: 'slow_query_threshold', value: '250ms' }],
+});
+
+for (const row of await db.query('SHOW slow_query_threshold').all()) {
+  console.log(`slow_query_threshold is ${row['Value']}, from ${row['Source']}`);
+}
+```
+
+It prints:
+
+```text
+slow_query_threshold is 250ms, from connect
+```
+
+The values are the session's starting point. `SET` changes one for a while, and `SET slow_query_threshold = DEFAULT`, `RESET` and the reset of a pooled connection return it to the value the connect gave. So give at connect what every unit of work wants, and `SET` what one operation needs.
+
+### Details
+
+- `{ name, value, optional: true }` gives an optional parameter. A database that does not have an optional parameter, or refuses its value, skips it. A required one fails the connect with [`UNKNOWN_OBJECT`](../../MqlReference/errors.md#unknown_object) or [`INVALID_VALUE`](../../MqlReference/errors.md#invalid_value).
+- A connection string gives required ones as `set.` query parameters, such as `?set.slow_query_threshold=250ms`, percent-encoded as a database name is. A name the string and the option both give must have the same value in both, required in both, or the connect is refused before a socket opens.
+- Two names that differ only in case are the same parameter. A name given twice, an empty name, a name over 127 bytes, a value over 4,096 bytes and more than 64 parameters are refused before a socket opens. So is a name with a character other than an ASCII letter, a digit, `_` and `.`.
+- A server that predates session parameters at connect fails a connect that gives a required one with [`UNKNOWN_OPCODE`](../../MqlReference/errors.md#unknown_opcode). When every one is optional, the client connects without them.
+- `createClient` takes the same option, and every connection of its pool gives the parameters ([the pool](pooling.md#session-parameters)).
+- A session parameter is never a credential. Its value shows in `SHOW` and in the audit record of a `SET`, so put no secret in one.
 
 ## A connection to the server
 

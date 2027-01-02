@@ -8,7 +8,7 @@ A session is what one connection holds on a server: its database, a transaction 
 
 ## What a session holds
 
-A session keeps state between its statements only through the statements that begin a transaction or a migration, join a transaction, change a setting with `SET`, or subscribe. This session sets a statement timeout and begins a transaction, and its next statement sees the transaction's own write:
+A session keeps state between its statements only through the settings its connection gave when it opened ([session parameters at connect](../Protocol/connection.md#connectwithsessionparameters)) and the statements that begin a transaction or a migration, join a transaction, change a setting with `SET`, or subscribe. This session sets a statement timeout and begins a transaction, and its next statement sees the transaction's own write:
 
 ```sql
 SET STATEMENT TIMEOUT '30s';
@@ -40,7 +40,7 @@ Returns:
 
 - A session binds one database for its life and keeps no prepared statements.
 - Every answer reports what the session holds once the statement settled ([session state](../Protocol/requests.md#session-state)), whatever the statement was. A raw statement and a client's own transaction or subscription call count the same, since the server decides.
-- A connection whose session holds any of this goes back to a pool only through a reset that succeeded ([ResetSession](../Protocol/connection.md#resetsession)). The reset rolls back an open transaction or migration, ends the subscriptions and clears what `SET` changed, so the next holder gets a session as a new connection does. It also ends a transaction the session lost, which would otherwise refuse the next holder's statements with [`TX_ABORTED`](errors.md#tx_aborted).
+- A connection whose session holds any of this goes back to a pool only through a reset that succeeded ([ResetSession](../Protocol/connection.md#resetsession)). The reset rolls back an open transaction or migration, ends the subscriptions and clears what `SET` changed, returning each setting to the value the connection opened with, so the next holder gets a session as a new connection does. It also ends a transaction the session lost, which would otherwise refuse the next holder's statements with [`TX_ABORTED`](errors.md#tx_aborted).
 - A reset that fails or does not answer in time closes the connection. A reset clears only the state that existed when it began.
 
 <a id="plain-tcp"></a>
@@ -52,6 +52,7 @@ A connection names its database in its URL, `tcps://app:<password>@localhost:515
 - Connecting as `sa` to a database the server does not hold creates it, as `CREATE DATABASE` does ([databases](databases.md)). `sa` holds the server-administration right no role grants, which `CREATE DATABASE` needs too.
 - Any other user's connect to a database that does not exist is refused with [`INSUFFICIENT_PRIVILEGE`](errors.md#insufficient_privilege) (`Permission denied.`), and nothing is created, so a database-scoped role cannot make a database by naming it.
 - A server whose master database is read-only refuses the creation with its role's error, while it still opens the databases that exist.
+- A server plugin may keep the server's databases a copy of another server's. Then a connect to a database the server does not hold first waits once, for at most 5 seconds, for the copy to catch up, so a database created at the source opens here too.
 
 ## Server-level connections
 
@@ -59,9 +60,11 @@ A connection names its database in its URL, `tcps://app:<password>@localhost:515
 
 A URL whose database is empty, such as `tcps://sa:<password>@localhost:5150/`, opens a session bound to no database, to work on the server itself:
 
-- **Server-level statements run.** `LIST DATABASE`, `LIST PLUGINS`, `CREATE DATABASE`, `DROP DATABASE` and `REOPEN DATABASE` act on the server, and so do the [server identity](maintenance.md#server-identity) statements (`BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`) and the [user and role statements](auth-admin.md), which run on the master database.
+- **Server-level statements run.** `LIST DATABASE`, `LIST PLUGINS`, `CREATE DATABASE`, `DROP DATABASE` and `REOPEN DATABASE` act on the server, and so do the [server identity](maintenance.md#server-identity) statements (`BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`), the [write format ceiling](maintenance.md#write-format-ceiling) statements and the [user and role statements](auth-admin.md), which run on the master database.
+- **Session parameters are the server's own database's.** The connection gives them when it opens, and `SET`, `SHOW` and `RESET` change and read them for any signed-in user, whatever the user's grants ([session parameters](maintenance.md#set-show-and-reset)). `SHOW ALL` lists the settings the database's plugins add only to a user who may run `LIST PLUGINS` there. `SET STATEMENT TIMEOUT` needs a database.
 - **A statement that needs a database is refused** with [`NO_DATABASE_SELECTED`](errors.md#no_database_selected), `No database is selected`, including every query, write and schema statement. Connect again with a database name to run them.
-- **The master database's health is readable and resumable** for `sa`: `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME '<domain>'` run on the master database ([health](health.md#a-fault-belongs-to-the-engine-that-owns-it)). A database's own faults are read and resumed on a connection bound to it.
+- **The master database's health is readable and resumable** for `sa`, for a holder of `ServerMonitor`, who reads it, and for a holder of `ServerOperator`, who resumes it: `FROM [Mnemic].[Health]` and `ALTER ENGINE RESUME '<domain>'` run on the master database ([health](health.md#a-fault-belongs-to-the-engine-that-owns-it)). A database's own faults are read and resumed on a connection bound to it, where a holder of `ServerMonitor` reads them too.
+- **The statements the server runs are listable** by every signed-in user: [`LIST QUERIES`](cancellation.md#list-queries) lists the user's own statements, and every statement the server runs for `sa`, a holder of `ServerMonitor` and a holder of `UserAdmin` granted without `ON DATABASE`.
 
 The connect reports schema level `0`, since no database is bound. List the databases first and then connect to one, as a SQL Server connection to a server rather than a database lets you. `LIST DATABASE` runs on a connection bound to a database too:
 
@@ -118,7 +121,7 @@ So send a transaction's statements only behind a `BEGIN` whose answer succeeded,
 
 ### A transaction the session lost
 
-The server rolls back a transaction that sat idle past its limit, 5 minutes by default, and the creator of a transaction a session joined ends it for every session that joined ([idle limits](../Protocol/connection.md#idle-limits)). The session then refuses each statement with [`TX_ABORTED`](errors.md#tx_aborted), naming why it lost the transaction, until its `ROLLBACK`. No statement sent behind the loss runs outside the transaction it was sent into.
+The server rolls back a transaction that sat idle past its limit, 5 minutes by default, and the creator of a transaction a session joined ends it for every session that joined ([idle limits](../Protocol/connection.md#idle-limits)). When a database becomes fenced, the server also rolls back each waiting transaction or migration whose `COMMIT` the database would refuse ([fenced databases](health.md#read-only-draining-and-fenced-databases)). The session then refuses each statement with [`TX_ABORTED`](errors.md#tx_aborted), naming why it lost the transaction, until its `ROLLBACK`. After a fenced rollback, a client that asks for it reads the class and code the fence gives in place of `TX_ABORTED` ([features](../Protocol/connection.md#features)), as the .NET client does. No statement sent behind the loss runs outside the transaction it was sent into. After a fenced rollback, the `COMMIT` or `COMMIT MIGRATION` fails with the class and code the fence gives, unless a failed statement had already aborted the transaction, whose `COMMIT` fails as it would have. A lost migration answers `ROLLBACK`, `ABORT MIGRATION` and a plain `COMMIT` as an open migration does.
 
 ### When the server ends a session
 

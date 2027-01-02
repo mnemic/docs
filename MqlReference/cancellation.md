@@ -199,8 +199,10 @@ Returns:
 ### Rules
 
 - A read of the list sees its own statement, as PostgreSQL's `pg_stat_activity` does.
-- It needs `Read`. A user without `UserAdmin` sees only the statements of their own user name, and a statement no user name is recorded for is hidden from them. `UserAdmin` and `sa` see every statement.
+- It needs `Read` or [`ServerMonitor`](auth-admin.md#roles-and-permissions) on a connection bound to a database. On a [server-level connection](connecting.md#server-level-connections), bound to no database, it lists the same statements of the whole server and needs no permission, so every signed-in user lists their own statements there.
+- A user without `UserAdmin` sees only the statements of their own user name, and a statement no user name is recorded for is hidden from them. `UserAdmin` and `sa` see every statement, and on a server-level connection only `UserAdmin` granted without `ON DATABASE` does. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) sees every statement too, but `Mql` shows another user's, or one no user name is recorded for, by its kind alone, the words that begin it, such as `FROM` or `INSERT`, and is empty when the server holds only its text.
 - A statement that another runs inside it, such as a trigger's body or the upkeep of a materialized view, is part of it: the list shows only the statement that set it off.
+- While a server plugin checks a server-level statement, such as `DROP DATABASE`, or a database a connect would create, the list shows the check as that statement, a connect's as its `CREATE DATABASE`. `CANCEL QUERY` and the statement timeout end the check as they end a statement.
 
 `LIST QUERIES` itself returns every column, so it lists its own statement too:
 
@@ -235,9 +237,42 @@ Statement cancelled by user 'sa'.
 ### Rules
 
 - Cancelling a statement that has ended, or an id no statement has, does nothing and succeeds.
-- It needs `Read`. A user without `UserAdmin` cancels only statements of their own user name. Another user's statement, and one no user name is recorded for, needs `UserAdmin`.
+- It needs `Read`. A user without `UserAdmin`, even one who holds `ServerMonitor`, cancels only statements of their own user name. Another user's statement, and one no user name is recorded for, needs `UserAdmin`.
 - Cancelling a statement cancels the statements running inside it, such as a trigger's body.
 - An id that is not a GUID does not parse.
+
+## CANCEL INDEX BUILD
+
+`CANCEL INDEX BUILD` ends an online index build by its id, from any connection, and nothing of the index is kept.
+
+```
+CANCEL INDEX BUILD '<build id>'
+```
+
+The id is the `BuildId` that [`[Mnemic].[IndexBuilds]`](system-collections.md) shows while the build scans, or that `[Mnemic].[StagedIndexBuilds]` shows for a build a plugin runs in steps ([staged builds](indexes.md#staged-builds)). The statement that runs the build fails with [`CANCELLED`](errors.md#cancelled), and so does every statement waiting for a staged build:
+
+```text
+The online build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) was ended by CANCEL INDEX BUILD; nothing of the index was kept.
+```
+
+An id that no build in progress has, such as that of a build that has ended, is refused:
+
+```sql
+-- fails with INDEX_BUILD_NOT_FOUND
+CANCEL INDEX BUILD '6f1c2a90-3b7d-4e1a-9c55-0a7d2e4b8f31';
+```
+
+### Rules
+
+- A build of a whole statement ends as its statement is cancelled, and `CANCEL INDEX BUILD` returns at once.
+- A staged build is dropped by its last commit, and `CANCEL INDEX BUILD` returns once that commit is made. One whose index took effect before the cancel reached it is kept, and the cancel fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state): drop the index with `DROP INDEX` instead.
+- A build of a plugin's own index ends in the same way, by the `BuildId` that [`[Mnemic].[IndexBuildStates]`](system-collections.md#mnemicindexbuildstates) shows. One that the plugin runs by itself, without a statement, is refused with `OBJECT_NOT_IN_PREREQUISITE_STATE`.
+- A staged build's record that `[Mnemic].[IndexBuildStates]` shows as [`Defective`](system-collections.md#mnemicindexbuildstates) is cleared at once. Until then, no statement can change the definition of its collection. The record of a plugin's own index keeps only the collection from being dropped or replaced and that index from being built.
+- A build whose collection an open migration has dropped stays listed until the migration ends, and can be cancelled until then.
+- An id that neither a build in progress nor such a record has fails with [`INDEX_BUILD_NOT_FOUND`](errors.md#index_build_not_found). An id that is not a GUID does not parse.
+- It writes, so a database that refuses writes refuses it, as [`ENGINE_READ_ONLY`](errors.md#engine_read_only) and a plugin's own refusals do ([engine roles](health.md#read-only-draining-and-fenced-databases)).
+- It needs `Ddl`, whoever started the build ([permissions](auth-admin.md)).
+- A build that applies a statement another database made, as a plugin applies changes, ends only where it was started: there `CANCEL INDEX BUILD` fails with `OBJECT_NOT_IN_PREREQUISITE_STATE`.
 
 ## Connection loss
 
@@ -256,16 +291,20 @@ An idle connection is not watched this way: the server reads it, and the read en
 | Its deadline passed | `Statement cancelled: timeout exceeded after 30s (elapsed 30.04s).` |
 | Its connection was lost | `Statement cancelled: client connection lost.` |
 | `CANCEL QUERY` | `Statement cancelled by user 'sa'.` |
-| The server stopped | `Statement cancelled: server shutting down.` |
+| `CANCEL INDEX BUILD` of the index build it runs or waits for | `The online build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) was ended by CANCEL INDEX BUILD; nothing of the index was kept.` |
+| The server stopped | `Statement drained: the server is stopping; retry the statement on a new session.`, with the retryable [`STATEMENT_DRAINED`](errors.md#statement_drained). A client that does not ask to read it gets `Statement cancelled: server shutting down.` |
 | `DROP DATABASE` of its database | `Statement cancelled: database dropped.` |
-| A close of its database, such as `REOPEN DATABASE` runs | `Statement cancelled: database closed.` |
 | The server ended a session whose client left more notifications unread than it keeps ([unread pushes](../Protocol/push.md#unread-pushes)) | `Statement cancelled: the client left its pushes unread.` |
+| A server plugin ended its session, which did not end within the grace period the plugin gave ([ended sessions](databases.md#ended-sessions)) | `Statement cancelled: a server plugin ended the session.` |
 | Its caller cancelled it | `Statement cancelled.` |
 
+The database itself also stops the statements running on it: when another session's `BEGIN MIGRATION` begins a migration, when the database closes, as `REOPEN DATABASE` closes it, and when a server plugin reopens the server's own database. A statement stopped this way did nothing wrong, so it answers the retryable [`STATEMENT_DRAINED`](errors.md#statement_drained), whose message names the cause, rather than `CANCELLED`, to a client that asks for it in its `Connect`, as the .NET client does, and to every embedded session. A client of 1.0 reads `CANCELLED` for it, as 1.0 answered it. Run it again: after a migration's start on the same connection, after a close or a reopen on a new one. A statement that a migration's commit stops answers [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) the same way.
+
+- An online index build that a plugin runs in steps goes on when its statement is cancelled after the build's first commit ([staged builds](indexes.md#staged-builds)). The statement still answers `CANCELLED` with its cause. A sentence follows that names the build, says it goes on and says that running the statement again waits for its outcome, as in `The staged build of index 'secondary_Name' on '[App].[Items]' (build 6f1c…) that the statement began goes on; …`. A migration's start or a close of the database never answers `STATEMENT_DRAINED` for it, since the build changed the database.
 - When the server stops, it cancels every running statement before it waits for connections to finish, so a long query does not hold the stop open, as PostgreSQL's fast shutdown ends the running query.
-- A drop or close of a database cancels the running statement of each session it ends before it closes the database, so it does not wait for that statement. The session then ends with [`SESSION_TERMINATED`](errors.md#session_terminated) ([ended sessions](databases.md#ended-sessions)).
-- A statement that was cancelled already when another cause came keeps the first cause.
-- The engine counts each cancelled statement on its meter as `mnemic.statement.cancellations`, tagged with its `reason`: `timeout`, `connection_lost`, `user_cancel`, `server_shutdown`, `database_dropped`, `database_closed`, `pushes_unread` or `none`. A climbing `timeout` count can point at runaway work or a deadline set too short, `connection_lost` at unstable clients or networks, and `user_cancel` at operators stepping in.
+- A drop or close of a database stops the running statement of each session it ends before it closes the database, so it does not wait for that statement. The session then ends with [`SESSION_TERMINATED`](errors.md#session_terminated) ([ended sessions](databases.md#ended-sessions)).
+- A statement that was cancelled already when another cause came keeps the first cause: one that a deadline or an operator cancelled before the database stopped it answers `CANCELLED`, and so does one whose caller cancelled it, whichever came first, since a caller who asked to stop is never told to retry.
+- The engine counts each cancelled or stopped statement on its meter as `mnemic.statement.cancellations`, tagged with its `reason`: `timeout`, `connection_lost`, `user_cancel`, `server_shutdown`, `database_dropped`, `database_closed`, `pushes_unread`, `master_database_reopened`, `session_ended_by_plugin` or `none`, which also counts a statement a migration's start or commit stopped. A climbing `timeout` count can point at runaway work or a deadline set too short, `connection_lost` at unstable clients or networks, and `user_cancel` at operators stepping in.
 
 ## What a cancelled statement returns
 

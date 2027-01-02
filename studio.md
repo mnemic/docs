@@ -10,6 +10,7 @@ Run statements, browse documents and administer a Mnemic server in Studio, in yo
   - To back up a database or change its schema: `Admin` or `Owner` on it, which give the `DDL` permission that `BACKUP` and a migration need.
   - To create a user and grant it a role: `Owner` on the server, which gives `UserAdmin` on every database.
   - To create or drop a database, to restore one, to back up or restore the server's identity, and to rotate the certificate: no role gives these, so only `sa` may.
+  - To give a role a server permission, to change, grant or take away a role that carries one, and to change or delete a user who holds one: only `sa` may ([server permissions](MqlReference/auth-admin.md#server-permissions)).
 - The examples use the [sample database](MqlReference/sample-database.md) `shop`, which each client guide creates.
 - With mutual TLS on, your browser opens the Studio the server serves only with a client certificate that one of the server's client authorities issued, on loopback too ([mutual TLS](security.md#mutual-tls)). Studio's own connection to the server presents a certificate the server issued for it, so it needs nothing more of yours.
 
@@ -136,7 +137,7 @@ The Studio a server serves connects to that server and no other. To work with ot
 1. Choose **Connect** on the toolbar, or press Ctrl+O.
 2. Paste a connection URL, such as the quickstart's `MNEMIC_URL`, into **Connection URL**. Studio fills in the host, the port, the login and the certificate's fingerprint from it, and moves its password into the masked **Password** field, so the URL field is empty again.
 3. Or fill in the fields yourself: **Host**, **Port**, **Login** and **Password**. Keep **Use TLS** on, choose **When it has this fingerprint**, and paste the fingerprint from the server's log into **Certificate fingerprint**.
-4. Choose **Connect**. Studio connects to the server itself, so open the URL's database from the Object Explorer.
+4. Choose **Connect**. Studio connects to the server itself, so open the URL's database from the Object Explorer. The URL's `set.` parameters fill no field: Studio's session starts with the server's values.
 
 The desktop application lists the servers you connected to under **Recent servers**, and can keep their passwords in your Windows account (**Remember password**). For a server that asks for a client certificate, pick one of yours under **Client certificate**.
 
@@ -253,6 +254,21 @@ Create a user for each application, with only the roles it needs ([users and rol
 
 The same in MQL is `CREATE USER [app] WITH PASSWORD '…'` and `GRANT [Writer] TO [app] ON DATABASE shop`, run in a query.
 
+## Create a role that watches the server
+
+A role that carries a server permission lets a user watch or run the whole server without signing in as `sa` ([server permissions](MqlReference/auth-admin.md#server-permissions)). Only `sa` creates, changes and grants such a role.
+
+1. In the Object Explorer, open **Security** under the server and double-click **Roles**. The **Roles** tab lists the server's roles, with a column for each permission.
+2. Choose **New Role…** on the tab's toolbar and enter the name, such as `Monitoring`. Under **Server**, check **Server monitor**, and choose **Create**. **Server operator** also resumes the server's health and tunes admission and slow queries, and includes **Server monitor**.
+3. On the **Users** tab, select the user, such as `app`, and choose **Grant Role…** under **Roles**. Pick `Monitoring` and choose **Grant**. A role that carries a server permission is granted on every database only, so **On one database** is off.
+4. Check it worked. On the **Roles** tab, the role's row has a check under **Server monitor**. On the **Users** tab, the user's row shows `Monitoring` under **Roles**.
+
+A user who holds `Monitoring` and no grant on a database sees every connection on the **Sessions** tab ([see who is connected](#see-who-is-connected-and-what-the-audit-holds)) and reads no database's data. They see each database's running statements, transactions and locks without their text, keys or values, and its health by its faults' codes.
+
+The same in MQL is `CREATE ROLE [Monitoring] WITH (SERVER_MONITOR: TRUE)` and `GRANT [Monitoring] TO [app]`. **Edit…** on the **Roles** tab changes which server permissions a role carries. Studio shows no server permission for a server of a release without them.
+
+Signed in as another user, Studio turns off what only `sa` may do, and the drawer or the dialog says why. The **Server** checks are off. So are **Edit…**, **Delete** and **Grant** for a role that carries a server permission. For a user who holds one, **Password…**, **Enable** or **Disable**, **Delete** and the role's **×** are off too.
+
 ## Change a user's password, sign-in or account
 
 The toolbar of the **Users** tab acts on the user you select ([users and roles](MqlReference/auth-admin.md)).
@@ -319,9 +335,9 @@ To restore to a point in time instead, choose **A point in time, replaying the W
 
 1. On the database's context menu, choose **Verify…**. The dialog says what it checks and the statement it runs, `VERIFY DATABASE`.
 2. Choose **Verify**. Queries and writes go on meanwhile.
-3. Check it worked. The dialog says `No corruption found` and how many pages it checked ([verify a database](MqlReference/maintenance.md#verify-database)).
+3. Check it worked. The dialog says `No corruption found` and how many pages it checked ([verify a database](MqlReference/maintenance.md#verify-database)). When a migration is open, it says which collections it could not check. Commit or abort the migration, and verify the database again.
 
-A corrupt page is counted, and the server quarantines the part of the database it belongs to ([health](MqlReference/health.md)).
+A corrupt page is counted, and the server quarantines the part of the database it belongs to ([health](MqlReference/health.md)). A damaged index is counted too, and the database keeps serving ([build it again](troubleshooting.md#verify-database-reports-a-damaged-index)).
 
 ## Defragment and shrink a database
 

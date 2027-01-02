@@ -45,8 +45,9 @@ tcps://user:password@host:port/database[?fingerprint=<fingerprint>]
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it. Any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - A user name, password or database name with a character a URL reserves, such as a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded, as `Uri.EscapeDataString` does.
 - `?fingerprint=` trusts a server's own certificate by its fingerprint ([a server's own certificate](#a-servers-own-certificate)).
+- `?set.slow_query_threshold=500ms` starts the session with that value ([session parameters at connect](#session-parameters-at-connect)).
 
-The client reads the string by the [grammar](../../Protocol/connection.md#urls) every client shares. Before it connects, it refuses with `ArgumentException` a string with a query other than its fingerprint, a fragment, a second path segment, or user information without a user name.
+The client reads the string by the [grammar](../../Protocol/connection.md#urls) every client shares. Before it connects, it refuses with `ArgumentException` a string with a query other than its fingerprint and `set.` parameters, a fragment, a second path segment, or user information without a user name.
 
 ## A certificate an authority issued
 
@@ -151,7 +152,7 @@ It prints:
 Connected with a certificate that holds its key: True
 ```
 
-The fingerprint in `MNEMIC_URL` still trusts the server's certificate, beside the client certificate. The server decides whether it accepts the client certificate, and refuses the handshake when it does not ([security](../../security.md#certificate-fingerprints)). Under TLS 1.3 that refusal reaches the client after its side of the handshake, so the open throws an `IOException` saying the connection ended after the TLS handshake, before the server answered the Connect ([troubleshooting](../../troubleshooting.md#the-connection-ends-after-the-tls-handshake)). Opens with different client certificates never share a pooled connection.
+The fingerprint in `MNEMIC_URL` still trusts the server's certificate, beside the client certificate. The server decides whether it accepts the client certificate, and refuses the handshake when it does not ([security](../../security.md#certificate-fingerprints)). Under TLS 1.3 that refusal reaches the client after its side of the handshake, so the open throws an `IOException` saying the connection ended after the TLS handshake, before the server answered the Connect ([troubleshooting](../../troubleshooting.md#the-connection-ends-after-the-tls-handshake)). Under TLS 1.2, which .NET speaks on macOS, it reaches the client within the handshake, so the open throws an `AuthenticationException` saying the connection ended in the TLS handshake. Opens with different client certificates never share a pooled connection.
 
 ## Credentials outside the connection string
 
@@ -180,6 +181,51 @@ It prints:
 ```text
 Signed in as sa, with no password in the URL
 ```
+
+## Session parameters at connect
+
+A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). Give them as `transport.SessionParameters` in the transport callback:
+
+```csharp
+using Mnemic.Abstractions.Storage;
+using Mnemic.Client.Remote;
+
+await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    Environment.GetEnvironmentVariable("MNEMIC_URL")!,
+    options => { },
+    transport => transport.SessionParameters = ConnectSessionParameters.Empty
+        .With("slow_query_threshold", "250ms"));
+
+var threshold = await shop.QueryAsync<SessionParameter>("SHOW slow_query_threshold");
+
+Console.WriteLine($"slow_query_threshold is {threshold[0].Value}, from {threshold[0].Source}");
+
+public sealed class SessionParameter {
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string Description { get; set; } = "";
+}
+```
+
+It prints:
+
+```text
+slow_query_threshold is 250ms, from connect
+```
+
+A connection string gives them too, as `set.` query parameters, such as `tcps://app@db.example.com/shop?set.slow_query_threshold=250ms`. Each is required, and its name and value are percent-encoded as a database name is.
+
+The values are the session's starting point. `SET` changes one for a while, and `SET slow_query_threshold = DEFAULT`, `RESET` and the reset of a pooled connection return it to the value the open gave. So give at connect what every unit of work wants, and `SET` what one operation needs.
+
+### Details
+
+- `With(name, value)` adds a required parameter, and `With(name, value, optional: true)` an optional one. Two names that differ only in case are the same parameter, and the later `With` replaces the earlier. A name holds only ASCII letters, digits, `_` and `.`, and `With` refuses another with `ArgumentException`.
+- A required parameter the database does not have fails the open with [`UNKNOWN_OBJECT`](../../MqlReference/errors.md#unknown_object), and a value it refuses with [`INVALID_VALUE`](../../MqlReference/errors.md#invalid_value). An optional one is skipped instead.
+- A server that predates session parameters at connect fails an open that gives a required one with [`UNKNOWN_OPCODE`](../../MqlReference/errors.md#unknown_opcode). When every one is optional, the client connects without them.
+- A name the connection string and `SessionParameters` both give must have the same value in both, required in both, or the open fails with `InvalidOperationException` before a socket opens. So do parameters that, with the database name and the credentials, do not fit the 16 383 bytes of a `Connect`.
+- The parameters are part of what the [pool](pooling.md#session-parameters) keeps connections apart by.
+- A session parameter is never a credential. Its value shows in `SHOW` and in the audit record of a `SET`, so put no secret in one.
 
 ## A connection to the server
 
@@ -236,11 +282,11 @@ Opening a connection fails with `TimeoutException`, and the connection closes, w
 
 | Bound | What it covers |
 |---|---|
-| 5 seconds | Opening the TCP connection: resolving the host's name and trying every address it resolves to. |
+| The pool's `ConnectTimeout`, 5 seconds by default | Opening the TCP connection: resolving the host's name and trying every address it resolves to. |
 | `ClientTlsOptions.HandshakeTimeout`, 10 seconds by default | The whole TLS handshake, including the operating system's check of the server's certificate with its online revocation check, and a validator of yours. |
-| 30 seconds | The server's answer to the client's `Connect`, the server's own deadline for authenticating a connection. |
+| The pool's `ConnectAnswerTimeout`, 30 seconds by default | The server's answer to the client's `Connect`, the server's own deadline for authenticating a connection. |
 
-A pooled open of a new connection is bounded by the three together. The open's cancellation token fails it with `OperationCanceledException` instead. Where .NET looks a name up with a call that cannot be stopped, as on Linux and macOS, the client stops waiting for the lookup, which finishes on a thread-pool thread with its answer dropped.
+A pooled open of a new connection is bounded by the three together, and never by the pool's `AcquireTimeout`. A pool of your own sets the first and the last ([sizing and waiting](pooling.md#sizing-and-waiting)). The open's cancellation token fails it with `OperationCanceledException` instead. Where .NET looks a name up with a call that cannot be stopped, as on Linux and macOS, the client stops waiting for the lookup, which finishes on a thread-pool thread with its answer dropped.
 
 An open connection that sent nothing for 20 seconds sends a `Ping`. That keeps it inside the server's limit for a silent connection, 60 seconds unless its operator chose another. `transport.HeartbeatInterval` in the transport callback changes the interval, and `TimeSpan.Zero` turns the pings off. A statement runs as long as the server lets it ([statement timeouts](cancellation.md#statement-timeouts)), and its own cancellation token stops it sooner ([cancellation](cancellation.md)).
 
@@ -341,7 +387,7 @@ The connection URL is refused: it must begin with tcp:// or tcps://.
 
 For a URL the client refuses, `TryParse` returns `false` with the reason `OpenRemoteAsync` would give. The reason names the rule the URL breaks and never repeats the URL, so it never shows the password the second URL holds. `MnemicConnectionUrl.Parse` throws an `ArgumentException` with that reason instead, whose `ParamName` is `url`.
 
-The parts are `Scheme`, `Host`, `Port`, `Database`, `User`, `Password` and `Fingerprint`. `Port` is `5150` when the URL names none. `User`, `Password` and `Fingerprint` are `null` when the URL holds none, and `Fingerprint` is in upper case. The parsed value's own text, its `ToString()`, leaves the password out.
+The parts are `Scheme`, `Host`, `Port`, `Database`, `User`, `Password`, `Fingerprint` and `SessionParameters`, the `set.` parameters, none when the URL has no `set.` parameter. `Port` is `5150` when the URL names none. `User`, `Password` and `Fingerprint` are `null` when the URL holds none, and `Fingerprint` is in upper case. The parsed value's own text, its `ToString()`, leaves the password out.
 
 ## See also
 

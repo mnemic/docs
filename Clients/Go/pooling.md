@@ -56,7 +56,7 @@ It prints:
 ```
 
 - A query's lease is held until its rows run out or are closed, and a subscription's until it ends ([subscriptions](subscriptions.md)).
-- Every connection of a pool has the same server, database, user and TLS setup, and two pools never share one.
+- Every connection of a pool has the same server, database, user, TLS setup and [session parameters](#session-parameters), and two pools never share one. A pool of [several servers](several-servers.md) keeps connections to each.
 - A pool is safe for concurrent use. It opens connections as leases need them, each open bounded by the TCP open, the TLS handshake and the `Connect` answer together ([timeouts](connecting.md#timeouts-and-the-heartbeat)).
 
 ## Leasing a connection
@@ -132,13 +132,17 @@ A returned connection whose session holds state, a transaction, a migration, set
 
 A transaction begun on a lease ends when the lease is released, since the pool's reset rolls it back and the connection may already be the next holder's. Its `Exec`, `Query` and `Commit` return `mnemic.ErrLeaseReleased` before anything is sent. Its `Rollback` sends nothing and returns `mnemic.ErrTxDone`, so a deferred `Rollback` is safe. A lease's `RunTx` released while its function runs sends nothing more and runs the function no further time, returning the failure that decided the attempt. A lease's `Batch` refuses the statement or the `COMMIT` it would send next.
 
+## Session parameters
+
+A `PoolConfig`'s embedded `Config` holds the `SessionParameters` every connection of the pool starts its session with ([session parameters at connect](connecting.md#session-parameters-at-connect)). The reset of a returned connection returns each parameter to that value, whatever `SET` the last holder ran, so the next holder starts where every connection of the pool starts. A value one unit of work needs is set with `SET` on its lease. A session parameter is never a credential, so put no secret in one.
+
 ## Sizing and waiting
 
 `mnemic.ParsePoolConfig(url)` reads a URL into a `*mnemic.PoolConfig`, whose embedded `Config` is how each connection connects ([connecting](connecting.md)). `NewPoolConfig` makes the pool from it:
 
 | Field | Default | What it does |
 |---|---|---|
-| `MaxConnections` | 16 | The most connections the pool holds, leased and idle together. |
+| `MaxConnections` | 16 | The most connections the pool holds to one server, leased and idle together. |
 | `AcquireTimeout` | 10 s | How long a lease waits for a connection when all are leased. A negative value fails at once. |
 | `IdleTimeout` | 5 min | How long an idle connection is kept. A negative value keeps it. |
 | `DisableHealthCheck` | false | Leases an idle connection without sending it a ping first. |
@@ -205,4 +209,5 @@ It prints:
 
 - [Connection pools](../conventions.md#connection-pools) — the pool rules every client shares
 - [Connecting](connecting.md) — how each connection connects
+- [Several servers](several-servers.md) — **Enterprise.** A pool that finds the server that takes writes.
 - [Transactions](transactions.md) — `RunTx` on a pool

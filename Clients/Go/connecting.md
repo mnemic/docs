@@ -44,7 +44,7 @@ A connection is one session on the server ([one connection, one session](#one-co
 `mnemic.Connect` opens a connection from a URL, and `mnemic.ConnectConfig` from a `*mnemic.Config`, which holds what a URL names and the options no URL carries. A URL names the server, the user, the database and, for a server's own certificate, its fingerprint:
 
 ```text
-tcps://user:password@host:port/database?fingerprint=<fingerprint>
+tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<value>
 ```
 
 `mnemic.ParseConfig` reads a URL into a `Config` without connecting:
@@ -79,7 +79,9 @@ db.example.com 5150 app shop true
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it. Any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns, and starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used.
 - The user name, when the URL has user information, is never empty. A URL without user information leaves the credentials to the `Config`.
-- The query, on a `tcps://` URL alone, is one `fingerprint` parameter: the fingerprint of the server's certificate, by which the client trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)).
+- The query, on a `tcps://` URL alone, may hold one `fingerprint` parameter: with one server, the fingerprint of the server's certificate, by which the client trusts a server that runs its own certificate ([a server's own certificate](#a-servers-own-certificate)).
+- A URL may name several servers that hold the same data, separated by commas, and say with `reads`, `staleness`, `direct` and `group` how to use them ([several servers](several-servers.md#give-the-addresses)).
+- On either scheme, `set.` parameters, such as `?set.slow_query_threshold=500ms`, start the session with their values ([session parameters at connect](#session-parameters-at-connect)).
 - A user name, password or database name that holds a character a URL reserves, such as a space, `@`, `:`, `/`, `?`, `#` or `%`, is percent-encoded in a URL. The `Config`'s `User`, `Password` and `Database` fields take it as it is.
 
 A URL that breaks the grammar is refused with a `*mnemic.URLError` before anything is sent. Its `Rule` names the rule it breaks, as the conformance kit's `urls.json` names it ([URLs](../../Protocol/connection.md#urls)).
@@ -87,7 +89,8 @@ A URL that breaks the grammar is refused with a `*mnemic.URLError` before anythi
 ### Details
 
 - An IPv6 host may be written in any of its text forms, such as `[::ffff:192.0.2.1]`, and never with a zone.
-- These are refused: a query other than one `fingerprint` parameter, a fingerprint named twice, of another form or on a `tcp://` URL, and a fragment.
+- These are refused: a query parameter of another name than `fingerprint`, `reads`, `staleness`, `direct`, `group` and `set.` with a parameter's name, a fingerprint named twice, of another form or on a `tcp://` URL, and a fragment.
+- So is a `set.` parameter without `=`, with an empty name, a name over 127 bytes or a value over 4,096 bytes, or named twice without regard to case, and more than 64 of them. So is a `set.` name with a character other than an ASCII letter, a digit, `_` and `.`.
 - These are refused too: a second path segment, a second `@`, an empty user name, an empty host or port, a port that is not 1 to 5 ASCII digits and a `%` without two hexadecimal digits behind it.
 - Every client reads a URL by the same rules ([connection URLs](../conventions.md#connection-urls)).
 
@@ -522,6 +525,69 @@ It prints:
 signed in
 ```
 
+## Session parameters at connect
+
+A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). Give them in the `Config`'s `SessionParameters`, each a `mnemic.SessionParameter` with a `Name` and a `Value`:
+
+```go title="main.go"
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	mnemic "mnemic.io/go"
+)
+
+func main() {
+	cfg, err := mnemic.ParseConfig(os.Getenv("MNEMIC_URL"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg.SessionParameters = append(cfg.SessionParameters,
+		mnemic.SessionParameter{Name: "slow_query_threshold", Value: "250ms"})
+
+	ctx := context.Background()
+	shop, err := mnemic.ConnectConfig(ctx, cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer shop.Close()
+
+	rows, err := shop.Query(ctx, "SHOW slow_query_threshold")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for row, err := range rows.All() {
+		if err != nil {
+			log.Fatal(err)
+		}
+		value, _ := row.Get("Value")
+		source, _ := row.Get("Source")
+		fmt.Printf("slow_query_threshold is %v, from %v\n", value, source)
+	}
+}
+```
+
+It prints:
+
+```text
+slow_query_threshold is 250ms, from connect
+```
+
+The values are the session's starting point. `SET` changes one for a while, and `SET slow_query_threshold = DEFAULT`, `RESET` and the reset of a pooled connection return it to the value the connect gave. So give at connect what every unit of work wants, and `SET` what one operation needs.
+
+### Details
+
+- `Optional: true` gives an optional parameter. A database that does not have an optional parameter, or refuses its value, skips it. A required one fails the connect with [`UNKNOWN_OBJECT`](../../MqlReference/errors.md#unknown_object) or [`INVALID_VALUE`](../../MqlReference/errors.md#invalid_value).
+- A URL gives required ones as `set.` query parameters, such as `?set.slow_query_threshold=250ms`, percent-encoded as a database name is. `ParseConfig` puts them in `SessionParameters`, where a program changes them as it changes the URL's database.
+- Two names that differ only in case are the same parameter. A name given twice, an empty name, a name over 127 bytes, a value over 4,096 bytes and more than 64 parameters are refused before a socket opens. So is a name with a character other than an ASCII letter, a digit, `_` and `.`.
+- A server that predates session parameters at connect fails a connect that gives a required one with [`UNKNOWN_OPCODE`](../../MqlReference/errors.md#unknown_opcode). When every one is optional, the client connects without them.
+- A `PoolConfig`'s embedded `Config` gives them to every connection of its pool ([the pool](pooling.md#session-parameters)).
+- A session parameter is never a credential. Its value shows in `SHOW` and in the audit record of a `SET`, so put no secret in one.
+
 ## A connection to the server
 
 A connection without a database opens none, and runs the statements that act on the server itself, such as listing its databases. Its URL's path is `/` alone, or its `Config`'s `Database` is empty:
@@ -594,6 +660,17 @@ A connection's `Config` bounds each step of opening it:
 | `CancelGrace` | 5 s | How long a cancelled statement's answer may take ([cancellation](cancellation.md)). |
 
 A bound that passes fails the connection with an error for which `errors.Is(err, mnemic.ErrTimeout)` holds. The context `Connect` was given bounds all of it too. `Ping(ctx)` sends a ping on demand, and `DialContext` replaces the dialer that opens the TCP connection, for a proxy or a test.
+
+## What the client asks of the server
+
+Each connection asks its server for every answer the client reads beyond those of the 1.0 releases ([features](../../Protocol/connection.md#features)):
+
+- [`STATEMENT_DRAINED`](../../MqlReference/errors.md#statement_drained) for a statement the database stopped as it drained its statements;
+- [`SESSION_ENDED`](../../MqlReference/errors.md#session_ended), with the `Reason`, when a server plugin ends the session;
+- the class and code that a lost transaction names, for each of its statements until its `Rollback`;
+- the values a server's plugins set on an answer ([statement answers](queries.md#statement-answers)).
+
+A server of the 1.0 releases refuses to be asked, and the client connects to it without asking.
 
 ## Closing
 

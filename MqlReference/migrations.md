@@ -213,11 +213,13 @@ Returns:
 
 ## What other sessions see
 
-Other sessions see a migration's changes only once it commits. Until then:
+Other sessions see a migration's changes only once it commits. When it begins, `BEGIN MIGRATION` stops the statements other sessions are running on the database and waits for them to leave. Each answers the transient [`STATEMENT_DRAINED`](errors.md#statement_drained) (`Statement drained: a migration of database 'shop' began; retry the statement.`), except under the database's first migration, which creates its migration history and publishes it as a migration's commit publishes its changes, so each answers [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). Run it again: the sessions stay open, and statements that arrive after the start run beside the migration. Until the migration commits:
 
 - The migration's own catalog, enums and types stay private to the migrating session.
 - Once the migration changes a collection's fields or subtypes, other sessions' reads and writes of that collection wait until `COMMIT MIGRATION` publishes, or a rollback restores, the collection's schema, rows and indexes together. The migrating session's own statements read and write the changed collection without waiting.
+- A transaction of another session that has already written the collection goes on reading and writing it, and commits. So does a session that is still reading rows of it, and a statement or a transaction that began before the migration's statement. That statement waits until they are done with the collection, and fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout) once it has waited 30 seconds, the engine's lock timeout ([limits and background work](../configuration.md#limits-and-background-work)). A statement or a transaction that begins while it waits may wait behind it.
 - A statement of another session that waits this way may fail with a transient error, such as [`LOCK_TIMEOUT`](errors.md#lock_timeout). Run it again once the migration ends. A query that arrives while the collection waits reads the published schema when it runs.
+- A migration that gives a collection a new reference does not hold back deletes in the reference's target. A `DELETE` there that commits beside the migration can leave a document whose parent is gone. Let no other session delete from the target until the migration has ended ([change a reference](ddl.md#change-a-reference)).
 
 When the migration commits:
 
@@ -225,7 +227,8 @@ When the migration commits:
 - A result read before the migration changed a collection, but whose rows are read only after the commit, fails before its next row with the transient [`SCHEMA_GENERATION_CHANGED`](errors.md#schema_generation_changed). Run the statement again.
 - A cached plan that names a subtype's fields is built again once a migration changes the collection's subtypes.
 - A statement reads one schema of each collection throughout. Every reference to a collection in it reads the schema the statement found first, in a self-join, a CTE or view read twice, the branches of a set operation and nested queries, and the statement `EXPLAIN ANALYZE` runs.
-- A transaction that began before the commit fails its next read of the changed collection with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- A statement of another session that reads a collection the migration created or re-created, also one it built under another name and renamed into place, or a materialized view whose rows it replaced, reads all of its rows, never an empty collection. Until the commit is visible, such a statement waits for it.
+- A transaction that began before the commit fails its next read of the changed collection, of a collection the migration created or re-created, or of a materialized view whose rows the migration replaced, with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 
 Within the migrating session:
 
@@ -270,7 +273,7 @@ Returns:
 - A range must start where a retained record ends and cover every level up to `to`. A range that cuts through an earlier merge, or crosses a gap in the history, fails with `INVALID_VALUE` instead of moving or dropping statements.
 - Both levels are zero or more, `from` is below `to`, and `to` is at most the current level, or the statement fails with `INVALID_VALUE` (`Cannot merge through level 5: committed schema level is 3.`).
 - Run it outside a transaction or migration: inside one it fails with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) (`Cannot merge migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. The rewrite commits in one transaction, and it waits for a `COMMIT MIGRATION` or another `MERGE MIGRATION` that runs at the same time.
-- It needs a writable database. A read-only one refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and a draining one with [`ENGINE_DRAINING`](errors.md#engine_draining) ([engine roles](health.md)).
+- It needs a writable database. A read-only or fenced one refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), and a draining one with [`ENGINE_DRAINING`](errors.md#engine_draining) ([engine roles](health.md#read-only-draining-and-fenced-databases)).
 
 ### Errors
 
@@ -278,7 +281,7 @@ Returns:
 |---|---|---|
 | [`INVALID_VALUE`](errors.md#invalid_value) | A level is negative (`Migration levels must be non-negative.`), `from` is not below `to`, `to` is past the current level, or the range cuts through a merge or crosses a gap. | Name a range of whole records up to the current level. |
 | [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | A transaction or a migration is open (`Cannot merge migrations while a migration is in progress.`). | Run it on its own. |
-| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | The database is read-only. | Merge once the database is writable. |
+| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | The database is read-only or fenced. | Merge once the database is writable. |
 | [`ENGINE_DRAINING`](errors.md#engine_draining) | The database is draining. | Merge once the role changes. |
 | [`LIMIT_EXCEEDED`](errors.md#limit_exceeded) | The merged record would be larger than a document may be (`Merged migration history exceeds the configured <n>-byte document limit.`). | Merge a shorter range. |
 | [`DDL_CATALOG_STRING_INVALID`](errors.md#ddl_catalog_string_invalid) | A history record's `Statements` is NULL, empty, cut short or malformed. Nothing is merged. | It is an engine fault: keep the database for diagnosis, and never delete the record to get past it ([engine faults](errors.md#engine-faults)). |
@@ -307,7 +310,7 @@ The script starts with `BEGIN MIGRATION 0`, `CREATE COLLECTION [Shop].[Customers
 - It holds only schema statements. The `UPDATE` in the [multi-step migration](#multi-step-migration) is not in it, so a script rebuilds the schema of the range, not its data.
 - The script restores each migration's `BEGIN MIGRATION` and `COMMIT MIGRATION`, also across a merged record, which matters for two rewriting `ALTER`s that must commit apart. A migration that was empty stays an empty pair.
 - The range rules are `MERGE MIGRATION`'s, and the range is read in one go, so a script never mixes records from before and after a concurrent merge.
-- Run it outside a transaction or migration: inside one it fails with `INVALID_TRANSACTION_STATE` (`Cannot script migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. It is a read, so it runs on a read-only or draining database, while `MERGE MIGRATION` needs a writable one. A migration already open may continue on a draining database, and can still commit or abort.
+- Run it outside a transaction or migration: inside one it fails with `INVALID_TRANSACTION_STATE` (`Cannot script migrations while a transaction is active. COMMIT or ROLLBACK first.`), which ends a migration. It is a read, so it runs on a read-only, draining or fenced database, while `MERGE MIGRATION` needs a writable one. A migration already open may continue on a draining database, and can still commit or abort.
 
 ### Errors
 

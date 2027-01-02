@@ -240,6 +240,8 @@ Returns:
 
 - `REFRESH` runs inside a migration. On its own and inside `BEGIN TRANSACTION` it fails with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state).
 - The new rows, the view's indexes and its `LastRefreshedAt` commit together with the migration. Later statements of the migration read the new rows at once, and other sessions read the old ones until the migration commits. `ABORT MIGRATION` keeps the old rows and time.
+- Another session reads all of the old rows or all of the new ones, never an empty or partial view. A statement that reads the view before `COMMIT MIGRATION` answered may wait until the commit is visible, and then reads the new rows. Statements of other collections do not wait. The wait ends when the statement is cancelled, reaches its timeout or a migration drains it, as for any statement, and `EXPLAIN ANALYZE` counts it in the statement's `ElapsedMicros`.
+- A transaction that began before the migration committed fails its next read of the view with [`SNAPSHOT_SCHEMA_CHANGED`](errors.md#snapshot_schema_changed), since its snapshot holds none of the new rows, and so can one that began before `COMMIT MIGRATION` answered. Run the whole transaction again.
 - Every index of the view, including its expiry policies, is built on the new rows before they replace the old ones. An index that cannot be built, such as a unique index two rows break with [`UNIQUE_VIOLATION`](errors.md#unique_violation), refuses the refresh and keeps the old rows. A [vector index](vectors.md) the new rows cannot satisfy refuses it with [`DEPENDENT_OBJECTS_EXIST`](errors.md#dependent_objects_exist).
 - A refresh rebuilds the `INCREMENTAL` views that read the view, in the same migration. It stops at a `MANUAL` view, which keeps its rows until it is refreshed itself.
 - Triggers on the view stay registered, and fire for no row of a refresh.
@@ -559,7 +561,21 @@ Writers of one such view's sources take turns: a write outside a transaction wai
 
 ### Temporal sources
 
-A view of a [temporal collection](temporal.md) runs its whole query on each write, including `CANCEL VERSION`. It also runs it when a future version starts or a current one ends, including a scheduled `DELETE ... AT`. A run that fails at such a moment is retried, and the moment counts as delivered only once the view is current. The rows a temporal expiry's `ON REMOVE Cascade` or `SetNull` action changes maintain their own collections' views too.
+A view of a [temporal collection](temporal.md) runs its whole query on each write, including `CANCEL VERSION`. It also runs it when a future version starts or a current one ends, including a scheduled `DELETE ... AT`. A run that fails at such a moment is retried, and the moment counts as delivered only once the view is current. Moments that pass while the database is closed, or before its first statement after a start, are made up for in the background when that statement comes. Until that is done, a moment after the start, the view can still show the rows from before. The rows a temporal expiry's `ON REMOVE Cascade` or `SetNull` action changes maintain their own collections' views too.
+
+A query of the collection sees a version begin or end at its instant. The view, the rows that refer to an ended version and the subscribers of the collection follow within milliseconds as a rule, and later in two cases:
+
+- **An open transaction has written the collection.** It holds the view until it ends, so the view and the subscribers wait for that.
+- **Clients write the collection without a pause.** The server lets them go first, and holds out longer against the next one each time. The change comes through in about half a second when the view's query takes 100 milliseconds. A query that takes longer needs about four times as long as it takes itself. A client that writes at that moment waits for the server and does not fail because of it.
+
+Other collections wait in neither case. While a migration that has dropped, refreshed or altered a view is open, subscribers and the collection's other views follow as usual. That view catches up in the background after the migration ends. Some migrations do hold the beginnings and ends back until they end, so keep them short:
+
+- One that changes the schema of the collection, or of another collection that a view reads together with it.
+- One that drops a view and then creates a view over the collection.
+- One that drops, refreshes or alters a view that reads another materialized view over the collection, and leaves that other view as it is.
+- One that renames a view over the collection or creates an index on it.
+
+A migration that drops two views of one temporal collection can fail with [`LOCK_TIMEOUT`](errors.md#lock_timeout) when a version begins or ends at that moment. Run it again.
 
 A query that reads a [`SERIES`](series.md#series) runs whole when its stored collection changes, and samples `NOW` in the series bounds then. An `INCREMENTAL` query that reads no stored collection, such as a series alone, has nothing to stay current from, and fails with [`INVALID_DEFINITION`](errors.md#invalid_definition). Use `REFRESH = MANUAL` for it.
 
@@ -660,7 +676,7 @@ The rows a refresh, `ALTER` or rebuild replaces are deleted once the statements 
 | Instrument | On `/metrics` | What it measures |
 |---|---|---|
 | `mnemic.ivm.maintain_count` (counter) | `mnemic_ivm_maintain_count_total` | Each insert, update or delete of a view row. |
-| `mnemic.ivm.maintain_us` (histogram) | `mnemic_ivm_maintain_us_count`, `mnemic_ivm_maintain_us_sum` | Each such change's time, in microseconds. |
+| `mnemic.ivm.maintain_us` (histogram) | The histogram `mnemic_ivm_maintain_us`, with its `_bucket`, `_sum` and `_count` series ([read a histogram](../operations.md#read-a-histogram)) | Each such change's time, in microseconds. |
 | `mnemic.ivm.reconverge_count` (counter) | `mnemic_ivm_reconverge_count_total` | An insert that found its key in the view, or an update that did not. |
 
 `/metrics` totals each instrument over every view. The instruments count work that completed, even when its transaction later rolls back, and never change a statement's result.

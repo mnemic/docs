@@ -388,6 +388,46 @@ The read sources arrive once, in the result schema's `readSources`, which is `nu
 - A read's `collectionId` names the collection it read, and its `validFrom` and `validTo` where its `Meta.ValidFrom` and `Meta.ValidTo` lie in each row, as column positions.
 - `entries` holds each place in the rows, by its `path` of column positions, with the `reads` its values came from.
 
+## Statement answers
+
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. The `onStatementAnswered` option receives each answer, the values among them:
+
+```ts
+import { connect, MnemicError } from '@mnemic/client';
+
+await using shop = await connect(process.env['MNEMIC_URL'] ?? '', {
+  onStatementAnswered: ({ mql, succeeded, annotations }) => {
+    console.log(`${mql}: ${succeeded ? 'succeeded' : 'failed'}, ${annotations.size} values`);
+  },
+});
+
+await shop.execute('FROM [Shop].[Products]');
+try {
+  await shop.execute('FROM [Shop].[Missing]');
+} catch (error) {
+  if (!(error instanceof MnemicError)) {
+    throw error;
+  }
+  console.log(error.code);
+}
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `annotations` is a `Map` from each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to a `bigint`, a `boolean` or a `string`.
+
+### Details
+
+- It is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- It is called before the promise of the call that sent the statement settles, or before its rows end, while the client reads the connection. So it returns quickly. What it throws, or rejects with, is dropped.
+- `createClient` takes the same option.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT` in MQL.
@@ -395,3 +435,4 @@ The read sources arrive once, in the result schema's `readSources`, which is `nu
 - [Statements from templates](../conventions.md#statements-from-templates) — the rule every client's templates follow.
 - [Values](values.md) — the JavaScript type of each value.
 - [Your own types](types.md) — rows read into types of your own.
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows.

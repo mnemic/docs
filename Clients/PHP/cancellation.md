@@ -116,7 +116,7 @@ Rows a program drops without reading them to their end or closing them are read 
 Each statement of a transaction takes its own `timeout` and `CancelHandle`:
 
 - The handle given to `runTransaction` cancels its `BEGIN TRANSACTION`, ends the wait between attempts and runs nothing again. An attempt whose handle was cancelled while it ran is rolled back rather than committed, with a `CancelledException`.
-- `batch` takes a `timeout` and a `CancelHandle` after its statements. A batch that is cancelled cancels the statements still unanswered, the last first, rolls the transaction back and throws the `CancelledException`, unless its `COMMIT` already succeeded ([batches](transactions.md#batches)).
+- `batch` takes a `timeout` and a `CancelHandle` after its statements. A batch that is cancelled cancels the statements still unanswered, the last first, rolls the transaction back and throws the `CancelledException`. When a `COMMIT` among your own statements had succeeded, its work is saved, and the batch throws a [`BatchException`](transactions.md#batches) whose previous exception is the cancellation. A batch whose last `COMMIT`, the client's, still succeeded returns its outcomes, and one with a `COMMIT` that got no answer throws [that failure](transactions.md#unknown-commit-outcomes).
 - A Connect and a reset cannot be cancelled: a `reset()` whose answer does not arrive within its `timeout` closes the connection.
 
 ## Statement timeouts

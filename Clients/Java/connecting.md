@@ -32,17 +32,19 @@ connected at schema level 1
 ## The connection URL
 
 ```text
-tcps://user:password@host:port/database?fingerprint=<fingerprint>
+tcps://user:password@host:port/database?fingerprint=<fingerprint>&set.<name>=<value>
 ```
 
 - `tcps` connects over TLS 1.2 or 1.3. `tcp` connects without TLS, which a server refuses unless its operator turned TLS off and accepted that passwords travel in the clear ([configuration](../../configuration.md#standalone-server-environment)).
 - The port is `5150` when the URL names none, the port a server listens on unless its operator chose another.
 - The database is the one the connection opens. A connection as `sa` to a database the server does not have creates it. Any other user's is refused with [`INSUFFICIENT_PRIVILEGE`](../../MqlReference/errors.md#insufficient_privilege).
 - The host is a name, an IPv4 address or an IPv6 address in brackets, such as `[::1]`. The client tries every address a name resolves to, IPv6 and IPv4 taking turns. It starts the next one when the one before has failed or has not connected within 250 milliseconds, so the first that connects is used.
-- A `tcps` URL may end in `?fingerprint=` and the fingerprint of the server's certificate, which the client then trusts the server by ([a server's own certificate](#a-servers-own-certificate)).
+- Several servers that hold the same data are named one after another, separated by commas, and `reads`, `staleness`, `direct` and `group` in the query say how the client chooses among them ([several servers](several-servers.md)).
+- A `tcps` URL may end in `?fingerprint=` and the fingerprint of the server's certificate, which the client then trusts the server by ([a server's own certificate](#a-servers-own-certificate)). With several servers it may hold several, separated by commas.
+- A URL of either scheme may hold `set.` parameters, such as `?set.slow_query_threshold=500ms`, which start the session with their values ([session parameters at connect](#session-parameters-at-connect)).
 - Percent-encode a user name, password or database name that holds a character a URL reserves: a space, `@`, `:`, `/`, `?`, `#` or `%`. Or give the user and password to `ConnectionOptions.credentials`, which takes them as they are.
 
-The client refuses a URL it cannot read with an `IllegalArgumentException` before anything is sent. Such a URL has another query string, a fragment or a second path segment, an empty user, host or port, or a `%` without two hexadecimal digits behind it ([URLs](../../Protocol/connection.md#urls)).
+The client refuses a URL it cannot read with an `IllegalArgumentException` before anything is sent. Such a URL has a query parameter it does not know, a fragment or a second path segment, an empty user, host or port, or a `%` without two hexadecimal digits behind it ([URLs](../../Protocol/connection.md#urls)).
 
 ## One connection, one session
 
@@ -347,6 +349,47 @@ It prints:
 ```text
 signed in, schema level 1
 ```
+
+## Session parameters at connect
+
+A session can start with values of its own for the session parameters `SET` sets ([session parameters](../../MqlReference/maintenance.md#set-show-and-reset)). Give them to `ConnectionOptions`' `sessionParameter`, each a name and a value:
+
+```java title="src/main/java/Main.java"
+import io.mnemic.client.Connection;
+import io.mnemic.client.ConnectionOptions;
+import io.mnemic.client.Mnemic;
+import io.mnemic.client.Row;
+
+public class Main {
+    public static void main(String[] args) {
+        ConnectionOptions options = ConnectionOptions.builder()
+                .sessionParameter("slow_query_threshold", "250ms")
+                .build();
+        try (Connection shop = Mnemic.connect(System.getenv("MNEMIC_URL"), options)) {
+            Row row = shop.execute("SHOW slow_query_threshold").rows().getFirst();
+            System.out.println(
+                    "slow_query_threshold is " + row.get("Value") + ", from " + row.get("Source"));
+        }
+    }
+}
+```
+
+It prints:
+
+```text
+slow_query_threshold is 250ms, from connect
+```
+
+The values are the session's starting point. `SET` changes one for a while, and `SET slow_query_threshold = DEFAULT`, `RESET` and the reset of a pooled connection return it to the value the connect gave. So give at connect what every unit of work wants, and `SET` what one operation needs.
+
+### Details
+
+- `optionalSessionParameter(name, value)` gives an optional parameter. A database that does not have an optional parameter, or refuses its value, skips it. A required one fails the connect with [`UNKNOWN_OBJECT`](../../MqlReference/errors.md#unknown_object) or [`INVALID_VALUE`](../../MqlReference/errors.md#invalid_value).
+- A URL gives required ones as `set.` query parameters, such as `?set.slow_query_threshold=250ms`, percent-encoded as a database name is. A name the URL and the options both give must have the same value in both, required in both, or the connect throws `IllegalArgumentException` before a socket opens.
+- Two names that differ only in case are the same parameter. A name given twice, an empty name, a name over 127 bytes, a value over 4,096 bytes and more than 64 parameters are refused before a socket opens. So is a name with a character other than an ASCII letter, a digit, `_` and `.`.
+- A server that predates session parameters at connect fails a connect that gives a required one with [`UNKNOWN_OPCODE`](../../MqlReference/errors.md#unknown_opcode). When every one is optional, the client connects without them.
+- A pool's connections give the parameters of the `ConnectionOptions` that `PoolOptions.connection` gives ([the pool](pooling.md#session-parameters)).
+- A session parameter is never a credential. Its value shows in `SHOW` and in the audit record of a `SET`, so put no secret in one.
 
 ## A connection to the server
 

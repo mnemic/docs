@@ -147,9 +147,11 @@ Still connected: True
 
 A cancelled task raises `CancelledError` whatever the statement did, so give a write whose outcome matters its own `timeout` or `cancel` handle, either of which reports a completed write as completed. The same holds for a result nobody reads to its end, a `Rows` or `AsyncRows` dropped unread. The connection cancels its statement and reads the answer to its end in the background, within `cancel_grace`, so the connection stays usable, and what the statement did is lost to the application.
 
+What a cancelled task's statement began is ended for you: a transaction, a migration or a subscription. A cancelled `JOIN TRANSACTION` closes the connection.
+
 ## Transactions and batches
 
-`batch` takes a `timeout` and a `cancel` handle, and so does each statement of a transaction, in either API. A batch that is cancelled cancels the statement running, rolls the transaction back and raises the cancellation, unless its `COMMIT` already succeeded.
+`batch` takes a `timeout` and a `cancel` handle, and so does each statement of a transaction, in either API. A batch that is cancelled cancels the statement running, rolls the transaction back and raises the cancellation. When a `COMMIT` among your own statements had succeeded, its work is saved, and the batch raises a [`BatchError`](transactions.md#batches) whose `error` is the cancellation. A batch whose last `COMMIT`, the client's, still succeeded returns its outcomes, and one with a `COMMIT` that got no answer raises [that failure](transactions.md#unknown-commit-outcomes).
 
 ## Statement timeouts
 

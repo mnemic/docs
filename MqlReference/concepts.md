@@ -241,7 +241,7 @@ Returns:
 |---|---|
 | 'ELE-2001' | 11 |
 
-A transaction reads a snapshot by default, `SNAPSHOT` isolation: every read sees the database as it stood at `BEGIN`, plus the transaction's own writes. What a transaction's reads and writes see, and when it fails with a conflict, is in [what a server transaction gets](transactions.md#what-a-server-transaction-gets).
+A transaction reads a snapshot by default, `SNAPSHOT` isolation: every read sees the database as it stood at `BEGIN`, with every commit that answered success before it, plus the transaction's own writes. What a transaction's reads and writes see, and when it fails with a conflict, is in [what a server transaction gets](transactions.md#what-a-server-transaction-gets).
 
 ## Subscriptions
 
@@ -268,7 +268,7 @@ A subscription lives as long as its session, and a client hands its notification
 | Schema level | How many migrations a database has committed. `BEGIN MIGRATION` names it, and a client reads it when it connects ([migrations](migrations.md)). |
 | Session | What one connection holds on the server: its database, a transaction or migration, settings and subscriptions ([sessions](connecting.md)). |
 | Session state | What a session holds between statements, which every answer reports: a transaction it began or joined, a migration, settings `SET` changed, or subscriptions ([session state](../Protocol/requests.md#session-state)). |
-| Snapshot | The state of the database a read sees: a transaction's reads see the database as it stood at `BEGIN`, plus its own writes ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). |
+| Snapshot | The state of the database a read sees: a transaction's reads see the database as it stood at `BEGIN`, with every commit that answered before it, plus its own writes ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). |
 | Spill | Temporary files a statement writes when a sort, a hash join, an index build or a large result outgrows its memory, in the server's spill directory ([configuration](../configuration.md#standalone-server-arguments)). |
 | Temporal collection | A collection that keeps every version of a document, each valid from one instant to the next, read with `AS OF` and `IN BETWEEN` ([temporal queries](temporal.md)). |
 | Version | One state of a document over a period of valid time in a temporal collection, with its own revision, `ValidFrom` and `ValidTo` ([temporal queries](temporal.md)). |

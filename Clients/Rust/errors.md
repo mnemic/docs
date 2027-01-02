@@ -79,12 +79,15 @@ Every failure is a `mnemic::Error`. Its variant says where the failure arose and
 | Variant | What failed | Members |
 |---|---|---|
 | `Error::Server` | The server refused the statement, or ended the session. | A `mnemic::ServerError`: `code()`, such as `UNIQUE_VIOLATION`, `class()`, such as `ErrorClass::Conflict` ([classes](../../MqlReference/errors.md)), and `message()`, the server's text for people. `session_state()` is the session-state byte the answer reported, and `None` for a notice that carries none, such as the one that ends a session. |
-| `Error::Cancelled` | The statement was cancelled ([cancellation](cancellation.md)). | `reason()`, its timeout or the program giving it up, `was_sent()`, `server_error()`, the server's `Cancellation` error when it answered with one, and `session_state()`. |
+| `Error::SessionEnded` | A server plugin ended the session for a reason of its own, between statements. None of the statements it failed ran. | `reason`, the plugin's code, such as `MAINTENANCE`, and `error`, the server's error of class `Transient` and code `SESSION_ENDED`. |
+| `Error::TransactionOutcomeUnknown` | A commit may have taken effect, and nothing says whether it did ([unknown commit outcomes](transactions.md#unknown-commit-outcomes)). A pool of [several servers](several-servers.md#when-another-server-takes-over) reports a lost answer so, and with one server any `Config` that sets `with_unknown_commit_outcomes` does. | `transaction_id()`, the transaction that may have committed. `server_error()`, the server's error, or one with the code `COMMIT_OUTCOME_UNKNOWN` when no answer came. `cause()`, the connection's failure then. |
+| `Error::Cancelled` | The statement was cancelled ([cancellation](cancellation.md)), or the time of a [transaction](transactions.md#details) passed. | `reason()`, the timeout or the program giving it up, `was_sent()`, `server_error()`, the server's `Cancellation` error when it answered with one, and `session_state()`. |
 | `Error::Connection` | The connection could not be opened or stopped working: the server could not be reached, the TLS handshake or the certificate fingerprint refused it, a bound passed, the socket failed, or the program closed it. | `message()`, `outcome()` and `is_timeout()`. `outcome()` is `RequestOutcome::NotSent` for a statement that was never written, and so had no effect, and otherwise `RequestOutcome::Unknown`. |
 | `Error::Protocol` | A frame from the server broke the protocol, and the connection closed. | `category()`, the rule the frame broke, `message()`, and `outcome()` for the statement it failed. |
 | `Error::Refused` | The client refused to do something before it sent anything for it ([what the client refuses](#what-the-client-refuses)). | `message()`, and `rule()`, the rule a URL or a name broke, such as `port` or `empty`. |
 | `Error::PoolExhausted` | A pool leased no connection within its wait ([the pool](pooling.md#sizing-and-waiting)). | `address()`, `database()`, `max_connections()` and `waited()`. |
-| `Error::Batch` | A batch stopped at its first failure ([batches](transactions.md#batches)). | `step()`, `outcomes()` and `error()`. |
+| `Error::NoServer` | A call found no server that fits it among [several servers](several-servers.md#when-no-server-fits). | `code()`, such as `NO_WRITABLE_SERVER`, and `kind()`, the same as an enum. `class()` and `is_retryable()`, whether waiting may help. `waited()`, and `servers()`, what the client knew of each. `source()`, the failure of the call's last attempt, when it had one. |
+| `Error::Batch` | A batch stopped at its first failure ([batches](transactions.md#batches)). | `step()`, `outcomes()`, `error()`, and `rollback()`, the failure of its `ROLLBACK` when the server refused that too. |
 | `Error::RollbackFailed` | A transaction's `ROLLBACK` failed after its attempt failed ([transactions](transactions.md#when-transactions-collide)). | `failure()`, the attempt's, and `rollback()`. |
 
 `Error::code`, `Error::class` and `Error::is_retryable` read the server's error a failure holds, which `Error::server_error` returns:
@@ -94,7 +97,7 @@ Every failure is a `mnemic::Error`. Its variant says where the failure arose and
 - the failure a batch stopped at
 - the failure of the attempt an `Error::RollbackFailed` ended, which the error reports first, as its telemetry does.
 
-Every other failure holds none, and they return `None` and `false`.
+An `Error::NoServer` holds none, and they return its own code and class. Every other failure holds none, and they return `None` and `false`.
 
 ## What the client refuses
 
@@ -108,7 +111,9 @@ An `Error::Refused` reached no server. The client refuses to:
 
 ## What to retry
 
-An error whose `is_retryable()` holds, of class `Conflict`, `Transient` or `ResourcePressure`, may succeed when the whole transaction runs again. `transaction` runs the whole transaction again for you, by the rule in [when transactions collide](transactions.md#when-transactions-collide). `execute` runs nothing again, so run a single statement again yourself. Every other class needs a change to the statement, the data or the server first ([should I retry?](../../MqlReference/errors.md#should-i-retry)).
+An error whose `is_retryable()` holds, of class `Conflict`, `Transient` or `ResourcePressure`, may succeed when the whole transaction runs again. `transaction` runs the whole transaction again for you, by the rule in [when transactions collide](transactions.md#when-transactions-collide). `execute` runs nothing again on one server, so run a single statement again yourself. On a pool of [several servers](several-servers.md#when-another-server-takes-over) it sends a statement again when the first sending certainly had no effect. Every other class needs a change to the statement, the data or the server first ([should I retry?](../../MqlReference/errors.md#should-i-retry)).
+
+The error inside an `Error::Batch` is never retryable once part of the batch is saved, whatever its class. To test your own retry code against such an error, make one with `ServerError::with_batch_saved`, whose `is_retryable()` is then `false` ([batches](transactions.md#batches)).
 
 ## See also
 

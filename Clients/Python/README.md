@@ -289,7 +289,7 @@ HOM-3001: Pour-over coffee set, 540
 
 - `mnemic.connect(url)` opens a `Connection`, one session on the server, whose statements run in the order they were sent ([connecting](connecting.md)).
 - <a id="the-same-with-asyncio"></a>`AsyncConnection.connect(url)` opens the same for asyncio, and every blocking class has an asyncio twin ([blocking or asyncio](connecting.md#blocking-or-asyncio)).
-- `ConnectionPool(url)` keeps connections to one database and lends one to each unit of work ([the pool](pooling.md)).
+- `ConnectionPool(url)` keeps connections to one database and lends one to each unit of work ([the pool](pooling.md)). Given one or more servers of a group, it finds the one that takes writes ([several servers](several-servers.md)).
 - A `Row` reads like a tuple and like a mapping of its columns, and its values are exact ([values](values.md)).
 - `mnemic.models` reads rows into frozen dataclasses you write, and `mnemic-codegen` writes them from a database's catalog ([your own types](types.md), [code generation](codegen.md)).
 - <a id="the-protocol-core"></a>`mnemic.protocol` is the protocol core both APIs run on, for a transport of your own ([the protocol core](protocol-core.md)).
@@ -311,6 +311,7 @@ A statement or a sign-in the server refuses raises `mnemic.ServerError`, whose `
 - [Subscriptions](subscriptions.md): change, dependency and plugin notifications.
 - [Temporal collections](temporal.md): a document's versions, reading at an instant or over a range, and scheduled changes.
 - [The pool](pooling.md): leasing connections, resetting sessions and sizing the pool.
+- [Several servers](several-servers.md) — **Enterprise.** A pool of several servers that hold the same data, where reads go, and what happens when another server takes over.
 - [Cancellation](cancellation.md): timeouts and stopping a statement.
 - [Telemetry](telemetry.md): OpenTelemetry spans and metrics.
 - [Code generation](codegen.md): the same types written from a database's catalog, and schema levels.

@@ -450,6 +450,45 @@ Double COMPUTED (0,)
 - `entries` says, for each place in the rows, by its `path` of column positions, which reads its values came from, as positions in `reads`. Its `kind` says whether they passed unchanged (`ReadEntryKind.ROW`) or were computed from them (`COMPUTED`).
 - A statement that reads no rows, such as a write, refuses the option with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported). A request that did not ask for them carries none, and `read_sources` is then `None`.
 
+## Statement answers
+
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. `on_statement_answered` receives each answer, the values among them:
+
+```python
+import os
+
+import mnemic
+
+
+def answered(answer: mnemic.StatementAnswer) -> None:
+    outcome = "succeeded" if answer.succeeded else "failed"
+    print(f"{answer.mql}: {outcome}, {len(answer.annotations)} values")
+
+
+with mnemic.connect(os.environ["MNEMIC_URL"], on_statement_answered=answered) as shop:
+    shop.execute("FROM [Shop].[Products]")
+    try:
+        shop.execute("FROM [Shop].[Missing]")
+    except mnemic.UserError as missing:
+        print(missing.code)
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `annotations` maps each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to an `int`, a `bool` or a `str`.
+
+### Details
+
+- It is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement whose connection ended before its answer is not reported.
+- It is called before the call that sent the statement returns, or before its rows end, while the client reads the connection. So it returns quickly. An exception it raises is dropped. In the blocking API a call it makes on the connection that calls it raises an `InterfaceError`, and a call of another thread whose timeout passes stops waiting for it.
+- The asyncio API and the pools take the same argument.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT` in MQL.
@@ -457,3 +496,4 @@ Double COMPUTED (0,)
 - [Statements from templates](../conventions.md#statements-from-templates) — the rule every client's templates follow.
 - [Values](values.md) — the Python type of each value.
 - [Your own types](types.md) — rows read into dataclasses.
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows.

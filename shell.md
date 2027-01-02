@@ -148,7 +148,7 @@ A server that requires client certificates asks every client for one in the TLS 
 
 `--certificate` takes a PEM file or a PKCS #12 archive, such as a `.p12` or `.pfx` file. A PEM file may hold the key as well, and an archive always does, so `--key` is left out for either. The shell asks on the terminal for the password of an encrypted key or archive. Without a terminal it refuses an encrypted one, so a script uses a key that is not encrypted and that only you can read.
 
-A certificate the shell cannot present, such as a file without the certificate's key, ends the shell with code `2` before it connects. Without a certificate, the server refuses the shell in the handshake, and the shell says that the connection ended after the TLS handshake ([troubleshooting](troubleshooting.md#the-connection-ends-after-the-tls-handshake)).
+A certificate the shell cannot present, such as a file without the certificate's key, ends the shell with code `2` before it connects. Without a certificate, the server refuses the shell in the handshake, and the shell says that the connection ended after the TLS handshake, or on macOS in it ([troubleshooting](troubleshooting.md#the-connection-ends-after-the-tls-handshake)).
 
 ## Run a statement
 
@@ -520,6 +520,8 @@ A script reads how the shell ended from its exit code:
 | `4` | A statement failed, was cancelled or could not be split from the script, or a meta-command was unknown or refused its argument. |
 
 `mnemic-shell --help` ends with the same list: `Exit codes: 0 success, 1 output that cannot be written or an unforeseen failure, 2 usage or configuration, 3 connection or authentication, 4 statement failure.`
+
+A server plugin can end a session, as one does before maintenance of its server ([sessions a server plugin ends](Protocol/connection.md#sessions-a-server-plugin-ends)). None of the statements the end refused ran, so the shell runs its next statement on a new session and goes on, sending it again when the end refused it. The shell exits with code `3` only when the ended session held what a new session would not have, such as a setting changed with `SET` or a subscription, and says that the server ended the session.
 
 A script stops at its first failure and exits with its code:
 

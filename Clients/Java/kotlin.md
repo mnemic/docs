@@ -312,3 +312,4 @@ It prints:
 - [Cancellation](cancellation.md)
 - [Subscriptions](subscriptions.md)
 - [The pool](pooling.md)
+- [Several servers](several-servers.md#kotlin) — **Enterprise.** A pool that finds the server that takes writes.

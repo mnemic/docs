@@ -112,7 +112,7 @@ Example: `for change in changes.take(1, timeout=10):`.
 
 ### 19. Code fits its column
 
-A code line in `Clients/` or a root guide has at most 100 characters, and a tab counts to the next multiple of four. Write MQL inside client code as a multi-line string with one clause per line, and a shell command with one flag per line. Generator output that a harness compares byte for byte keeps the generator's lines: mark its fence `generated`, and the rule passes it. The lint holds this rule as a ratchet, so a page's long lines can only become fewer.
+A code line in `Clients/`, `Clustering/` or a root guide has at most 100 characters, and a tab counts to the next multiple of four. Write MQL inside client code as a multi-line string with one clause per line, and a shell command with one flag per line. Generator output that a harness compares byte for byte keeps the generator's lines: mark its fence `generated`, and the rule passes it. The lint holds this rule as a ratchet, so a page's long lines can only become fewer.
 
 Example: a Go raw string with `FROM …`, `WHERE …` and `ORDER BY …` on separate lines.
 
@@ -162,6 +162,8 @@ Example:
 > <The feature> needs <the host that can>. <What the other host offers, with a link.>
 ```
 
+What needs Mnemic Enterprise is no matter of the host, and carries the marker of [rule 28](#28-say-what-needs-mnemic-enterprise) instead.
+
 ### 26. The standing rules
 
 - Never hard-wrap prose: a paragraph, list item or blockquote is one line.
@@ -177,6 +179,37 @@ Example: "two concurrent `CREATE USER [bob]` statements create one user", not "�
 Name the server's certificate by its fingerprint: the SHA-256 of its SubjectPublicKeyInfo, which stays the same when the server renews the certificate. Never call it a pin, in prose, tables, headings or code, including identifiers and option names. MQL's `PIN`, `PINNED` and pinned references keep their names.
 
 Example: "Copy the certificate fingerprint from the server's log", never "copy the pin".
+
+### 28. Say what needs Mnemic Enterprise
+
+The manual covers Mnemic and its add-on, Mnemic Enterprise. Mark each page, section, table row and list item that needs the add-on. What is not marked is in every edition, and there is no marker for that.
+
+**A page or a section** carries the marker as a paragraph of its own, directly under its heading, with a blank line between and nothing else in it:
+
+```text
+Available in: **Mnemic Enterprise**, license capability `cluster`.
+```
+
+- Name several capabilities as "license capabilities `cluster` and `follower-reads`." Those two are the only ones. Where none is needed, as for the page on licensing, end after the name: `Available in: **Mnemic Enterprise**.`
+- Under the title it holds for the page. Under a deeper heading it holds up to the next heading of the same or a higher level.
+- A section never repeats the marker of the page or the section around it. It carries its own only where it needs another capability.
+- The opening sentence of rule 2 follows the marker and stays the search snippet.
+- An `<a id>` that keeps an old anchor alive stands above the heading, never between the heading and its marker.
+- Every page of `Clustering/` and `licensing.md` carry the marker under their title.
+
+**A table row or a list item** on a page that holds both kinds carries a badge: `**Enterprise**` at the end of the row's first cell, or `**Enterprise.**` after the link an item opens with. An item or a row that opens with a link to a marked page always carries it. Under a marker nothing does, since the marker says it already.
+
+```text
+| [Clusters](Clustering/README.md) **Enterprise** | `cluster` |
+
+- [Clusters](Clustering/README.md) — **Enterprise.** Several servers hold the same data.
+```
+
+The site shows the marker and the badge as one badge, and leaves out or folds what carries them when a reader chooses the edition "Free". A form it cannot read stops its build.
+
+**Words.** The product is "Mnemic" and the add-on "Mnemic Enterprise". A server without the add-on is complete, and Enterprise adds to it. Never write "free server", "community edition", "open source" of the server, or "paid version". Give no price and no date, praise neither edition, and name no release that does not exist. In running text, name the add-on in words: "With Mnemic Enterprise, several servers hold the same data", with a link to `Clustering/README.md`.
+
+**A client** works with several servers in every edition, and the servers need Enterprise. So a page or a section on several servers carries the marker, and its second paragraph says that only the servers need the add-on.
 
 ## Code blocks
 
@@ -343,7 +376,7 @@ Since every program leaves the database as the README made it, each prints what 
 
 ### Operator page
 
-`configuration.md`, `operations.md`, `security.md`, `upgrade.md` and `wal-archiving-pitr.md`.
+`configuration.md`, `operations.md`, `security.md`, `upgrade.md` and `wal-archiving-pitr.md`, and the pages of `Clustering/`, whose statements no harness runs, since they need Mnemic Enterprise.
 
 - The H1 is the area.
 - The opening sentence says what you configure or run.
@@ -407,15 +440,16 @@ pwsh .tooling/scripts/Test-DocsStyle.ps1 -ListRules
 | `client-links` | Structural | `MqlReference/queries.md`, `transactions.md`, `subscriptions.md`, `cancellation.md` and `temporal.md` each link every client's page on the topic, `Clients/<Lang>/<topic>.md` (the [MQL statement reference page](#mql-statement-reference-page) anatomy). |
 | `tls-pin` | Structural | No sentence, table row, heading or code line calls the certificate's fingerprint a pin: no identifier such as `certificate pin`, `--pin` or `MNEMIC_TLS_PIN` anywhere, and no pin word in text about TLS (rule 27). |
 | `see-also-missing` | Structural | A client topic page, every page of `Clients/<Lang>/` but its README, ends with `## See also` (rule 23 and the [client guide topic page](#client-guide-topic-page) anatomy). |
-| `opening-sentence` | Structural | Below its title, a page opens with a paragraph whose first sentence has at most 25 words. `Protocol/` and `release-notes/` are exempt (rule 2). |
+| `opening-sentence` | Structural | Below its title and the marker of rule 28, a page opens with a paragraph whose first sentence has at most 25 words. `Protocol/` and `release-notes/` are exempt (rule 2). |
 | `semicolon` | Structural | No semicolon joins two clauses in prose or in a table cell. A list item may end with one (rule 7). |
 | `cell-length` | Structural | A sentence in a table cell has at most 40 words in a guide and 60 in the reference and the specifications (rule 5). |
-| `mql-clause-line` | Structural | In a client program on a page in `Clients/` or at the manual's root, no code line holds two MQL clauses, such as `FROM` and `WHERE`, in a string or in a line of a multi-line string (rule 19). |
-| `shell-flag-line` | Structural | In a shell block on a page in `Clients/` or at the manual's root, no command holds two flags on one line (rule 19). |
+| `edition-marker` | Structural | What needs Mnemic Enterprise carries the marker or the badge in its exact form and place, with capabilities a license names, and once. Every page of `Clustering/` and `licensing.md` carry the marker under their title, and an unmarked item or row that opens with a link to a marked page carries the badge (rule 28). |
+| `mql-clause-line` | Structural | In a client program on a page in `Clients/`, in `Clustering/` or at the manual's root, no code line holds two MQL clauses, such as `FROM` and `WHERE`, in a string or in a line of a multi-line string (rule 19). |
+| `shell-flag-line` | Structural | In a shell block on a page in `Clients/`, in `Clustering/` or at the manual's root, no command holds two flags on one line (rule 19). |
 | `sentence-length` | Ratchet | A sentence has at most 40 words in a guide and 60 in the reference and the specifications (rule 5). |
 | `paragraph-length` | Ratchet | A paragraph has at most 120 words in a guide and 200 in the reference and the specifications (rule 6). |
-| `code-width` | Ratchet | A code line on a page in `Clients/` or at the manual's root has at most 100 characters (rule 19). |
-| `banned-phrase` | Ratchet | No phrase rules 10 and 26 ban. |
+| `code-width` | Ratchet | A code line on a page in `Clients/`, in `Clustering/` or at the manual's root has at most 100 characters (rule 19). |
+| `banned-phrase` | Ratchet | No phrase rules 10, 26 and 28 ban. |
 
 ### How it reads a page
 
@@ -424,9 +458,10 @@ pwsh .tooling/scripts/Test-DocsStyle.ps1 -ListRules
 - **Words.** A word is a run of characters without white space that holds a letter or a digit. A link counts as its text. A code span counts as the words inside it, so `` `FROM [Shop].[Products] WHERE [Price] < 10` `` is six.
 - **Sentences.** A sentence ends at `.`, `!` or `?` before white space and a word that opens with a capital, a digit or a code span. A code span never ends one, and neither do "e.g.", "i.e.", "vs.", "cf.", "approx." and "incl.".
 - **Phrases.** The banned phrases are matched in prose, table cells and headings, never inside code. "X included" counts where "included" ends a clause after its noun, and "is included" or "are used to" pass.
+- **The edition marker.** A paragraph, a list item, a quotation or a table cell that opens with "Available in:", in any case and with or without emphasis, is held to the form of rule 28, and so is `**Enterprise**` in bold anywhere outside a code span. A marker with a fault still marks its heading, so one fault is reported once.
 - **The TLS pin.** The lint reads each sentence, table row, heading and code line as a reader sees it: a code span as its content and a link as its text. An identifier or phrase that names the fingerprint a pin counts wherever it stands, such as `MNEMIC_TLS_PIN`, `--pin`, `CertificatePin` or "certificate pinning". HTML lines and link targets are not read, so an `<a id>` that keeps an old anchor alive passes (rule 22).
 - **Text about TLS.** A pin word counts only in text about TLS. It is pin, pins, pinned or pinning, alone or inside an identifier such as `with_certificate_pin`, `.pin(...)` or `pin=`. Text is about TLS when its paragraph, its table row or header, its code block or a heading above it names certificates, TLS, `tcps`, fingerprints, SHA-256, SPKI or the handshake, and a heading is when its section does. So "Pin the image to a release tag" passes, and so do MQL's `PIN` and `PINNED` and a pinned reference (`PinnedReference`, `PinnedRef<T>`).
-- **Code width.** The rule holds the code on the pages in `Clients/` and at the manual's root, not in `MqlReference/`, `Protocol/` or `release-notes/`. A tab counts to the next multiple of four columns, and a fence whose info string carries `generated` is exempt.
+- **Code width.** The rule holds the code on the pages in `Clients/`, in `Clustering/` and at the manual's root, not in `MqlReference/`, `Protocol/` or `release-notes/`. A tab counts to the next multiple of four columns, and a fence whose info string carries `generated` is exempt.
 - **Table cells.** A row is cut into cells at each `|` outside a code span that no backslash escapes, and each cell is read as one paragraph: its sentences for `cell-length` and its semicolons for `semicolon`. A cell that is one quoted MQL string, as a value of a `Returns:` table is, or one code span, as a message a program prints is, holds no prose.
 - **Semicolons.** A semicolon counts when text follows it in its paragraph, list item or cell, so a list item that ends with `;` passes. A semicolon inside a code span or of an HTML entity, such as `&amp;`, is none.
 - **MQL clauses.** A clause is `SELECT`, `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, `OFFSET`, `SET`, `VALUES`, `RETURNING`, `ON CONFLICT` with its `DO UPDATE SET` or `DO NOTHING`, `INSERT INTO`, `UPDATE`, `DELETE FROM`, a `JOIN` or `UNION`, in capitals and outside a bracketed name, an MQL string and parentheses, so a subquery's clauses and an array edit's `WHERE` belong to the clause around them. The rule reads the strings of a code line in a `csharp`, `ts`, `python`, `go`, `java`, `kotlin`, `rust` or `php` block, or the whole line when it opens with a clause, as a line inside a multi-line string does. A `generated` fence is exempt.

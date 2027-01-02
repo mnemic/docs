@@ -66,9 +66,17 @@ Every query, write, schema change and administration task is an MQL statement. E
 - [Users and roles](auth-admin.md) — the built-in roles, `CREATE`, `ALTER` and `DROP USER`, `GRANT` and `REVOKE`, and the `LIST` statements
 - [Backup and maintenance](maintenance.md) — `BACKUP`, WAL archiving, point-in-time recovery, verified `RESTORE`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `SET CREATEDBY`
 - [Planner statistics](analyze.md) — `ANALYZE`, `[Mnemic].[Statistics]`, and `CREATE STATISTICS` for fields whose values go together
-- [Timeouts and cancellation](cancellation.md) — `SET STATEMENT TIMEOUT`, `LIST QUERIES`, `CANCEL QUERY` and `[Mnemic].[ActiveQueries]`
+- [Timeouts and cancellation](cancellation.md) — `SET STATEMENT TIMEOUT`, `LIST QUERIES`, `CANCEL QUERY`, `CANCEL INDEX BUILD` and `[Mnemic].[ActiveQueries]`
 - [Engine health](health.md) — `[Mnemic].[Health]`, quarantine and fault domains
 - [Editor assistance](editor-assistance.md) — `COMPLETE`, what fits at a position, and `VALIDATE`, what does not parse
+
+## Clusters
+
+Available in: **Mnemic Enterprise**, license capability `cluster`.
+
+- [Cluster statements](../Clustering/statements.md) — every `ALTER CLUSTER` statement: its form, where it runs and what it answers
+- [Cluster views](../Clustering/views.md) — every `SHOW CLUSTER` view and its columns
+- [Cluster errors](../Clustering/errors.md) — every code a cluster statement fails with, and what to do
 
 ## Reference
 

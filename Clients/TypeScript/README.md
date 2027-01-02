@@ -273,6 +273,7 @@ A statement or a sign-in the server refuses rejects with `MnemicError`, whose `e
 - [Subscriptions](subscriptions.md): notifications of committed changes, of the documents a document references, and of plugin events.
 - [Temporal collections](temporal.md): versions valid over time, reading the past, and scheduling a change.
 - [The pool](pooling.md): leasing connections, resetting sessions and sizing the pool.
+- [Several servers](several-servers.md) — **Enterprise.** One client for servers that hold the same data, where its reads go, and what it does when one fails.
 - [Cancellation](cancellation.md): stopping a statement with an `AbortSignal`.
 - [Telemetry](telemetry.md): OpenTelemetry spans and metrics.
 - [Code generation](codegen.md): the same types written from a database's catalog, and keeping them current.

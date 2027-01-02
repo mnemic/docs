@@ -79,7 +79,7 @@ The planner chose a left-deep tree: the `StreamingLeftDeep` node `JoinPlan:join:
 |---|---|
 | `Operation` | The root's label (`Select`, `Insert`, `Update`, `UnionAll`, `Intersect`, `Except`, `WithCte`, …), or `└─ <child>` on a child row, indented one level per depth. A join node is `JoinPlan:join:<sorted-aliases>`, and its sorted alias set names the node in a static and a measured plan. |
 | `Strategy` | How the row reads or produces its rows ([strategies](#strategies)). |
-| `Index` | The fields of the index the row reads, in the index's order, `Temporal` for `TemporalIndex` and `TemporalRange`, or NULL. |
+| `Index` | The fields of the index the row reads, in the index's order, `Temporal` for `TemporalIndex`, `TemporalRange` and a `PkInList` on a temporal collection, or NULL. |
 | `Direction` | `Ascending` or `Descending` when the index order serves the `ORDER BY`, `None` otherwise, `Distance` on a `VectorTopK` ranking, and empty on a `JoinPlan:` node. |
 | `EarlyExit` | `TRUE` when the read is bounded before it starts: a point seek, or an ordered scan that a `LIMIT` caps ([early exit](#early-exit)). |
 | `FilterCount` | How many native `AND` conjuncts the `WHERE` has. An `OR` group is not a conjunct, so a `WHERE` of `OR` alone reports `0`. |
@@ -92,6 +92,7 @@ The planner chose a left-deep tree: the `StreamingLeftDeep` node `JoinPlan:join:
 | Strategy | When |
 |---|---|
 | `PkEquality` | A primary-key point read. |
+| `PkInList` | One primary-key seek per distinct member of an `IN` list on the primary key, or of an equality `OR` on it, read in page order with every row checked again. When the key also leads the `ORDER BY` and `SKIP` and `LIMIT` together need fewer rows than the list has members, the seeks follow that order and go no further than the read needs, and `Direction` names it. A statement that needs every row before it pages, such as one with `DISTINCT` or a window function, still seeks every member. On a temporal collection each seek finds the version at the instant that is read. `Notes` names the seek count. |
 | `PkRange` | A primary-key range scan. |
 | `TemporalIndex` | A declared-primary-key read at an instant of a temporal collection. |
 | `TemporalRange` | A bounded scan of the overlapping retained versions of one declared primary key. |
@@ -151,7 +152,6 @@ A grouped aggregation's strategy follows the order its input proves. An `IndexOr
 - A full or ordered scan without a `WHERE` reports a standard collection's document count. With a `WHERE` it reports the estimate of the surviving rows that fresh statistics give, and NULL without them, as an equality, range or compound index read does.
 - A temporal collection's count includes every retained version, so its scans report NULL, and so does an `IN BETWEEN` full scan. Primary-key history uses `TemporalRange`, estimated from fresh statistics of the retained versions before the interval and other filters.
 - A read at a transaction's snapshot ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)) reports NULL when a later commit changed the collection, because the current count is not the snapshot's. An auto-commit statement's own snapshot reads the current rows and keeps the count.
-- A temporal collection's read inside an explicit transaction, which reads at the snapshot of its `BEGIN` ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), reads the whole collection to find each row's version at that snapshot, and reports NULL: the snapshot can hide later inserts and bring back rows and versions that later commits removed.
 - When the cost model prefers a `FullScan` to an equality, range, compound or bitmap-union index path, the scan keeps the rejected path's estimate of the filtered rows.
 - `BitmapAnd` multiplies the selectivities of its inputs as if they were independent and caps the estimate at its smallest input, so correlated fields can produce more or fewer rows. Its inputs read disjoint fields, a partial index's filter must follow from the query, and its child rows name each index. The rows it returns are checked again, and their page order does not serve an `ORDER BY`.
 - `BitmapOr` sums the estimates of its branches, discounts repeated probes of one cached value, and caps the union at the collection's document count.
@@ -192,7 +192,7 @@ A join tree over stored relations estimates each node where the evidence defends
 
 - `EXPLAIN` checks the statement as execution does, before it plans: a statement that execution refuses while binding it, `EXPLAIN` refuses with the same code, the first failing clause first ([how mistakes are reported](queries.md#how-mistakes-are-reported)).
 - The plan is the plan of the statement as validated. `Index` names the index the statement runs with, never another that the predicates' order or the order the indexes were created in would suggest.
-- A statement reads at a snapshot ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), and its plan shows what runs at that snapshot: a standard collection's read keeps its index access and resolves its candidates at the snapshot. A temporal collection's read inside an explicit transaction reports the `FullScan` that execution takes there to find each row's version at the transaction's snapshot, and its `Notes` say so. Outside a transaction, a temporal read keeps its point or index strategy.
+- A statement reads at a snapshot ([What a server transaction gets](transactions.md#what-a-server-transaction-gets)), and its plan shows what runs at that snapshot: a read keeps its index access and resolves its candidates at the snapshot, a temporal collection's read as any other.
 - Field names match without regard to case, and a leading `Body.` is shorthand when the relation declares no `Body` field. The temporal point strategy matches only the declared primary key: with a key `[Key]`, `[Key]`, `[kEy]` and `Body.Key` give one plan, and a field named `[Id]` or `[DocumentId]` is never read as the key.
 - A numeric operand whose conversion to the index's key would change its value is compared by a scan: the plan reports `FullScan`, a NULL `Index` and `EarlyExit` `FALSE`, on every index kind. A parameter's own type counts. A stored `FLOAT64` `0.1` equals a `FLOAT64` parameter `0.1` but not a `DECIMAL` `0.1`, so two parameters that print the same can match different rows and take different plans.
 - A row names the stored collection its own access path reads in `Collection`: the root's, a CTE's, view's or derived table's own plan below its input, a set operation's branch and an index-intersection input. An index that `Index` names, or that `Notes` suggests, belongs to that collection.
@@ -296,7 +296,7 @@ Returns:
 | `Measured` | `TRUE` on the statement's summary row, every stage row, every node of a join tree that ran and every input it read. `FALSE` on a row that ran no stage of its own, which keeps its place with zeros in the other eight: a produced relation's plan below its measured input (a CTE's, view's or derived table's `Virtual input`), a set operation's branches and a lateral body's plan. Read `Measured`, never a zero, to tell a measurement from a placeholder. |
 | `RowsProduced` | The rows the stage produced. |
 | `RowsIn` | The input rows the stage read, and `0` on the summary row and where `Measured` is `FALSE`. |
-| `ElapsedMicros` | The time the stage took, in microseconds. |
+| `ElapsedMicros` | The time the stage took, in microseconds. On the summary row it includes any wait of the statement, such as for a refreshed materialized view to become visible ([REFRESH](materialized-views.md#refresh-materialized-view)). |
 | `StreamingMode` | How the root result is delivered: `Streaming` or `Buffered`, and `n/a` on child rows. |
 | `SpilledBytes` | The bytes written to disk, across every operator of the statement, once its state passed the 64 MiB a statement keeps in memory ([limits](../configuration.md#limits-and-background-work)). `0` means everything fit in memory. |
 | `AdmissionDecisions` | The state of the server's query-admission budget during the statement ([`MNEMIC_ADMISSION_MAX_BYTES`](../configuration.md#memory-settings)), as `reserved=<n>/max=<n> warn=<n>%/spill=<n>%/reject=<n>% crossings=<n>`. NULL on stage rows. |

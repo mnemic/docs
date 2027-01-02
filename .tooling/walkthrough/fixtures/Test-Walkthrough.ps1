@@ -132,6 +132,7 @@ function New-Case {
         [string[]] $Matching = @(),
         [string[]] $NotMatching = @(),
         [switch] $Docker,
+        [switch] $FindsBackground,
         [scriptblock] $Before,
         [scriptblock] $After
     )
@@ -148,6 +149,7 @@ function New-Case {
         Matching = $Matching
         NotMatching = $NotMatching
         Docker = [bool]$Docker
+        FindsBackground = [bool]$FindsBackground
         Before = $Before
         After = $After
     }
@@ -257,7 +259,7 @@ $cases.Add((New-Case 'rows that end with a carriage return: kept' 'carriage-retu
 
 $page = Show-Page 'failure.md'
 $cases.Add((New-Case 'a failing command' 'failure.md' $plain -ExitCode 1 `
-    -Once @("${page}:$(Get-PageLine 'failure.md' 'ls no-such-file'): the block exited with 2 at this line", 'after the failure', 'Result: failed')))
+    -Once @("${page}:$(Get-PageLine 'failure.md' 'bash -c ''exit 2'''): the block exited with 2 at this line", 'after the failure', 'Result: failed')))
 
 $page = Show-Page 'substitutions.md'
 $cases.Add((New-Case 'the substitution listing' 'substitutions.md' (Join-Path $fixtureProfiles 'substitutions.json') `
@@ -302,10 +304,12 @@ $cases.Add((New-Case 'twins in PowerShell' 'twins.md' $plain -Arguments @('-Shel
 
 $page = Show-Page 'continued.md'
 $cases.Add((New-Case 'a failing command over several lines' 'continued.md' $plain -ExitCode 1 `
-    -Once @("${page}:$(Get-PageLine 'continued.md' 'ls \'): the block exited with 2 at this line", 'Result: failed')))
+    -Once @("${page}:$(Get-PageLine 'continued.md' 'bash \'): the block exited with 2 at this line", 'Result: failed')))
 
 # A process a block leaves running would write its marker file a few seconds later; the timeout case waits for that
-# moment and checks that neither process wrote one.
+# moment and checks that neither process wrote one. The walker finds a process a block left in the background through
+# a job object on Windows and through /proc on Linux. macOS has neither, so the first case does not run there.
+$findsBackground = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT -or (Test-Path -LiteralPath '/proc' -PathType Container)
 $marker = (Join-Path $OutputDirectory 'marker').Replace('\', '/')
 $markerProfile = Join-Path $fixtureProfiles 'background.json'
 $markers = @("$marker.background", "$marker.timeout")
@@ -315,7 +319,7 @@ foreach($path in $markers) {
     }
 }
 $page = Show-Page 'background.md'
-$cases.Add((New-Case 'a process left in the background' 'background.md' $markerProfile -Arguments @('-Set', "marker=$marker") `
+$cases.Add((New-Case 'a process left in the background' 'background.md' $markerProfile -Arguments @('-Set', "marker=$marker") -FindsBackground `
     -Once @("It prints, ${page}:$(Get-PageLine 'background.md' 'started'): matches", 'the block left running: ', 'Result: passed (2 blocks run') `
     -Never @('Exception calling', 'could not be removed')))
 
@@ -603,6 +607,10 @@ foreach($case in $cases) {
     }
     if($case.Docker -and [string]::IsNullOrEmpty($Image)) {
         $skipped++
+        continue
+    }
+    if($case.FindsBackground -and -not $findsBackground) {
+        Write-Host "SKIP  $($case.Label): the walker cannot find such a process on a system without /proc, such as macOS"
         continue
     }
     $transcript = Join-Path $OutputDirectory ('{0:D2}-{1}.txt' -f $number, ($case.Label -replace '[^A-Za-z0-9]+', '-'))

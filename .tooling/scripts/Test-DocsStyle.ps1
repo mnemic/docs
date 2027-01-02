@@ -87,12 +87,13 @@ $rules = [ordered]@{
     'opening-sentence' = @{ Structural = $true; Source = 'rule 2'; Summary = 'A page opens, below its title, with one sentence of 25 words or fewer, outside Protocol/ and release-notes/.' }
     'semicolon'        = @{ Structural = $true; Source = 'rule 7'; Summary = 'No semicolon joins two clauses in prose or a table cell.' }
     'cell-length'      = @{ Structural = $true; Source = 'rule 5'; Summary = 'A sentence in a table cell has at most 40 words in a guide and 60 in the reference and the specifications.' }
-    'mql-clause-line'  = @{ Structural = $true; Source = 'rule 19'; Summary = "MQL inside client code holds one clause a line, on a page in Clients/ or at the manual's root." }
-    'shell-flag-line'  = @{ Structural = $true; Source = 'rule 19'; Summary = "A shell command holds one flag a line, on a page in Clients/ or at the manual's root." }
+    'edition-marker'   = @{ Structural = $true; Source = 'rule 28'; Summary = 'What needs Mnemic Enterprise is marked once, in the exact form: under its heading, or in its row or item.' }
+    'mql-clause-line'  = @{ Structural = $true; Source = 'rule 19'; Summary = "MQL inside client code holds one clause a line, on a page in Clients/ or Clustering/ or at the manual's root." }
+    'shell-flag-line'  = @{ Structural = $true; Source = 'rule 19'; Summary = "A shell command holds one flag a line, on a page in Clients/ or Clustering/ or at the manual's root." }
     'sentence-length'  = @{ Structural = $false; Source = 'rule 5'; Summary = 'A sentence has at most 40 words in a guide and 60 in the reference and the specifications.' }
     'paragraph-length' = @{ Structural = $false; Source = 'rule 6'; Summary = 'A paragraph has at most 120 words in a guide and 200 in the reference and the specifications.' }
-    'code-width'       = @{ Structural = $false; Source = 'rule 19'; Summary = "A code line on a page in Clients/ or at the manual's root has at most 100 characters, unless its fence carries 'generated'." }
-    'banned-phrase'    = @{ Structural = $false; Source = 'rules 10 and 26'; Summary = 'No filler words and no history wording.' }
+    'code-width'       = @{ Structural = $false; Source = 'rule 19'; Summary = "A code line on a page in Clients/ or Clustering/ or at the manual's root has at most 100 characters, unless its fence carries 'generated'." }
+    'banned-phrase'    = @{ Structural = $false; Source = 'rules 10, 26 and 28'; Summary = 'No filler words, no history wording and no other name for an edition.' }
 }
 
 if($ListRules) {
@@ -615,6 +616,19 @@ $bracketedName = [regex]::new('\[(?:[^\]]|\]\])*\]')
 $mqlString = [regex]::new('''(?:[^'']|'''')*''')
 $mqlStringCell = [regex]::new('^\s*''(?:[^'']|'''')*''\s*$')
 $codeSpanCell = [regex]::new('^\s*`[^`]+`\s*$')
+# Rule 28: the marker of what needs Mnemic Enterprise. A paragraph, item, quotation or cell that opens like
+# one is held to the exact form. The capabilities are those a license names.
+$editionCapabilities = @('cluster', 'follower-reads')
+$editionMarkerStart = [regex]::new('^\s*[*_]*\s*Available\s+in\b[*_\s]*:', 'IgnoreCase')
+$editionMarker = [regex]::new('^Available in: \*\*Mnemic Enterprise\*\*(?:, license capabilit(?:y (?<one>`[^`]+`)|ies (?<many>`[^`]+`(?:, `[^`]+`)* and `[^`]+`)))?\.$')
+$editionBadge = [regex]::new('(\*\*|__)\s*Enterprise\s*\.?\s*\1', 'IgnoreCase')
+$editionCell = [regex]::new('^\s*\S.* \*\*Enterprise\*\*\s*$')
+# An item that opens with a link, and the badge after it. The dash is U+2014, which this ASCII script spells
+# by its code point.
+$openingLink = [regex]::new('^\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*<?([^)\s>]+)')
+$editionItem = [regex]::new('^\[(?:[^\[\]]|\[[^\[\]]*\])*\]\((?:[^()]|\([^()]*\))*\) ' + [string][char]0x2014 + ' \*\*Enterprise\.\*\* \S')
+# The pages that hold nothing but Mnemic Enterprise, which carry the marker under their title.
+$editionPage = [regex]::new('^(?:Clustering/.+|licensing)\.md$')
 # A shell command's flag: a word that opens with - or -- and a letter. A command ends at a pipe, a list
 # operator or a substitution, and PowerShell's operators, such as -eq, are no flags.
 $shellFlag = [regex]::new('(?<![^\s(])--?[A-Za-z][\w-]*')
@@ -647,6 +661,8 @@ $bannedPhrases = @(
     @{ Pattern = [regex]::new('(?<!\b(?:is|are|was|were|be|been|being|get|gets|got)\s+)\bused to\b', 'IgnoreCase'); Message = "'used to' reads as history: state the behaviour as it is, or write 'that <verb>s' (rule 26)." }
     @{ Pattern = [regex]::new('\bpreviously\b', 'IgnoreCase'); Message = "'previously' reads as history: state the behaviour as it is, or write 'earlier' (rule 26)." }
     @{ Pattern = [regex]::new('\bnew in\b(?![\w-])', 'IgnoreCase'); Message = "'new in' is history wording: describe what is shipped (rule 26)." }
+    @{ Pattern = [regex]::new('\bfree (?:server|version|edition|product|image|client)s?\b', 'IgnoreCase'); Message = "the product is 'Mnemic': write 'a server without the add-on', or name what is meant (rule 28)." }
+    @{ Pattern = [regex]::new('\b(?:community|open[- ]source|paid|commercial) (?:edition|version|server)s?\b', 'IgnoreCase'); Message = "the editions are 'Mnemic' and 'Mnemic Enterprise' (rule 28)." }
 )
 
 # One pass decides whether a text holds any banned phrase; only then does each pattern run on it.
@@ -1149,14 +1165,195 @@ function Test-SectionAboutTls {
     $false
 }
 
+# Reads one marker of rule 28. Returns its capabilities as one text, which names its scope, or what is wrong
+# with its form.
+function Read-EditionMarker {
+    param([System.Collections.Generic.List[object]] $Segments)
+
+    $match = $editionMarker.Match($Segments[0].Text)
+    if($Segments.Count -gt 1 -or -not $match.Success) {
+        return @{ Scope = $null; Problem = "write it as a paragraph of its own, 'Available in: **Mnemic Enterprise**, license capability ``cluster``.', or 'Available in: **Mnemic Enterprise**.' where none is needed" }
+    }
+    $names = @([regex]::Matches($match.Groups['one'].Value + $match.Groups['many'].Value, '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value })
+    foreach($name in $names) {
+        if($editionCapabilities -cnotcontains $name) {
+            return @{ Scope = $null; Problem = "'$name' is no license capability: a license names $($editionCapabilities -join ' and ')" }
+        }
+    }
+    $distinct = @($names | Sort-Object -CaseSensitive -Unique)
+    if($distinct.Count -ne $names.Count) {
+        return @{ Scope = $null; Problem = 'name each license capability once' }
+    }
+    @{ Scope = 'Enterprise ' + ($distinct -join ' '); Problem = $null }
+}
+
+# Whether a text opens with a link to another page that carries the marker under its title.
+function Test-EditionLink {
+    param([string] $Page, [string] $Text)
+
+    $link = $openingLink.Match($Text)
+    if(-not $link.Success) {
+        return $false
+    }
+    $target = Resolve-Link $Page $link.Groups[1].Value
+    -not [string]::IsNullOrEmpty($target) -and $target -cne $Page -and $script:editionPages.Contains($target)
+}
+
+# How many badges a text holds outside its code spans.
+function Get-BadgeCount {
+    param([string] $Text)
+
+    $editionBadge.Matches($codeSpan.Replace($Text, ' ')).Count
+}
+
+# Rule 28: what needs Mnemic Enterprise says so once, in the exact form the site reads. A marker stands
+# directly under its heading and holds down to the next heading of its level or above. Where none holds, a
+# table row carries the badge at the end of its first cell, and a list item after the link it opens with.
+function Test-Edition {
+    param([System.Collections.Generic.List[object]] $Violations, [System.Collections.Generic.List[object]] $Blocks, [string] $Page)
+
+    $rowForm = "end the row's first cell with the badge, '| <feature> **Enterprise** |', and write it nowhere else in the row"
+    $itemForm = "write the item as '- [<page>](<link>) $([char]0x2014) **Enterprise.** <what it is>'"
+    # The marker each heading level carries, by its capabilities.
+    $scopes = [string[]]::new(7)
+    $heading = $null
+    $title = $null
+    $titleMarked = $false
+    for($blockIndex = 0; $blockIndex -lt $Blocks.Count; $blockIndex++) {
+        $block = $Blocks[$blockIndex]
+        $marked = $false
+        foreach($scope in $scopes) {
+            if(-not [string]::IsNullOrEmpty($scope)) {
+                $marked = $true
+            }
+        }
+        switch($block.Type) {
+            'heading' {
+                for($level = $block.Level; $level -lt $scopes.Length; $level++) {
+                    $scopes[$level] = ''
+                }
+                $heading = $block
+                if($null -eq $title -and $block.Level -eq 1) {
+                    $title = $block
+                }
+                if((Get-BadgeCount $block.Text) -gt 0) {
+                    Add-Violation $Violations 'edition-marker' $block.Line 'a heading carries no badge: put the marker in a paragraph under it (rule 28).' "heading $(Get-Key $block.Text)" $block.Text
+                }
+            }
+            'prose' {
+                $start = $null
+                foreach($segment in $block.Segments) {
+                    if($null -eq $start -and $editionMarkerStart.IsMatch($segment.Text)) {
+                        $start = $segment
+                    }
+                }
+                if($null -ne $start) {
+                    $underHeading = $block.Kind -ceq 'paragraph' -and $blockIndex -gt 0 -and [object]::ReferenceEquals($Blocks[$blockIndex - 1], $heading)
+                    $marker = Read-EditionMarker $block.Segments
+                    $problem = $marker.Problem
+                    if($null -eq $problem -and -not $underHeading) {
+                        $problem = 'a marker stands directly under the heading of what it marks, with nothing between them'
+                    } elseif($null -eq $problem -and $block.Line -lt $heading.Line + 2) {
+                        $problem = 'leave a blank line between the heading and its marker'
+                    }
+                    if($underHeading) {
+                        $around = ''
+                        for($level = 1; $level -lt $heading.Level; $level++) {
+                            if(-not [string]::IsNullOrEmpty($scopes[$level])) {
+                                $around = $scopes[$level]
+                            }
+                        }
+                        if($null -eq $problem -and $marker.Scope -ceq $around) {
+                            $problem = 'the page or the section around it carries the same marker: a section carries its own only for another capability'
+                        }
+                        # A marker with a fault still marks its heading, so that one fault is reported once.
+                        $scopes[$heading.Level] = if($null -eq $marker.Scope) { 'unread' } else { $marker.Scope }
+                        if([object]::ReferenceEquals($heading, $title)) {
+                            $titleMarked = $true
+                        }
+                    }
+                    if($null -ne $problem) {
+                        Add-Violation $Violations 'edition-marker' $start.Line "$problem (rule 28)." "marker $(Get-Key $start.Text)" $start.Text -Bound
+                    }
+                } else {
+                    $text = $block.Segments[0].Text
+                    $badges = 0
+                    $line = $block.Line
+                    foreach($segment in $block.Segments) {
+                        $count = Get-BadgeCount $segment.Text
+                        if($count -gt 0 -and $badges -eq 0) {
+                            $line = $segment.Line
+                        }
+                        $badges += $count
+                    }
+                    $problem = $null
+                    if($badges -gt 0 -and $marked) {
+                        $problem = 'the page or the section carries the marker, so nothing in it takes the badge'
+                    } elseif($badges -gt 0 -and $block.Kind -cne 'item') {
+                        $problem = 'the badge belongs to a table row or a list item: mark a section with the marker under its heading'
+                    } elseif($badges -gt 1 -or ($badges -eq 1 -and -not $editionItem.IsMatch($text))) {
+                        $problem = $itemForm
+                    } elseif($badges -eq 0 -and -not $marked -and $block.Kind -ceq 'item' -and (Test-EditionLink $Page $text)) {
+                        $problem = "the page it opens needs Mnemic Enterprise: $itemForm"
+                    }
+                    if($null -ne $problem) {
+                        Add-Violation $Violations 'edition-marker' $line "$problem (rule 28)." "badge $(Get-Key $text)" $text
+                    }
+                }
+            }
+            'quote' {
+                foreach($paragraph in $block.Paragraphs) {
+                    foreach($segment in $paragraph) {
+                        if($editionMarkerStart.IsMatch($segment.Text) -or (Get-BadgeCount $segment.Text) -gt 0) {
+                            Add-Violation $Violations 'edition-marker' $segment.Line 'a quotation or a notice carries no marker: put it in a paragraph under the heading (rule 28).' "quote $(Get-Key $segment.Text)" $segment.Text
+                            break
+                        }
+                    }
+                }
+            }
+            'table' {
+                foreach($row in $block.Rows) {
+                    $header = [object]::ReferenceEquals($row, $block.Rows[0])
+                    $badges = Get-BadgeCount $row.Text
+                    $cells = Split-TableRow $row.Text
+                    $first = if($cells.Length -gt 0) { $cells[0] } else { '' }
+                    $holdsMarker = $false
+                    foreach($cell in $cells) {
+                        if($editionMarkerStart.IsMatch($cell)) {
+                            $holdsMarker = $true
+                        }
+                    }
+                    $problem = $null
+                    if($holdsMarker) {
+                        $problem = "a table cell carries no marker: $rowForm"
+                    } elseif($badges -gt 0 -and $marked) {
+                        $problem = 'the page or the section carries the marker, so no row in it takes the badge'
+                    } elseif($badges -gt 0 -and ($header -or $badges -gt 1 -or -not $editionCell.IsMatch($first))) {
+                        $problem = $rowForm
+                    } elseif($badges -eq 0 -and -not $marked -and (Test-EditionLink $Page $first)) {
+                        $problem = "the page it opens needs Mnemic Enterprise: $rowForm"
+                    }
+                    if($null -ne $problem) {
+                        Add-Violation $Violations 'edition-marker' $row.Line "$problem (rule 28)." "row $(Get-Key $row.Text)" $row.Text
+                    }
+                }
+            }
+        }
+    }
+    if($editionPage.IsMatch($Page) -and -not $titleMarked) {
+        $line = if($null -eq $title) { 1 } else { $title.Line }
+        Add-Violation $Violations 'edition-marker' $line "the page needs Mnemic Enterprise: put the marker, such as 'Available in: **Mnemic Enterprise**, license capability ``cluster``.', under its title (rule 28)." 'page unmarked' $Page -Bound
+    }
+}
+
 function Get-PageViolation {
     param([string] $Page, [string[]] $Lines, [string[]] $Clients)
 
     $violations = [System.Collections.Generic.List[object]]::new()
     $class = Get-PageClass $Page
-    # Rule 19 holds the code of the client guides and the root guides, not of the reference, the
+    # Rule 19 holds the code of the client guides, the cluster guides and the root guides, not of the reference, the
     # specifications or the release notes.
-    $widthApplies = $Page.StartsWith('Clients/', [System.StringComparison]::Ordinal) -or $Page.IndexOf('/') -lt 0
+    $widthApplies = $Page.IndexOf('/') -lt 0 -or $Page -clike 'Clients/*' -or $Page -clike 'Clustering/*'
     $links = [System.Collections.Generic.List[string]]::new()
 
     $blocks = Read-Block $Lines
@@ -1348,13 +1545,17 @@ function Get-PageViolation {
         }
     }
 
-    # Rule 2: below its title, a page opens with one sentence of at most $openingLimit words.
+    Test-Edition $violations $blocks $Page
+
+    # Rule 2: below its title, and below the marker of rule 28, a page opens with one sentence of at most
+    # $openingLimit words.
     if(-not $Page.StartsWith('Protocol/', [System.StringComparison]::Ordinal) -and -not $Page.StartsWith('release-notes/', [System.StringComparison]::Ordinal)) {
         for($blockIndex = 0; $blockIndex -lt $blocks.Count; $blockIndex++) {
             if($blocks[$blockIndex].Type -ceq 'heading' -and $blocks[$blockIndex].Level -eq 1) {
                 $opening = $null
                 for($next = $blockIndex + 1; $next -lt $blocks.Count; $next++) {
-                    if($blocks[$next].Type -cne 'html' -and $blocks[$next].Type -cne 'linkdef') {
+                    $isMarker = $blocks[$next].Type -ceq 'prose' -and $blocks[$next].Segments.Count -eq 1 -and $editionMarkerStart.IsMatch($blocks[$next].Segments[0].Text)
+                    if(-not $isMarker -and $blocks[$next].Type -cne 'html' -and $blocks[$next].Type -cne 'linkdef') {
                         $opening = $blocks[$next]
                         break
                     }
@@ -1503,11 +1704,22 @@ foreach($page in $pageList) {
     }
 }
 
+# The pages that carry the marker of rule 28 under their title, which an item or a row that opens with a link
+# to one says too.
+$linesByPage = @{}
+$titleMarker = [regex]::new('(?:^|\n)#[ \t][^\n]*\n\s*Available in: \*\*Mnemic Enterprise\*\*')
+$script:editionPages = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+foreach($page in $pageList) {
+    $text = [System.IO.File]::ReadAllText([System.IO.Path]::Combine($Root, $page.Replace('/', [System.IO.Path]::DirectorySeparatorChar))).Replace("`r`n", "`n")
+    $linesByPage[$page] = $text.Split("`n")
+    if($titleMarker.IsMatch($text)) {
+        [void]$script:editionPages.Add($page)
+    }
+}
+
 $violationsByPage = [ordered]@{}
 foreach($page in $pageList) {
-    $text = [System.IO.File]::ReadAllText([System.IO.Path]::Combine($Root, $page.Replace('/', [System.IO.Path]::DirectorySeparatorChar)))
-    $lines = $text.Replace("`r`n", "`n").Split("`n")
-    $violationsByPage[$page] = Get-PageViolation $page $lines $clients
+    $violationsByPage[$page] = Get-PageViolation $page $linesByPage[$page] $clients
 }
 
 $baselineExists = [System.IO.Directory]::Exists($BaselineDirectory)
