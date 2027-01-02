@@ -321,7 +321,7 @@ HOM-3001: Pour-over coffee set, 540
 ## What the client is made of
 
 - `mnemic.Connect(ctx, url)` opens a `*mnemic.Conn`, one session on the server. It is safe for concurrent use: the statements of several goroutines are sent at once and run one after another, in the order they were sent ([connecting](connecting.md)).
-- `mnemic.NewPool(url)` keeps connections to one database and lends one to each unit of work ([the pool](pooling.md)).
+- `mnemic.NewPool(url)` keeps connections to one database and lends one to each unit of work ([the pool](pooling.md)). Given one or more servers of a group, it finds the one that takes writes ([several servers](several-servers.md)).
 - `Query` and `Exec` send one statement. `Scan` copies a row's columns into variables, and `QueryAs`, `CollectRows` and `ScanStruct` copy them into structs of your own ([your own types](types.md)).
 - Every value is exact: a `DECIMAL` is a `mnemic.Decimal` that keeps its scale, and a `DATETIME` a `time.Time` that keeps its offset ([values](values.md)).
 - `RunTx(ctx, opts, work)` and `Batch(ctx, statements, opts)` run statements as one atomic unit ([transactions](transactions.md)).
@@ -346,6 +346,7 @@ A statement or a `Connect` the server refuses returns a `*mnemic.Error`, whose `
 - [Subscriptions](subscriptions.md): change, dependency and plugin notifications.
 - [Temporal collections](temporal.md): versions valid over time, reading the past, and scheduling a change.
 - [The pool](pooling.md): leasing connections, resetting sessions and sizing the pool.
+- [Several servers](several-servers.md) — **Enterprise.** A pool of several servers that hold the same data, where reads go, and what happens when another server takes over.
 - [Cancellation](cancellation.md): contexts, deadlines and stopping a statement.
 - [Telemetry](telemetry.md): OpenTelemetry spans and metrics.
 - [Code generation](codegen.md): the same types, generated from a database's catalog.

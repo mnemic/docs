@@ -54,8 +54,8 @@ Text and byte strings are written as a length followed by that many bytes. Four 
 
 | Prefix | Range | Used for |
 |---|---|---|
-| 1 byte, unsigned | 0 to 255 | A parameter name in [ExecuteMql](requests.md#parameters). An error code in [Error](requests.md#error), [SessionTerminated](push.md#sessionterminated) and [SubscriptionEnded](push.md#subscriptionended), which is never empty. |
-| 2 bytes, unsigned 16-bit | 0 to 65 535 | The database name, user name and password in [Connect](connection.md#connect). The server version in [Connect-Ok](connection.md#connect-ok). Every message (MqlOk, Error, SessionTerminated, SubscriptionEnded). The subscription identifier, collection names and change type in [change notifications](push.md#change-notifications). The subscription identifier and channel in [PluginNotification](push.md#pluginnotification). The subscription identifier in [SubscriptionEnded](push.md#subscriptionended) and in [MqlOk](requests.md#mqlok). A subscription identifier holds 1 to 255 bytes in every frame that carries one, and any other length is malformed. |
+| 1 byte, unsigned | 0 to 255 | A parameter name in [ExecuteMql](requests.md#parameters). An error code in [Error](requests.md#error), [SessionTerminated](push.md#sessionterminated), [SessionEnded](push.md#sessionended) and [SubscriptionEnded](push.md#subscriptionended), which is never empty. The reason in SessionEnded, of 1 to 64 bytes. |
+| 2 bytes, unsigned 16-bit | 0 to 65 535 | The database name, user name and password in [Connect](connection.md#connect). The server version in [Connect-Ok](connection.md#connect-ok). Every message (MqlOk, Error, SessionTerminated, SessionEnded, SubscriptionEnded). The subscription identifier, collection names and change type in [change notifications](push.md#change-notifications). The subscription identifier and channel in [PluginNotification](push.md#pluginnotification). The subscription identifier in [SubscriptionEnded](push.md#subscriptionended) and in [MqlOk](requests.md#mqlok). A subscription identifier holds 1 to 255 bytes in every frame that carries one, and any other length is malformed. |
 | 2 bytes, signed 16-bit | 0 to 32 767 | Every name and text inside a result schema, such as field names, discriminator names and values, default and expression text and check names ([result schema](result-schema.md#fields)). A negative length is malformed. |
 | 4 bytes, signed 32-bit | 0 to 2 147 483 647 | The MQL text in [ExecuteMql](requests.md#executemql). A `STRING` or `BYTES` value ([string](values.md#string), [bytes](values.md#bytes)), including a `STRING` or `BYTES` key in a change notification. The payload of a PluginNotification. A negative length is malformed. |
 
@@ -78,6 +78,7 @@ Where a page calls text blank or only white space, white space is exactly the ch
 | `0x60` | Connect | Client to server | [Connection](connection.md#connect) |
 | `0x61` | ResetSession | Client to server | [Connection](connection.md#resetsession) |
 | `0x62` | CancelRequest | Client to server | [Requests](requests.md#cancellation) |
+| `0x63` | ConnectWithSessionParameters | Client to server | [Connection](connection.md#connectwithsessionparameters) |
 | `0x70` | Ping | Client to server | [Connection](connection.md#heartbeat) |
 | `0xA0` | ExecuteMql | Client to server | [Requests](requests.md#executemql) |
 | `0x71` | Pong | Server to client | [Connection](connection.md#heartbeat) |
@@ -86,12 +87,15 @@ Where a page calls text blank or only white space, white space is exactly the ch
 | `0x74` | PluginNotification | Server to client | [Push frames](push.md#pluginnotification) |
 | `0x75` | SessionTerminated | Server to client | [Push frames](push.md#sessionterminated) |
 | `0x76` | SubscriptionEnded | Server to client | [Push frames](push.md#subscriptionended) |
+| `0x77` | SessionEnded | Server to client | [Push frames](push.md#sessionended), only to a session that asked for it ([features](connection.md#features)) |
+| `0x78` | ServerGroup | Server to client | [Push frames](push.md#servergroup), only to a session that asked for it ([features](connection.md#features)) |
 | `0x80` | Ok | Server to client | [Connect-Ok](connection.md#connect-ok) and [Reset-Ok](connection.md#reset-ok) |
 | `0x81` | Error | Server to client | [Requests](requests.md#error) |
 | `0xA2` | ResultEnd | Server to client | [Requests](requests.md#resultend) |
 | `0xA3` | MqlOk | Server to client | [Requests](requests.md#mqlok) |
 | `0xA4` | Row | Server to client | [Requests](requests.md#row-frame) |
 | `0xA5` | ResultSchema | Server to client | [Requests](requests.md#result-schema-frame) |
+| `0xA6` | StatementAnnotations | Server to client | [Requests](requests.md#statementannotations), only to a session that asked for it ([features](connection.md#features)) |
 
 No other opcode is defined. The server sends no Ping and expects no Pong: it ignores a Pong a client sends, and it answers any other opcode it does not take from a client, including one of the server's own opcodes, with an Error classed [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode) whose request identifier is the frame's first four body bytes, or 0 when the body is shorter. A client must treat a frame with an opcode outside the server-to-client rows of this table as malformed.
 
@@ -101,11 +105,12 @@ A client reads every frame the server sends in order and routes it by its opcode
 
 | Opcodes | Routed by |
 |---|---|
-| Ok, Error, ResultSchema, Row, ResultEnd, MqlOk | The request identifier in the body's first four bytes, to the request still awaiting its terminal answer ([answers](requests.md#answers)). |
+| Ok, Error, ResultSchema, Row, ResultEnd, MqlOk, StatementAnnotations | The request identifier in the body's first four bytes, to the request still awaiting its terminal answer ([answers](requests.md#answers)). |
 | ChangeNotification, PluginNotification, SubscriptionEnded | The subscription identifier in the body, to the subscription the `SUBSCRIBE` answer named ([push frames](push.md)). |
 | SchemaChanged | The connection's bound database. |
+| ServerGroup | The connection's server, whichever database it is bound to ([server groups](server-groups.md)). |
 | Pong | The oldest Ping that no Pong answered yet, whose payload it echoes ([heartbeat](connection.md#heartbeat)). |
-| SessionTerminated | The whole connection: every request still unanswered fails with it, and it is the last frame, so a frame after it is malformed ([session termination](connection.md#session-termination)). |
+| SessionTerminated, SessionEnded | The whole connection: every request still unanswered fails with it, and it is the last frame, so a frame after it is malformed ([session termination](connection.md#session-termination)). |
 
 Frames that belong to different requests and pushes interleave on the stream: a push, a Pong, or an Error refusing a later request over the [pending budget](requests.md#pending-request-budget) can arrive between the ResultSchema and Row frames of a request still answering. A client must not assume that one request's frames are contiguous. A correlated frame whose body is shorter than the four bytes of its request identifier is malformed, and so is one whose request identifier names no request awaiting its answer, never sent or already answered.
 
@@ -113,7 +118,7 @@ Frames that belong to different requests and pushes interleave on the stream: a 
 
 The stream may end only between frames. A stream that ends inside a frame, after some of its length bytes or before the last byte of its body, is malformed on either side.
 
-The end of the server's stream is the end of the connection: every request still awaiting its answer fails, with the [SessionTerminated](push.md#sessionterminated) error when that frame came before the end, and otherwise with an unknown outcome, since a write it carried may have committed. The end of the client's stream is the client leaving: the server never reads a half-closed connection as a request to finish its answers, so a client must not shut down its sending direction while it still expects an answer. What each side does at the end is described in [closing](connection.md#closing).
+The end of the server's stream is the end of the connection: every request still awaiting its answer fails, with the error of the [SessionTerminated](push.md#sessionterminated) or [SessionEnded](push.md#sessionended) frame when one came before the end, and otherwise with an unknown outcome, since a write it carried may have committed. The end of the client's stream is the client leaving: the server never reads a half-closed connection as a request to finish its answers, so a client must not shut down its sending direction while it still expects an answer. What each side does at the end is described in [closing](connection.md#closing).
 
 ## Malformed frames
 
@@ -126,6 +131,6 @@ The server closes the connection, without writing an Error first, when the strea
 - a Connect, ResetSession or ExecuteMql whose request identifier is `0`, whose body is too short to carry one, or whose identifier names a request on the connection still awaiting its answer ([request identifiers](requests.md#request-identifiers));
 - a CancelRequest before a `Connect` has succeeded, one whose body is not exactly four bytes, or one that names the identifier `0` ([cancellation](requests.md#cancellation)).
 
-A frame whose length and opcode are sound but whose body is malformed is a request with invalid contents, and the server answers it instead of closing: a malformed Connect, ResetSession or ExecuteMql body is answered with an Error classed [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) whose message names the field, an unknown opcode with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode), and the connection keeps serving. A malformed ExecuteMql never runs, so it ends the session's open work as any request the session does not run does ([pipelining and transactions](requests.md#pipelining-and-transactions)).
+A frame whose length and opcode are sound but whose body is malformed is a request with invalid contents, and the server answers it instead of closing. A malformed Connect, ConnectWithSessionParameters, ResetSession or ExecuteMql body is answered with an Error classed [`User / MALFORMED_REQUEST`](../MqlReference/errors.md#malformed_request) whose message names the field, an unknown opcode with [`User / UNKNOWN_OPCODE`](../MqlReference/errors.md#unknown_opcode), and the connection keeps serving. A malformed ExecuteMql never runs, so it ends the session's open work as any request the session does not run does ([pipelining and transactions](requests.md#pipelining-and-transactions)).
 
 A client must treat every malformed server frame, including a push, as a fault of the whole connection: it stops reading, fails every request still awaiting its answer, ends every subscription, and closes the connection. Continuing would hand later bytes to the wrong request. A client must apply this rule whether or not anything in the application is waiting for the frame: a malformed push with no callback attached faults the connection all the same ([push frames](push.md#validation)).

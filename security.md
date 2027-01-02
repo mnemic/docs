@@ -22,7 +22,33 @@ Mnemic is a single-node database for trusted deployments. The server provides ma
 
 The `sa` bootstrap password has no compiled default. The standalone host requires exactly one of `MNEMIC_ROOT_PASSWORD` or `MNEMIC_ROOT_PASSWORD_FILE`. Prefer a mounted secret file ([secrets in files](#secrets-in-files)), restrict its permissions, rotate credentials through MQL, and avoid credentials in command histories, process arguments, or URLs.
 
+The server remembers the configured root password it last applied. A password set with `ALTER USER [sa] WITH PASSWORD` survives restarts while the configured password stays the same. Changing the configured password and restarting resets `sa` to it, the way back in when the rotated password is lost ([ALTER USER](MqlReference/auth-admin.md#alter-user)).
+
 Authentication is always enabled. The server limits failed sign-ins per source address and per source address and user name, and bounds the password hashing it runs at once across the process. Only a failed verification counts against a limit, so correct credentials are never refused for how many arrive at once ([users and grants](MqlReference/auth-admin.md#roles-and-per-database-authorization)). Authentication records must use the exact current v1 shape. A successful login may raise an outdated password work factor, which is security maintenance inside that shape, not a change of format.
+
+A change of users, roles or grants whose outcome only a restart's recovery can tell fails closed: until the server restarts, it refuses every sign-in, and every statement of a session but `sa`'s, with [`AUTHORIZATION_STATE_UNKNOWN`](MqlReference/errors.md#authorization_state_unknown). A statement a server plugin adds that needs no permission still runs.
+
+### Remembered password checks
+
+A full password check takes about a sixth of a second of one core, on purpose. When a server comes back after a restart, every connection of every client signs in at once, mostly with the same few passwords. So the server remembers for 10 minutes that a user's password passed the full check, and accepts the user's next sign-ins with it at a sixtieth of the cost.
+
+- **What stays the same.** A wrong password gets the full check every time and counts against the limits on failed sign-ins. A changed password, a disabled user or a dropped one ends what is remembered at once, also for a sign-in that is running.
+- **What is kept.** Of the password it remembers only a value derived from it with a key of the process. Both exist in memory alone, for at most 1,024 users, and appear in no log, view or metric. The time counts from the full check and is not extended by later sign-ins.
+- **What it costs.** Whoever can read the whole memory of the server's process can test guesses at the passwords of the users who signed in during those 10 minutes, at a sixtieth of the cost of a guess at the stored hash. A weak password falls sooner that way. A long random one does not. The same reader finds a few passwords in clear, whether checks are remembered or not ([passwords in memory](#passwords-in-memory)).
+- **What outlives it.** A core dump, a hibernation image and a page in the operating system's swap keep what the memory held. Run the server without core dumps (`ulimit -c 0`, or `LimitCORE=0` in a systemd unit), and on a machine whose swap is encrypted or off. Let nobody but the server's own operating system user and the machine's administrators read its memory. The container image already refuses dumps by the .NET diagnostics tools.
+
+Set `MNEMIC_REMEMBER_PASSWORD_CHECKS` to a shorter [duration](configuration.md#durations), or to `off` to give every sign-in the full check. The server reads it at start, so a change takes a restart, which ends everything remembered. The server log says at each start whether checks are remembered: `A password that passed its check is remembered for 00:10:00.` or `No password check is remembered: every sign-in gets the full check.`
+
+### Passwords in memory
+
+The server clears its copies of a client's password as soon as the sign-in is answered. These stay readable for whoever can read the memory of the server's process:
+
+- The passwords of the sign-ins under way.
+- `sa`'s configured password, for as long as the server runs.
+- A password that `CREATE USER` or `ALTER USER` set, until the memory the statement lay in is used again, or the server restarts.
+- Now and then a password in the memory of the operating system's TLS library, which the server cannot clear, until that memory is used again.
+
+So let nobody but the server's own operating system user and the machine's administrators read its memory, and keep core dumps off and swap encrypted, as above.
 
 ## Secrets in files
 
@@ -368,19 +394,24 @@ Turn on audit to keep a tamper-evident trail of authorization decisions, which t
 |---|---|
 | `off` (default) | None. |
 | `DenialsOnly` | Every refused statement. |
-| `AllowsAndDenials` | Every statement the server authorized or refused. |
+| `AllowsAndDenials` | Every statement the server authorized or refused, except a plugin's statement that needs no permission. |
 
 | `MNEMIC_AUDIT_FAILURE_MODE` | When a decision's record cannot be kept |
 |---|---|
 | `DropWrite` (default) | The statement runs, and `mnemic_auth_audit_events_dropped_total` on `/metrics` counts the lost record ([health and metrics](operations.md#health-and-metrics)). |
 | `FailOperation` | The statement is refused, so nothing runs without its record. |
-| `Shutdown` | The statement is refused, and every database the server hosts is quarantined with [`AUDIT_FAILSTOP`](MqlReference/errors.md#engine-faults) ([health](MqlReference/health.md)). |
+| `Shutdown` | The statement is refused, and every database the server hosts is quarantined with [`AUDIT_FAILSTOP`](MqlReference/errors.md#engine-faults), which only `sa` resumes ([health](MqlReference/health.md#alter-engine-resume)). |
+
+A plugin's statement that needs no permission keeps no record, so no failure mode refuses it for its record ([users and roles](MqlReference/auth-admin.md#roles-and-permissions)). A database that `Shutdown` quarantined refuses it as it refuses other statements.
 
 - A mode other than `off` needs `MNEMIC_AUDIT_ANCHOR_FILE`, `MNEMIC_AUDIT_ANCHOR_KEY_FILE` and `MNEMIC_AUDIT_BINDING_ID`. Without one of them startup fails with exit code `2`, such as `Invalid server configuration: MNEMIC_AUDIT_MODE turns audit on, which needs MNEMIC_AUDIT_ANCHOR_FILE, MNEMIC_AUDIT_ANCHOR_KEY_FILE and MNEMIC_AUDIT_BINDING_ID; MNEMIC_AUDIT_ANCHOR_FILE is not set.`
-- The anchor file's path is absolute. Its directory must exist, and the server's user must be able to create the anchor in it. The server creates the file on its first start with audit on, while the trail holds no rows, and appends to it as it records decisions.
+- The anchor file's path is absolute. Its directory must exist, and the server's user must be able to create the anchor in it. Let that user list the directory too, since the server flushes it to make the new file's name durable. Where it cannot, it starts and logs a `warn` line that begins `The directory of the external audit anchor`. The server creates the file on its first start with audit on, while the trail holds no rows, and appends to it as it records decisions.
 - Keep the anchor file in place for the deployment's lifetime. A server whose trail holds rows refuses to start beside an anchor that holds none, such as one deleted, emptied or replaced, with [`AUDIT_ANCHOR_MISSING`](MqlReference/errors.md#audit_anchor_missing), because whoever removed the anchor could have rolled the trail back with it. The message begins `The external audit anchor '/audit/mnemic.anchor' holds no frame`.
+- A power loss while the server writes a record can leave that record damaged at the end of the anchor. The next start puts the damaged end aside in a file beside the anchor, such as `/audit/mnemic.anchor.torn-1204`, and goes on from the last whole record. It logs a `warn` line that begins `The last record of the external audit anchor` and records the loss in the trail as a `(server)` row, `AUDIT ANCHOR RECORD LOST`. No decision in the trail is lost with it. Any other damage to the anchor refuses startup.
+- The file with the damaged end is evidence, and it can hold parts of decisions, so only the server's own user can read it. Its name ends in `.unrecorded` until the trail has the row. When a start ends before that, the next one adds the row. A `warn` line that begins `Passed over files beside the external audit anchor` counts files with such names that got no row, such as ones the server cannot read. If the power did not go, find out who can write the anchor: somebody may have changed it.
 - To start over after losing the anchor, put it back if you can. Otherwise start the server once with `MNEMIC_AUDIT_ANCHOR_REPROVISION=true`, then remove the setting. That start makes a new anchor at the trail's current head, logs it as a `crit` line, and records it in the trail as a `(server)` row, but it cannot detect a rollback made before it.
 - A restore of the server's identity rolls the trail back to its backup on purpose. The anchor accepts that rollback, to a head it recorded before, and keeps a restore record of it that names the backup by its path and its manifest's SHA-256 ([RESTORE SERVER](MqlReference/maintenance.md#restore-server--verify)). Every other rollback refuses startup.
+- A server plugin may install a snapshot of another server's master database in place of this server's. The trail stays with the server that kept it, so the install empties this server's trail. The next start does not refuse that: the anchor records the trail's rows as pruned, and the start logs it as a `crit` line that begins `Recorded an install from another host in the external audit anchor`. The trail then continues from their last sequence with a `(server)` row, `INSTALL FROM ANOTHER HOST`.
 - The key file decodes to at least 32 bytes. A binary file and a shorter key are refused.
 - Keep the anchor file and its key apart from the data volume, so whoever can change the data, such as by restoring an older copy of the volume, cannot also change the anchor. Whoever can write both the data volume and the anchor file and can read the key can rewrite the trail undetected.
 - Keep the key and the binding id for the deployment's lifetime. A server started with another key or binding id refuses to start against an existing anchor file.
@@ -389,7 +420,7 @@ Turn on audit to keep a tamper-evident trail of authorization decisions, which t
 
 ## Data at rest
 
-Storage encryption keeps a copy of the data volume unreadable without its key. The server encrypts and authenticates the master database and every user database with AES-GCM, including their pages, WAL, plugin snapshots and temporary spill. It refuses a page or a WAL record that was altered, moved or replaced.
+Storage encryption keeps a copy of the data volume unreadable without its key. The server encrypts and authenticates the master database and every user database with AES-GCM, including their pages, WAL, plugin snapshots and temporary spill. It refuses a page or a WAL record that was altered, moved or replaced. A server plugin that keeps files of its own can protect them under the same key.
 
 A data directory is encrypted from its first start or never: a database is encrypted only when it is created, and a plaintext database is not converted in place. A server given `MNEMIC_STORAGE_KEY_FILE` on a data volume whose databases are not encrypted exits with code `2` and [`ENCRYPTION_DOWNGRADE`](MqlReference/errors.md#encryption_downgrade). [Encrypt the databases and seal the backups](installation.md#encrypt-the-databases-and-seal-the-backups) turns it on with a new installation. These steps turn it on for a server whose databases you can lose, beside the root password's file from [secrets in files](#secrets-in-files):
 
@@ -474,13 +505,17 @@ A data directory is encrypted from its first start or never: a database is encry
 
 Keep the key file off the data volume, since a copy of the volume beside its key reads as plaintext. Back it up apart from the volume: without its key a database cannot be opened, and neither can a backup of it. A start without the key exits with code `2` and prints `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE is not set, and the databases of the data directory '/data' are encrypted (ENCRYPTION_KEY_REQUIRED). Set it to the key file they were encrypted under.`
 
-Encryption at rest covers what the server writes. Encrypt the volume as well where crash dumps or the operating system's swap can hold a database's pages, and test recovery with the real key lifecycle. Page checksums detect corruption in every database. Without storage encryption they do not conceal what a page holds.
+Encryption at rest covers what the server writes. Encrypt the volume as well where crash dumps or the operating system's swap can hold a database's pages, and test recovery with the real key lifecycle. The same dumps and swap can hold passwords ([remembered password checks](#remembered-password-checks)). Page checksums detect corruption in every database. Without storage encryption they do not conceal what a page holds.
 
 An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_KEY_FILE` has no [point-in-time recovery](wal-archiving-pitr.md) ([limitations](limitations.md#deployment)).
 
 ### Rotate the storage key
 
-1. Add a new key as the first line of the key file, and keep the current key below it:
+1. Back up the server identity and every database ([back up the server identity](backup-restore.md#back-up-the-server-identity)). The change writes every page of every database again. An interruption loses nothing, but a disk that fails under that load can.
+
+   A backup reads every page, so it also fails at a damaged one, and the key of a database with a damaged page does not change. [See to the page](troubleshooting.md#verify-database-reports-corruption) first.
+
+2. Add a new key as the first line of the key file, and keep the current key below it:
 
    ```sh
    echo "$(cat /proc/sys/kernel/random/uuid) $(head -c 32 /dev/urandom | base64)" \
@@ -491,7 +526,7 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
    sudo mv mnemic-storage-key.txt.new mnemic-storage-key.txt
    ```
 
-2. Start the server again on the new file. A container keeps the secret file it was created with, so recreate it:
+3. Start the server again on the new file. A container keeps the secret file it was created with, so recreate it:
 
    ```sh
    docker compose up --wait \
@@ -500,7 +535,9 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
 
    With a storage key, the server opens every database at its start and rewrites each one whose key is not the first line's under it. A start that rotates takes longer than one that rotates nothing.
 
-3. Check it worked. A database the start could not open keeps the key it had, and the start logs it in a row whose message begins `Database '<name>' did not open at the start`:
+   While a database's key changes, its pages pass through a file beside it, `<database>.mnemic.key-change`. It takes up to 16 MiB, and is deleted when the change ends. When the disk has no room for it, the start changes nothing. The database keeps the key it had, or still needs both keys when a change was interrupted before. Make room, and start the server again.
+
+4. Check it worked. A database the start could not open is not under the new key alone, so keep the old line. The start logs the database in a row whose message begins `Database '<name>' did not open at the start`. A plugin that refuses its settings as a database opens is not logged that way: the server stops with exit code `2` and an `Invalid server configuration:` line instead, and serves nothing until the setting is fixed ([plugin settings](configuration.md#what-the-server-leaves-at-its-defaults)):
 
    ```sh
    docker compose logs mnemic \
@@ -514,7 +551,21 @@ An encrypted database cannot archive its WAL, so a server with `MNEMIC_STORAGE_K
    Every database opened under the new key
    ```
 
-   The old line may then leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken.
+   Once every database has opened under the new key, the old line may leave the file as far as the databases go. Keep it as long as you keep a backup taken before the rotation, because a backup opens only under the key its database had when it was taken. A server plugin that protects files of its own under the old key may need the line longer, and its own documentation says when the line can go.
+
+**If the power fails or the server is killed during the change**, start the server again with the same key file. The start goes on with the change, and no row is lost, however often it is interrupted. The log says so in a row whose message begins `A change of the storage key was interrupted and goes on`.
+
+**Until the change has ended**, a database needs both keys, and its `.key-change` file. Let no earlier release open it before then: it does not know the file, and pages that only the file holds whole are lost. Going back to the old key works the same way: put its line first again, keep the new key below it, and start the server. One key file serves every database, so each database whose change had ended goes back too, `_master` among them.
+
+**Before a third key**, let the change end or go back. A start with another key first leaves such a database as it is, and refuses it with [`ENCRYPTION_KEY_CHANGE_UNFINISHED`](MqlReference/errors.md#encryption_key_change_unfinished). The message names the new key, which ends the change, and the old one, which goes back. Put one of them first, keep the other below it, and start the server. The old key opens the database as before the change, also when a page is damaged. The new key does not: the start then refuses with a message that names the old key. Once the database has opened, the next key can go first.
+
+**If a page of a database is damaged**, the start refuses the change with [`PAGE_AUTHENTICATION`](MqlReference/errors.md#page_authentication), and the message names the key to put first again. The server serves the other databases, unless the page is in its own database, `_master`: then it ends.
+
+1. Put the old key's line first again, keep the new key below it, and start the server. The damaged database opens as it did before the change. Every other database goes back to the old key too, and changes again in step 3.
+
+   The log names the damaged pages in a row whose message begins `The database goes back to its key with`. When that row asks you to keep a key, leave its line in the file until the pages are repaired or freed. A page that failed because of the disk or the memory of the machine can be read with that key alone.
+2. [See to the pages](troubleshooting.md#verify-database-reports-corruption). `RECLAIM ORPHAN PAGES` frees one that nothing uses. No connection can run it in `_master`: stop the server, create an empty file `_master.mnemic.reclaim-orphans` in the data directory, and start the server.
+3. Change the key again, to the same new key or to another one.
 
 A start whose key file lists none of the keys the master database was encrypted under exits with code `2`. It prints `Invalid server configuration: MNEMIC_STORAGE_KEY_FILE lists no key the databases of the data directory '/data' were encrypted under (ENCRYPTION_KEY_MISSING): they need the key '<key id>'. Keep every key a database still needs in the file, the current one first.`
 
@@ -534,6 +585,8 @@ A user database whose key the file does not list does not stop the start. The se
 
 A plaintext backup cannot become a database of an encrypted server, so take the backups an encrypted server restores from that server, and keep each key its backups need in the key file. `RESTORE` refuses a plaintext backup with `The backup is a plaintext database and this database is encrypted, so the backup cannot be restored into it. Restore a backup of an encrypted database.`
 
+A copy of an encrypted data directory can be used beside its original, and a volume can go back to an older snapshot, because every start of the server encrypts with keys of its own. The one exception is a snapshot of a running machine that includes its memory. Resume it once at most: two servers that go on from the same memory encrypt different data with the same keys and counters, and somebody who has both data volumes can learn from that what they hold.
+
 The engine never derives a key from a password.
 
 ### The archive key
@@ -551,6 +604,10 @@ The engine never derives a key from a password.
 
 Install plugins only from trusted sources. Every plugin must declare exact API version `1` and implement the complete current contract. Version validation is not a sandbox or malware check.
 
+A plugin signs a session in without a password only when you list it in `MNEMIC_TRUSTED_SESSION_PLUGINS`, and for `sa`, the user who administers the server, only when `MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS` is also `true`. That setting covers `sa` alone: a user whose grants include `UserAdmin` or another server-wide permission is signed in on the plugin's word as any other user. Such a plugin can act as any user the server holds, so list it only when its documentation asks for it and it authenticates its users at least as well as the server does ([connections and sessions](configuration.md#connections-and-sessions)). The audit trail names the plugin for each sign-in it vouched for.
+
+A listed plugin may also route the sessions clients open on the server to another server. Each client still signs in on the server it reached, and its password is never sent on.
+
 Backups and WAL archives contain user data. Apply the same confidentiality, integrity, retention, and access controls as the live database, and seal them with [the archive key](#the-archive-key). Backup, archive, authentication, and audit records are read only in their version 1 shape ([compatibility](compatibility.md)).
 
 ## Reporting a vulnerability
@@ -566,3 +623,4 @@ Mnemic acknowledges the report, validates its scope and severity, and coordinate
 - [Back up and restore](backup-restore.md)
 - [Client conventions](Clients/conventions.md#certificate-fingerprints)
 - [Users and grants](MqlReference/auth-admin.md)
+- [Secure a cluster](Clustering/security.md) — **Enterprise.** Certificates between the servers.

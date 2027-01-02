@@ -4,9 +4,9 @@ The walk names the line a failing command starts on:
 
 ```bash
 echo "before the failure"
-ls \
-  -l \
-  --color=never \
-  no-such-file
+bash \
+  --noprofile \
+  --norc \
+  -c 'exit 2'
 echo "after the failure"
 ```

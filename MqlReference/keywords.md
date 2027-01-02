@@ -24,7 +24,7 @@ It is the authoritative list for the server's version and the plugins it loads (
 
 Reserved: `FROM`, `WHERE`, `AND`, `OR`, `NOT`, `ORDER`, `BY`, `ASC`, `DESC`, `SKIP`, `LIMIT`, `SELECT`, `JOIN`, `INNER`, `LEFT`, `CROSS`, `OUTER`, `APPLY`, `LATERAL`, `ON`, `AS`, `OF`, `IN`, `IS`, `BETWEEN`, `LIKE`, `ESCAPE`, `EXISTS`, `CONTAINS`, `STARTSWITH`, `MATCH`, `WITH`, `RECURSIVE`, `UNION`, `INTERSECT`, `EXCEPT`, `ALL`, `EXPLAIN`, `NEAREST`, `USING`, `OPTION`
 
-Contextual: `ANY` (a trailing element quantifier, as `ALL`), `TOP`, `APPROXIMATE`, `COSINE`, `L2`, `DOT`, and `SEARCH_LIST` (a `NEAREST` clause), `SERIES` and `EVERY` (a generated [series source](series.md#series) after `FROM` or `JOIN`, and its step), `OMIT` (`OMIT INNER KEY`), `FORMAT`, `TEXT`, and `JSON` (`EXPLAIN (FORMAT …)`), `MAXDOP` and `TIMEOUT` (`OPTION (…)`, [cancellation](cancellation.md#option---per-statement-options))
+Contextual: `ANY` (a trailing element quantifier, as `ALL`), `TOP`, `APPROXIMATE`, `COSINE`, `L2`, `DOT`, and `SEARCH_LIST` (a `NEAREST` clause), `SERIES` and `EVERY` (a generated [series source](series.md#series) after `FROM` or `JOIN`, and its step), `OMIT` (`OMIT INNER KEY`), `FORMAT`, `TEXT`, and `JSON` (`EXPLAIN (FORMAT …)`), `MAXDOP` and `TIMEOUT` (`OPTION (…)`, [cancellation](cancellation.md#option---per-statement-options)), `OUTCOME`, `AGE` and `WAIT` ([`SHOW TRANSACTION OUTCOME`](transactions.md#ask-what-became-of-a-transaction))
 
 - `COSINE_DISTANCE`, `L2_DISTANCE` and `DOT_PRODUCT` are function names, not keywords.
 - `EXCLUDE`, `REPLACE` and `RENAME` are also the modifiers of a wildcard projection after `SELECT *` or `SELECT [alias].*`. They may be written in any order, and the server prints them in that order.
@@ -70,7 +70,7 @@ Contextual: `SKIPUNCHANGEDUPDATES`, `CACHECURRENTVERSION`, `RESTRICT`, `CASCADE`
 - `MOVE` and `FIRST` form [`MOVE FIELD … FIRST`](ddl.md#move-a-field), whose `LAST`, `BEFORE` and `AFTER` keep their reserved roles.
 - `EXISTING` and `DOCUMENTS` end [`ADD SUBTYPE … FOR EXISTING DOCUMENTS`](ddl.md#make-a-collection-polymorphic), whose `FOR` keeps its reserved role.
 
-Contextual while the optional vector-index plugin is loaded: `VAMANA`, `INDEXES`, `METRIC`, `MAX_DEGREE`, `BUILD_LIST`, `ALPHA` and `FILTER_FIELDS`, the words of `CREATE VECTOR INDEX` and `LIST VECTOR INDEXES` ([vector search](vectors.md)).
+Contextual while the optional vector-index plugin is loaded: `VAMANA`, `INDEXES`, `METRIC`, `MAX_DEGREE`, `BUILD_LIST`, `ALPHA`, `FILTER_FIELDS` and `IN_SERVICE`, the words of `CREATE VECTOR INDEX` and `LIST VECTOR INDEXES` ([vector search](vectors.md)).
 
 ## Types
 
@@ -84,14 +84,14 @@ Reserved: `BEGIN`, `COMMIT`, `ROLLBACK`, `ABORT`, `MIGRATION`, `TRANSACTION`, `I
 
 Reserved: `ARCHIVE`, `BACKUP`, `RESTORE`, `VERIFY`, `DEFRAGMENT`, `SHRINK`, `ANALYZE`, `SUBSCRIBE`, `UNSUBSCRIBE`, `PLUGIN`, `CHANNEL`, `DEPENDENCY`, `SHOW`
 
-Contextual: `RECLAIM`, `ORPHAN`, `PAGES`, `INCREMENTAL`, `BUDGET`, `WAL`, `REQUIRE`, `PITR`, `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT`, `REPLAY`, `PLAN`, `RETENTION`, `KEEP`, `BACKUPS`, `TIMELINES`, `SERVER`, `ROTATE`, `CERTIFICATE`, `PLUGINS`, `REOPEN`, `DISPLAY`
+Contextual: `RECLAIM`, `ORPHAN`, `PAGES`, `INCREMENTAL`, `BUDGET`, `WAL`, `REQUIRE`, `PITR`, `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT`, `REPLAY`, `PLAN`, `RETENTION`, `KEEP`, `BACKUPS`, `TIMELINES`, `SERVER`, `ROTATE`, `CERTIFICATE`, `HOLD`, `RELEASE`, `LEVEL`, `PLUGINS`, `REOPEN`, `DISCARD`, `DISPLAY`, `RESET`
 
-- `SHOW`, with `SET`, reads and changes a session parameter: `SET <name> = <value>`, `SHOW <name>` and `SHOW ALL` ([SET and SHOW](maintenance.md#set-and-show)).
+- `SHOW` and `RESET`, with `SET`, read, change and take back a session parameter: `SET <name> = <value>`, `SHOW <name>`, `SHOW ALL`, `RESET <name>` and `RESET ALL` ([SET, SHOW and RESET](maintenance.md#set-show-and-reset)).
 - `RECLAIM`, `ORPHAN` and `PAGES` form [`RECLAIM ORPHAN PAGES`](maintenance.md#reclaim-orphan-pages). `INCREMENTAL` and `BUDGET` bound one pass of [`DEFRAGMENT INCREMENTAL … BUDGET <n>`](maintenance.md#defragment-incremental).
 - `WAL`, `REQUIRE` and `PITR` are words of `ARCHIVE WAL` and `BACKUP … REQUIRE PITR`. `TIMELINE`, `LATEST`, `CSN`, `TIMESTAMP`, `POINT` and `REPLAY` are words of a point-in-time restore and its rehearsal, whose `USING` is reserved ([WAL archiving and point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
 - `PLAN`, `RETENTION`, `KEEP`, `BACKUPS` and `TIMELINES` form [`PLAN WAL ARCHIVE RETENTION` and `APPLY WAL ARCHIVE RETENTION`](maintenance.md#wal-archive-retention), whose `APPLY`, `ARCHIVE` and `IN` keep their reserved roles.
-- `SERVER`, `ROTATE` and `CERTIFICATE` are words of the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, whose `DATABASE`, `FROM` and `VERIFY` keep their reserved roles.
-- `PLUGINS` ends `LIST PLUGINS`, and `REOPEN` begins [`REOPEN DATABASE`](databases.md#reopening-a-database). `DISPLAY` says how the actors of [`SET CREATEDBY`](maintenance.md#createdby-display) read.
+- `SERVER`, `ROTATE` and `CERTIFICATE` are words of the [server identity](maintenance.md#server-identity) statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, whose `DATABASE`, `FROM` and `VERIFY` keep their reserved roles. `HOLD`, `RELEASE` and `LEVEL`, with `FORMAT` and `AT`, are words of [`ALTER SERVER HOLD FORMAT LEVEL`](maintenance.md#alter-server-hold-format-level) and [`ALTER SERVER RELEASE FORMAT LEVEL`](maintenance.md#alter-server-release-format-level).
+- `PLUGINS` ends `LIST PLUGINS`, and `REOPEN` begins [`REOPEN DATABASE`](databases.md#reopening-a-database). `DISCARD` begins [`DISCARD RESTORE` and `DISCARD RESTORE DATABASE`](maintenance.md#discard-restore), whose `RESTORE` and `DATABASE` keep their reserved roles. `DISPLAY` says how the actors of [`SET CREATEDBY`](maintenance.md#createdby-display) read.
 
 ## Engine administration
 
@@ -107,7 +107,7 @@ Reserved: `LAST`, `PER`, `STARTING`, `TIMEZONE`, `MINUTE`, `HOUR`, `DAY`, `WEEK`
 
 Reserved: `ENABLE`, `DISABLE`
 
-Contextual: `USER`, `USERS`, `ROLE`, `ROLES`, `GRANT`, `GRANTS`, `REVOKE`, `AUDIT`, `PASSWORD`, and the permission names `READ`, `WRITE`, `DDL`, `USERADMIN` and `SOFT_VETO_BYPASS`
+Contextual: `USER`, `USERS`, `ROLE`, `ROLES`, `GRANT`, `GRANTS`, `REVOKE`, `AUDIT`, `PASSWORD`, `PERMISSIONS`, and the permission names `READ`, `WRITE`, `DDL`, `USERADMIN`, `SOFT_VETO_BYPASS`, `SERVER_MONITOR` and `SERVER_OPERATOR`
 
 The authentication plugin's statements read them, not the core lexer, and every server loads that plugin ([users and roles](auth-admin.md)).
 
@@ -119,9 +119,9 @@ They begin `COMPLETE @text AT @position` and `VALIDATE @text`, whose `AT` is con
 
 ## Cancellation
 
-Contextual: `STATEMENT`, `TIMEOUT`, `QUERIES`, `QUERY`, `NONE`
+Contextual: `STATEMENT`, `TIMEOUT`, `QUERIES`, `QUERY`, `NONE`, `BUILD`
 
-They are words of `SET STATEMENT TIMEOUT`, `LIST QUERIES` and `CANCEL QUERY` ([timeouts and cancellation](cancellation.md)).
+They are words of `SET STATEMENT TIMEOUT`, `LIST QUERIES`, `CANCEL QUERY` and `CANCEL INDEX BUILD` ([timeouts and cancellation](cancellation.md)).
 
 ## Literals
 

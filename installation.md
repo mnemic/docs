@@ -422,3 +422,4 @@ Studio is the server's administration tool. The server serves it in a browser on
 - [Back up and restore](backup-restore.md)
 - [Upgrade](upgrade.md)
 - [Troubleshooting](troubleshooting.md)
+- [Set up a cluster](Clustering/setup.md) — **Enterprise.** Three servers that hold the same data.

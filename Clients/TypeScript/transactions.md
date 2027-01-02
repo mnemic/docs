@@ -47,7 +47,8 @@ A transaction reads at `SNAPSHOT`, the default: every read sees one snapshot pin
 
 - A statement the client refused before sending it, such as one with a `bigint` outside the INT64 range, reached no session. It is the function's own failure when the function throws it, and it stops no commit when the function catches it.
 - The client sends `ROLLBACK` only while the session still holds the transaction, as the server's last answer reports it. A refused `COMMIT` has already ended the transaction, and a connection that ended has rolled it back.
-- When a `ROLLBACK` that was written fails, the client closes the connection, whose end rolls the transaction back. It throws a `MnemicRollbackFailedError`, an `AggregateError` whose `errors` hold the failure first and the rollback's after it, also as its `failure` and its `rollback`. Its `cause` is the failure.
+- A `ROLLBACK` lost with its connection is no failure of its own, since the end of a session rolls its transaction back.
+- When the server answers a `ROLLBACK` with an error, the client closes the connection, whose end rolls the transaction back. It throws a `MnemicRollbackFailedError`, an `AggregateError` whose `errors` hold the failure first and the rollback's after it, also as its `failure` and its `rollback`. Its `cause` is the failure.
 - A `MnemicRollbackFailedError` answers as the failure would: its `errorClass` and `code` are the failure's, `null` when the server reported none, and `isRetryableError` judges it by the failure.
 
 ## When transactions collide
@@ -59,12 +60,12 @@ Two transactions that write the same data at once cannot both commit: the second
 | A `MnemicError` of class `Conflict`, `Transient` or `ResourcePressure` | Waits a short random time and runs the function again, up to `maxAttempts` attempts in all. |
 | A `MnemicError` of any other class, such as [`TX_ABORTED`](../../MqlReference/errors.md#tx_aborted), whose class is `User` | Throws it at once. |
 | The end of the connection before the `COMMIT` was written: a `MnemicConnectionError`, or the [`SESSION_TERMINATED`](../../MqlReference/errors.md#session_terminated) error | Runs the function again on a new connection, since a session that ends rolls its transaction back. |
-| A `MnemicConnectionError` whose `outcome` is `unknown`, after the `COMMIT` was written | Throws it, since the transaction may have committed. |
+| A `MnemicConnectionError` whose `outcome` is `unknown`, after the `COMMIT` was written | Throws it, since the transaction may have committed. A client of [several servers](several-servers.md#when-the-outcome-is-unknown) asks first what became of it. |
 | The function's own error of no retryable class, such as a `TypeError` or its signal's `AbortError` | Throws it at once. |
 | A `MnemicRollbackFailedError` | Throws it at once. |
 | [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/errors.md#engine-faults), an engine fault, from any statement of the attempt | Throws it at once, since the database then refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)). |
 
-The function may therefore run more than once. So read what it decides on inside the transaction, and leave effects outside the database, such as sending an email, until it returned:
+The function may therefore run more than once. So read what it decides on inside the transaction. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. Leave such writes, and effects outside the database such as sending an email, until it returned:
 
 ```ts
 import { createClient, mql } from '@mnemic/client';
@@ -107,7 +108,9 @@ Reserved one mouse.
 
 - The first wait is a random time from zero up to `initialDelay` milliseconds, 20 by default. The ceiling doubles with each attempt, to at most `maxDelay`, 1,000 by default. After `maxAttempts` attempts, 5 by default, the client throws the last failure. `retry: false` runs the function once.
 - `isolation` is `snapshot`, `SNAPSHOT`, the default, which `BEGIN TRANSACTION` gives when no isolation is named ([what a server transaction gets](../../MqlReference/transactions.md#what-a-server-transaction-gets)), or `serializable`. A serializable transaction's `COMMIT` can also fail with a `Conflict` that a retry cures ([isolation levels](../../MqlReference/transactions.md#isolation-levels)).
+- A client of several servers counts only the attempts that ended in a `Conflict` or a `ResourcePressure`. While the servers change it runs the function again for up to `selectTimeoutMs`, however often that is ([what runs again](several-servers.md#when-the-outcome-is-unknown)).
 - `isRetryableError` tells whether a failure is of a class the client retries: `Transient`, `Conflict` or `ResourcePressure`.
+- The function may end the transaction itself, with a `COMMIT` or `ROLLBACK` statement. The client then sends no `COMMIT` of its own and never runs the function again, whatever fails after it, and the promise settles as the function's did.
 - When the function threw an error, that error is what the client throws once it stops.
 - On a client, the transaction runs on one leased connection, which it keeps between attempts until the connection ends.
 - On a connection or a lease, the transaction runs on that connection, and every statement sent on it meanwhile belongs to the transaction. Neither has another connection, so each throws a failure that would need one. A lease's transaction ends when the lease is released ([the pool](pooling.md#leasing-a-connection)).
@@ -164,7 +167,23 @@ It prints:
 Statement 1 failed, so nothing committed.
 ```
 
-The first statement that fails stops the batch: the client cancels the statements still unanswered, rolls the transaction back and throws `MnemicBatchError`. Its `index` names the failing statement, `-1` for `BEGIN TRANSACTION` and the number of statements for `COMMIT`. Its `results` hold the answers before it, and its `cause` is the failure. A batch does not run again on its own.
+The first statement that fails stops the batch: the client cancels the statements still unanswered, rolls the transaction back and throws `MnemicBatchError`. Its `index` names the failing statement, `-1` for `BEGIN TRANSACTION` and the number of statements for `COMMIT`. Its `results` hold the answers before it, and its `cause` is the failure.
+
+A `COMMIT`, a `ROLLBACK` or a `BEGIN TRANSACTION` among your statements is sent only once every statement before it succeeded, and nothing behind it before it succeeded too. When your statements ended the transaction themselves, `batch` sends no `COMMIT` of its own. Once a `COMMIT` of yours succeeded, its work stays saved. Whatever stops the batch later throws a `MnemicBatchError` with the answers up to there, also an aborted `signal`, whose reason is then the `cause`. So do not run the whole batch again ([the rule](../conventions.md#batches-that-end-their-transaction-themselves)).
+
+A batch does not run again on its own, except on a client of [several servers](several-servers.md#when-the-outcome-is-unknown), which sends one again that certainly had no effect. A batch whose statements may commit by themselves is sent again only when nothing of it was written. That is each batch with a statement that begins with another word than `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`, such as a `COMMIT` or a `GRANT` ([why](../server-groups.md#what-is-sent-again)). What such a statement committed stays committed, also when the batch throws `MnemicBatchError`.
+
+## Unknown commit outcomes
+
+A `MnemicTransactionOutcomeUnknownError` says that a commit may have committed: running the work again may apply it twice. It is a `MnemicError` with the class and the code the server answered, so code that decides by the code goes on doing so. Its `txId` names the transaction. The client throws it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with the `reportCommitOutcome` option. A batch throws it in place of its `MnemicBatchError`, which says that nothing committed. `transaction` never runs its work again after one, and `isRetryableError` says no.
+
+A `COMMIT` written whose answer never came, as when the connection ended, throws a `MnemicConnectionError` whose `outcome` is `unknown`. Give `connect` or `createClient` the option `reportUnknownCommitOutcomes: true`, and it throws a `MnemicTransactionOutcomeUnknownError` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `cause` the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+A batch throws that failure too, never a `MnemicBatchError`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice. When the statements end the batch's transaction themselves and begin another, `txId` names the one the last `COMMIT` was sent into. What the server says of it speaks of that transaction alone: when it did not commit, what an earlier `COMMIT` of yours saved is saved all the same. A `COMMIT` among the statements whose answer never came names none, so it throws the `MnemicConnectionError` with the option too ([batches](../conventions.md#batches)).
+
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before the last of its answer is reported by the transaction it named, also when you had read some of its rows. One sent beside another request is reported by the connection's failure. A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+
+On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
 ## Distributed transactions
 

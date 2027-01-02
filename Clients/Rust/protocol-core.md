@@ -20,7 +20,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
 
-use mnemic::protocol::{Connection, Decimal, Event, ExecuteMql, Param, Parameter, Value};
+use mnemic::protocol::{Connect, Connection, Decimal, Event, ExecuteMql, Param, Parameter, Value};
 use mnemic::{CertificateFingerprint, Config};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -148,7 +148,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let (user, password) = (config.user().unwrap_or(""), config.password().unwrap_or(""));
-    session.connect(config.database(), user, password)?;
+    session.connect(&Connect {
+        parameters: config.session_parameters().to_vec(),
+        ..Connect::new(config.database(), user, password)
+    })?;
     'connecting: loop {
         for event in next(&mut session)? {
             match event {
@@ -201,6 +204,7 @@ A program with a transport of its own, a proxy or a test harness drives the core
 - It calls `connect`, `execute`, `cancel`, `reset` and `ping`, and writes what `take_outgoing` hands out.
 - It feeds what it reads to `receive`, the end of the stream to `receive_end` and a failure of its transport to `connection_lost`.
 - It acts on what `take_events` reports, each `Event` a frame the server sent or the end of a request or of the connection.
+- It connects with a `Connect`, which asks for every feature the core reads. The core sends one again without what its server does not know, and reports that as `Event::ConnectRepeated`, whose `repeated_as` names the request whose answer is then the connect's.
 - It keeps the connection inside the server's idle limit with `ping` ([heartbeat](../../Protocol/connection.md#heartbeat)).
 
 The `Fingerprinted` verifier checks the fingerprint alone. `mnemic::Connection` also checks that the current time lies within the certificate's validity period ([a server's own certificate](connecting.md#a-servers-own-certificate)).

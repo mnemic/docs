@@ -368,7 +368,7 @@ A subscription you end ends without an error: `Next` returns `io.EOF`, the loop 
 The subscription also ends on its own, and `Next` and `All` then return the end once the notifications that arrived before it are read:
 
 - The server ends it when a drop commits that removes its collection, or a relation its condition reads: a `*mnemic.Error` of class `User`, code [`COLLECTION_NOT_FOUND`](../../MqlReference/errors.md#collection_not_found).
-- A connection that fails ends its subscriptions with its failure, such as a `*mnemic.ConnectionError`. So does a session the server ends, with its [`SESSION_TERMINATED`](../../MqlReference/errors.md#session_terminated) error.
+- A connection that fails ends its subscriptions with its failure, such as a `*mnemic.ConnectionError`. So does a session the server ends, with its [`SESSION_TERMINATED`](../../MqlReference/errors.md#session_terminated) or [`SESSION_ENDED`](../../MqlReference/errors.md#session_ended) error.
 - The client does not subscribe again on its own. A program that connects again subscribes again, and reads what it may have missed.
 
 `Done()` is closed once the subscription ended, and `Err()` is then what ended it, `nil` when your program did. Closing a subscription that already ended sends nothing.

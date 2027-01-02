@@ -131,6 +131,14 @@ A request arrived on a connection that has not signed in. A client signs in when
 
 To fix it, sign in before the first statement. Not retryable. SQLSTATE class `28`.
 
+### `AUTH_PORTABLE_STATE_INVALID`
+
+Message, for example: `The authorization state the change leaves is invalid: Role 'auditors' holds the reserved identity of the built-in role 'Owner'.`
+
+A server plugin applied or installed a change of the server's users, roles, grants or custom-role permissions on the master database, and the change would leave them invalid: a check the server's start runs fails, the root user is missing or its record does not match its password, or the change alters or removes a built-in role. A change for another database, which holds none of them, is refused with this code too. The server refused the change, and nothing of it was applied ([roles and permissions](auth-admin.md#roles-and-permissions)).
+
+To fix it, correct the users, roles and grants the change carries, then apply it again. Not retryable unchanged. No SQLSTATE analogue.
+
 ### `BACKUP_DIRECTORY_NOT_FOUND`
 
 Message: `The backup directory '/backups/missing' does not exist. A backup never creates its directory: create it, mount its volume, or name a directory that exists.`
@@ -162,6 +170,7 @@ A backup and its manifest are not a complete, consistent pair. `RESTORE … VERI
 - A server with an archive key refuses a backup written without one ([the archive key](../security.md#the-archive-key)).
 - A point-in-time base backup lacks its archive anchor, its database identity or its protection record.
 - An identity backup carries a server-identity mark of a version this server does not write.
+- The file is not a whole, undamaged database image.
 
 Nothing is staged. To fix it, restore another copy of the backup, with its own manifest ([RESTORE … VERIFY](maintenance.md#restore--verify)). Not retryable. No SQLSTATE analogue.
 
@@ -420,6 +429,17 @@ A storage key has the nil UUID, `00000000-0000-0000-0000-000000000000`, as its i
 
 To fix it, give the key a stable, non-empty id. Not retryable. No SQLSTATE analogue.
 
+### `ENCRYPTION_KEY_CHANGE_UNFINISHED`
+
+Message: `A change of the storage key has not ended, so the key cannot change to another one yet. Nothing was written. Put the key '<id>' first in the key file to end the change, or '<id>' to go back, and keep the other keys below it. Once the database has opened, its key can change again.`
+
+A change of the storage key was interrupted, or refused at a damaged page, and the key file now has a third key first. The database's pages are under the old key and the one the change goes to, so one of those two goes first. The database stays closed, and nothing in it changed:
+
+- When it is the server's own database, the server exits with code `2`. Its line begins `Invalid server configuration: the first key of MNEMIC_STORAGE_KEY_FILE does not fit`.
+- When it is a user database, the server serves the others. Every connect to that one fails with this code.
+
+To fix it, put one of the two keys the message names first in the key file, keep the other below it, and start the server again. The key to go back to opens the database as before the change, also when a page is damaged. The key that ends the change does not: the start then answers [`PAGE_AUTHENTICATION`](#page_authentication), and the message names the key to go back to. Once the database has opened, any key can go first ([rotate the storage key](../security.md#rotate-the-storage-key)). Not retryable until the key file has changed. SQLSTATE `55000`.
+
 ### `ENCRYPTION_KEY_ID_MISMATCH`
 
 Message: `The key provider returned identifier '<id>' while resolving '<id>'.`
@@ -456,13 +476,25 @@ A storage key is not exactly 32 bytes, the size AES-256 takes. The database stay
 
 To fix it, provide a key of 32 random bytes. The server's key file holds each key as the base64 of 32 bytes ([key files](../configuration.md#key-files)). Not retryable. SQLSTATE `22023`.
 
+### `ENCRYPTION_KEY_ZERO`
+
+Message: `The key provider answered the encryption key '<id>' with 32 zero bytes, which protect nothing, as a key provider answers once it was disposed. No file of a server plugin is sealed, opened or checked under it.`
+
+A server plugin sealed, opened or checked a file of its own under a storage key whose 32 bytes are all zero. Anyone can derive the same keys from such a key, so the server protects no plugin file with it. A key provider answers so once it was disposed and wiped its keys, such as when a program that hosts the server disposes the server's engine settings before the server stops. The server's databases are not affected.
+
+To fix it, keep the key provider until the server has stopped. If the key file holds a key of zero bytes, put a new key of 32 random bytes first and keep the old one below it ([rotate the storage key](../security.md#rotate-the-storage-key)). Not retryable. SQLSTATE `22023`.
+
 ### `ENGINE_READ_ONLY`
 
-Message: `INSERT: Engine is read-only — <reason>`
+Messages include `INSERT: Engine is read-only — <reason>`, `INSERT: Engine is fenced — <reason>`, `COMMIT: Engine is fenced — <reason>` and `Restoring a backup over this database: Engine is fenced — <reason>`. After a fenced rollback, a `COMMIT` answers `COMMIT refused — the transaction was rolled back when its engine was fenced — <reason>; nothing was committed.` and a `COMMIT MIGRATION` answers `COMMIT MIGRATION refused — the migration was rolled back when its engine was fenced — <reason>; nothing was committed.`
 
-The database's role is `ReadOnly`, which a plugin set, and the statement writes. Reads, `COMMIT` and `ROLLBACK` still run. The message names the statement's kind and the role's reason.
+The database's role is `ReadOnly` or `Fenced`, which a plugin set, and the statement writes. Reads and `ROLLBACK` still run, and under `ReadOnly` so does `COMMIT`, so changes staged earlier can settle. Under `Fenced` the upkeep of the database's own files, statistics, archive and settings runs too, such as `DEFRAGMENT`, `ANALYZE` and `ARCHIVE WAL` ([fenced databases](health.md#read-only-draining-and-fenced-databases)).
 
-To fix it, send the write to a writable database, or wait for the role to change ([read-only and draining databases](health.md#read-only-and-draining-databases)). Not retryable against this database. SQLSTATE `25006`.
+Under `Fenced`, a commit that would keep changes to your collections' rows or to the schema fails too, even when the changes were made before the role changed: that of a `COMMIT`, of a `COMMIT MIGRATION`, or of a write outside a transaction admitted before the change. Nothing of the changes is kept, and the failure ends the transaction or migration. A commit already under way when the role changes is not refused. A `RESTORE DATABASE` of a fenced database that is open fails as well, before it stages anything, unless a plugin takes part in each of its commits: then it fails under every role, with [`STRUCTURAL_CHANGE_REQUIRES_STATEMENT`](#structural_change_requires_statement). The message names the statement's kind, `COMMIT` for a refused commit, the role and its reason. A plugin can give a role's refusals a class and code of its own instead, with the same message.
+
+On a server, a transaction or migration that holds changes when its database becomes fenced is rolled back by the server, and its `COMMIT` or `COMMIT MIGRATION` then fails with the `… was rolled back when its engine was fenced` message: nothing of it was kept. The session's other statements meanwhile failed with [`TX_ABORTED`](#tx_aborted), or with the `COMMIT`'s class and code for a client that asks for them ([a transaction the session lost](connecting.md#a-transaction-the-session-lost)).
+
+To fix it, send the write to a writable database, or wait for the role to change ([read-only, draining and fenced databases](health.md#read-only-draining-and-fenced-databases)). Not retryable against this database. SQLSTATE `25006`.
 
 ### `FEATURE_NOT_SUPPORTED`
 
@@ -501,6 +533,44 @@ DELETE FROM [Shop].[Customers] WHERE [Id] = 3;
 
 To fix it, insert the referenced document first, or remove the documents that reference it first ([references](ddl.md#references)). Not retryable. SQLSTATE `23503`.
 
+### `FORMAT_LEVEL_NOT_RAISED`
+
+Message, for example: `Registering a commit participant needs format level 2, above the write format ceiling at level 1, which the operator holds. Raise the ceiling to level 2 first.`
+
+What was asked would write a format of a level above the [write format ceiling](../operations.md#the-write-format-ceiling), which a release the ceiling is held for cannot read ([format levels](../compatibility.md#format-levels)). Nothing was written.
+
+- Opening a database whose file is above the ceiling is refused before the open changes it. The message names the file.
+- Restoring a backup or a plugin's snapshot whose database is above the ceiling is refused once its copy is read, before the restore is staged. So is a point-in-time restore or rehearsal whose replay would raise it there, once the replay reaches it. The copy is removed. Installing a snapshot from another host is refused before anything is copied.
+- Restoring the server identity from a backup taken at a level above the ceiling, whose user and role records are in that level's form, is refused before the restore is staged.
+- What a plugin does that needs a higher level is refused before it writes: registering a commit participant, which fails the database's open unless the plugin opens it without one, applying a change from another database at an origin position, writing or installing a portable state cut, and recording that the data directory requires the plugin.
+- A `CREATE ROLE` or `ALTER ROLE` after which a role carries `ServerMonitor` or `ServerOperator` is refused before it writes ([roles and permissions](auth-admin.md#roles-and-permissions)).
+- [`DISCARD RESTORE`](maintenance.md#discard-restore), `DISCARD RESTORE DATABASE` and a plugin's withdrawal of a staged restore are refused before they write the record of the withdrawal, which an earlier release would ignore and so install what was withdrawn. The staged restore stays as it was.
+
+The message names what needed the level, the level, the ceiling and what holds it: the operator, the plugins that claim a hold, or an embedded engine's options.
+
+To fix it, raise the ceiling to the level the message names once no earlier release needs to read the data directory, with [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level) or [`ALTER SERVER RELEASE FORMAT LEVEL`](maintenance.md#alter-server-release-format-level), or do without what needed it. Not retryable until the ceiling is raised. SQLSTATE `55000`.
+
+### `FORMAT_LEVEL_OUT_OF_RANGE`
+
+Message, for example: `The write format ceiling is at level 2 and never drops, so it cannot be held at level 1. Hold it at level 2 or above.`
+
+A refused start writes, for example, `Invalid server configuration: MNEMIC_INITIAL_FORMAT_LEVEL is 3, a level this build does not write: it writes levels 1 to 2. Set a level from 1 to 2, or unset it.`
+
+A hold on the [write format ceiling](../operations.md#the-write-format-ceiling) names a level the ceiling cannot take: below the ceiling, which never drops, or outside the levels the build writes.
+
+- [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level), and a plugin's hold while the server runs, are refused and change nothing.
+- At a start, three things refuse the start before any database opens, with exit code `2`: `MNEMIC_INITIAL_FORMAT_LEVEL` outside those levels for a data directory without a record, a loaded plugin's hold outside them, and a plugin that fails as the server asks for its hold. The message names the variable or the plugin.
+
+To fix it, hold the ceiling at a level the message offers, set `MNEMIC_INITIAL_FORMAT_LEVEL` to one, or fix or remove the plugin the message names. Not retryable. SQLSTATE `22023`.
+
+### `FORMAT_LEVEL_UNSUPPORTED`
+
+Message, for example: `Invalid server configuration: The data directory /data records its write format ceiling at level 3, which a later release wrote: this build writes levels 1 to 2. Run a later release on it, or restore a backup this release reads.`
+
+The data directory records a [write format ceiling](../operations.md#the-write-format-ceiling) this build does not write: above its newest level, below its oldest writable level, or in a record of a later version. The server, `--capture-wal-tail` and `--restore-server` refuse to start before they open any database, with exit code `2`. For a level below the oldest writable one, the message names a release that writes it.
+
+To fix it, run the release the message names on the data directory, or restore a backup this release reads. Not retryable. SQLSTATE `0A000`.
+
 ### `GROUPING_ERROR`
 
 Message, for example: `SELECT field 'Quantity' is neither a GROUP BY key nor an aggregate output.`
@@ -514,11 +584,36 @@ FROM [Shop].[Lines] GROUP BY [Sku] SELECT [Sku], [Quantity];
 
 To fix it, add the field to `GROUP BY`, or aggregate it, as `SUM([Quantity])` ([GROUP BY](aggregation.md#group-by)). Not retryable. SQLSTATE `42803`.
 
+### `INDEX_BUILD_IN_PROGRESS`
+
+Message, for example: `A staged build of index 'secondary_Name' (build 6f1c…) is in progress on collection '[App].[Items]', which holds the collection's definition until the build ends. Run the statement again once it has ended, or end the build with CANCEL INDEX BUILD '6f1c…'.`
+
+A plugin runs an online index build of the collection in steps, and the build is between its first commit and the commit that makes the index take effect or drops it ([staged builds](indexes.md#staged-builds)). Until then the collection's definition cannot change: a schema change, another index's build or change, `DROP INDEX` and `DROP COLLECTION` fail at once, before they hold up a read or a write. The statement changed nothing, and in a migration it ends the migration. Renaming the collection is allowed.
+
+A build of a plugin's own index keeps only the collection itself. While a statement builds such an index in one piece, another statement for the same index fails with this error, and its message begins `A statement is building index`. While it runs in steps, `DROP COLLECTION`, a refresh or change that would replace the materialized view it reads, and a statement that defines the same index in another way fail with this error, and other changes of the definition go on. `COMMIT MIGRATION` fails with it too when such a build began after the statement of the migration that drops or replaces the collection. The migration is rolled back: run it again once the build has ended.
+
+To fix it, run the statement again once the build has ended, or end the build first with [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build). Not retryable while the build runs. SQLSTATE `55006`.
+
+A message that begins `The record of a staged build of index` names a build the database could not continue when it opened, which never ends on its own. Clear its [`Defective`](system-collections.md#mnemicindexbuildstates) record with the `CANCEL INDEX BUILD` the message gives, then run the statement again.
+
+### `INDEX_BUILD_NOT_FOUND`
+
+Message: `No online index build in progress has id '6f1c…'. It may have ended already; [Mnemic].[IndexBuilds] and [Mnemic].[StagedIndexBuilds] list the builds in progress.`
+
+`CANCEL INDEX BUILD` names an id that no online index build in progress has. The build may have ended already, by taking effect or not.
+
+```sql
+-- fails with INDEX_BUILD_NOT_FOUND
+CANCEL INDEX BUILD '00000000-0000-0000-0000-000000000000';
+```
+
+To fix it, take the id from `[Mnemic].[IndexBuilds]` or `[Mnemic].[StagedIndexBuilds]` ([system collections](system-collections.md)). Not retryable. SQLSTATE `42704`.
+
 ### `INSUFFICIENT_PRIVILEGE`
 
 Message, for example: `Permission denied.`
 
-The user lacks the permission a statement or a connect needs, such as a write without `Write`, a schema change without `Ddl`, a statement that only `sa` may run, or a connect to a missing database without the right to create it. A `JOIN TRANSACTION` of another user's transaction fails with it too, as does a `CANCEL QUERY` of another user's statement without `UserAdmin`.
+The user lacks the permission a statement or a connect needs, such as a write without `Write`, a schema change without `Ddl`, a statement that only `sa` may run, or a connect to a missing database without the right to create it. A `JOIN TRANSACTION` of another user's transaction fails with it too, as does a `CANCEL QUERY` of another user's statement without `UserAdmin`. A session a server plugin signs in for a user who administers the server fails with it at its connect, unless the server allows that ([`MNEMIC_TRUSTED_SESSION_ALLOW_ADMINISTRATORS`](../configuration.md#connections-and-sessions)).
 
 To fix it, run it as a user whose roles give the permission, or have an administrator grant one ([roles and permissions](auth-admin.md#roles-and-permissions)). Not retryable without the grant. SQLSTATE `42501`.
 
@@ -535,6 +630,14 @@ CREATE COLLECTION [Shop].[Notes] WITH SCHEMA ([Id] FLOAT64 PRIMARY KEY);
 ```
 
 To fix it, change the definition as the message says ([schema definition](ddl.md)). Not retryable. SQLSTATE `42P16` or `42P17`.
+
+### `INVALID_GRANT_OPERATION`
+
+Message, for example: `Role 'Monitoring' carries a server permission, which only a server-wide grant gives: grant it without ON DATABASE.`
+
+A grant or a role change would give a permission over the whole server through a grant on one database: a `GRANT … ON DATABASE` of a role that carries `ServerMonitor` or `ServerOperator`, or an `ALTER ROLE` that gives one of them to a role with a grant on a database ([roles and permissions](auth-admin.md#roles-and-permissions)). Nothing was changed.
+
+To fix it, grant the role without `ON DATABASE`, or revoke the role's grants on databases before you give it the permission. Not retryable unchanged. SQLSTATE `0LP01`.
 
 ### `INVALID_STATEMENT`
 
@@ -553,7 +656,7 @@ To fix it, write the statement as the message says. Not retryable. SQLSTATE clas
 
 Messages include `No transaction in progress.`, `A transaction is already in progress. COMMIT or ROLLBACK before starting a new one.` and `CREATE COLLECTION requires a migration context. Use BEGIN MIGRATION / COMMIT MIGRATION.`
 
-A transaction or migration statement does not fit the session's state: `COMMIT` or `ROLLBACK` without a transaction, a `BEGIN` inside one, a schema change outside a migration, maintenance inside a transaction or migration, or `COMMIT MIGRATION` without one. A joined transaction's statement after its creator ended it names the creator's outcome.
+A transaction or migration statement does not fit the session's state: `COMMIT` or `ROLLBACK` without a transaction, a `BEGIN` inside one, a schema change outside a migration, maintenance inside a transaction or migration, an online index change inside a transaction that has written the collection, or `COMMIT MIGRATION` without one. A joined transaction's statement after its creator ended it names the creator's outcome. A request that names the transaction of its statement is refused inside a transaction or migration, and when an active transaction holds the id ([named transactions](../Protocol/requests.md#named-transactions)).
 
 ```sql
 -- fails with INVALID_TRANSACTION_STATE
@@ -573,7 +676,8 @@ A value cannot be held by its type, or lies outside what its clause accepts. Com
 - a count or a bound out of range, such as `LIMIT 0`, a negative `SKIP`, a statement timeout past 49.7 days or a `VECTOR` of another size than its field's;
 - a destination or a backup the statement cannot use: a `BACKUP` destination, or a backup `RESTORE` or a retention plan's `KEEP BACKUPS` names, that is a directory rather than a file, and a `BACKUP` destination among the database's own files ([BACKUP](maintenance.md#backup));
 - a restore of the other kind of backup, such as `RESTORE` of an identity backup or `RESTORE SERVER` of a database's ([RESTORE SERVER](maintenance.md#restore-server--verify));
-- a WAL archive URI that embeds credentials, such as a password or a token in its query, which an archive provider takes from its own configuration instead.
+- a WAL archive URI that embeds credentials, such as a password or a token in its query, which an archive provider takes from its own configuration instead;
+- a session parameter value the parameter does not take, given by `SET` or, for a required parameter, at connect ([ConnectWithSessionParameters](../Protocol/connection.md#connectwithsessionparameters)).
 
 ```sql
 -- fails with INVALID_VALUE
@@ -600,7 +704,7 @@ A statement within the bounds whose nesting exhausts the execution stack fails w
 
 The message names the field of the request that breaks its layout.
 
-A request's body breaks the layout the [protocol](../Protocol/framing.md#malformed-frames) defines, such as a field cut short, bytes after the last field or text that is not UTF-8. The request runs nothing, and the connection keeps serving.
+A request's body breaks the layout the [protocol](../Protocol/framing.md#malformed-frames) defines, such as a field cut short, bytes after the last field or text that is not UTF-8. The request runs nothing, and the connection keeps serving. A `ConnectWithSessionParameters` whose parameter list breaks its layout, such as a flag no release defines, a name given twice or a name with a character other than an ASCII letter, a digit, `_` and `.`, names the parameter's field, for example `ConnectWithSessionParameters.parameters[0].flags`, and never the name.
 
 To fix it, correct the client that sent it. Not retryable. SQLSTATE `08P01`.
 
@@ -621,7 +725,7 @@ To fix it, write the view's source collection ([materialized views](materialized
 
 Message: `No database is selected: this connection reaches the server, not a database. Name a database at the end of the connection URL, such as tcps://localhost:5150/shop, or bind the shell to one with \c <database>.`
 
-A statement that needs a database arrives on a server-level connection, which no database is bound to ([server-level connections](connecting.md#server-level-connections)).
+A statement that needs a database arrives on a server-level connection, which no database is bound to ([server-level connections](connecting.md#server-level-connections)). `SET`, `SHOW` and `RESET` of a session parameter run there, on the server's own database's settings. `SET STATEMENT TIMEOUT` fails with this code.
 
 To fix it, connect to a database, with its name in the connection URL. Not retryable. SQLSTATE `3D000`.
 
@@ -663,6 +767,11 @@ The statement is valid, and what it targets is not in the state it requires:
 - `CREATE VECTOR INDEX` runs after the vector plugin's change capture overflowed, which a reopen clears.
 - Archive work runs on a database opened without a WAL archive: `ARCHIVE WAL`, `CREATE RESTORE POINT`, `BACKUP … REQUIRE PITR`, a point-in-time `RESTORE`, or a retention plan.
 - A point-in-time restore names a backup whose `IsPointInTimeRecoveryCapable` was `FALSE`, one below the floor an applied retention plan set, or a target the archive does not cover. `APPLY WAL ARCHIVE RETENTION` names a plan with blockers ([point-in-time recovery](maintenance.md#wal-archiving-and-point-in-time-recovery)).
+- A server plugin replays a captured row onto a temporal version whose window differs from the one it was captured from, or whose preceding version starts at another instant. Nothing of the row is written.
+- [`ALTER SERVER HOLD FORMAT LEVEL AT <level>`](maintenance.md#alter-server-hold-format-level) names a level above the write format ceiling while a loaded plugin holds it. The message names the plugin, and nothing changes.
+- `SET` or `RESET` names a plugin's setting that the plugin takes only when the connection opens ([plugin parameters](maintenance.md#plugin-parameters)).
+- `DISCARD RESTORE` or `DISCARD RESTORE DATABASE` would withdraw a restore whose open already removed the database's WAL ([DISCARD RESTORE](maintenance.md#discard-restore)). The message is `An open began installing the restore claimed for '/data/shop.mnemic' and retired the recovery log of the file it replaces, so the restore can no longer be withdrawn. Open the database to finish the install, then stage again what it should hold.`
+- A restore no open claimed would be withdrawn from a database that needs a WAL that is gone. The message is `The log '/data/shop.mnemic' needs is gone, so only the restore staged for it opens it. Open the database to install the restore, or stage another restore over it.`
 
 ```sql
 -- fails with OBJECT_NOT_IN_PREREQUISITE_STATE
@@ -699,6 +808,18 @@ FROM [Shop].[Products] WHERE [Stock] > 3000000000;
 ```
 
 To fix it, compare with a number in the field's range, or store the value in a wider integer type ([comparison value notes](queries.md#comparison-value-notes)). Not retryable. SQLSTATE `22003`.
+
+### `READ_PAST_DAMAGE_ACTIVE`
+
+Messages include:
+
+- `<statement> cannot run while the session reads past damage. Run RESET read_past_damage first.`
+- `<collection> cannot be read in a transaction while the session reads past damage. Run RESET read_past_damage first.`, or `in a migration`.
+- `<collection> cannot be read with LAST PER, and with IN BETWEEN for every version, while the session reads past damage. Run RESET read_past_damage first.`
+
+The connection has [`read_past_damage`](maintenance.md#set-show-and-reset) `'ON'`, and with it only reads. A statement that writes could store rows that are older than they should be or were deleted. A query in a transaction or a migration would pass over what the session itself has written there.
+
+To fix it, run `RESET read_past_damage`, and then the statement again. To [save the rows of a damaged collection](../troubleshooting.md#save-the-rows-of-a-damaged-collection), query it outside a transaction. Not retryable. No SQLSTATE analogue.
 
 ### `RESERVED_NAME`
 
@@ -752,6 +873,48 @@ BEGIN MIGRATION 0;
 
 To fix it, read the level, `FROM [Mnemic].[Migrations]` lists it, and decide which migration still applies ([BEGIN MIGRATION](migrations.md#begin-migration)). Not retryable unchanged. SQLSTATE `55000`.
 
+### `STRUCTURAL_CHANGE_REQUIRES_STATEMENT`
+
+Messages include:
+
+- `Creating the collection '[Shop].[Orders]' cannot happen outside an MQL statement while a plugin takes part in this database's commits: make the change with an MQL statement, and open an existing collection only with options that match its definition.`
+- For a restore, which no statement can carry either, `Restoring a backup over this database cannot happen while a plugin takes part in this database's commits: it would replace the database underneath that plugin; restore while no plugin takes part in its commits, or check the backup without replacing the database, as VERIFY RESTORE does.`
+- For a withdrawal of a staged restore, `Withdrawing the restore staged for this database cannot happen while a plugin takes part in this database's commits: the plugin that staged it withdraws it.`
+
+A server plugin takes part in each commit of the database, and an application that embeds the engine, or a plugin, changed the database's structure through an engine API instead of an MQL statement. Only a statement's text can be handed to the plugin, so these calls are refused: creating a collection, opening an existing one with options that differ from its definition, altering, renaming or dropping a collection, and defining or dropping an index. So are registering or dropping an enum or named type, renaming a namespace, setting the created-by policy, and restoring a backup over the database through the engine's restore calls, as a [`RESTORE DATABASE`](maintenance.md#restore-database--verify) of the database while it is open does. The call is refused before its change takes effect, or the commit that carries the change is refused before it takes part, so nothing of it remains. Collections in the `[Mnemic]` and `[Mnemic.*]` system namespaces are never refused, verifying or rehearsing a point-in-time restore, which leaves the database unchanged, stays allowed, and so does a plugin's snapshot install, which only stages an image that the next open of the database installs.
+
+To fix it, make the change with an MQL statement, such as [`CREATE COLLECTION`](ddl.md#create-collection) or [`ALTER COLLECTION`](ddl.md#alter-collection), open an existing collection only with options that match its definition, or restore while no plugin takes part in the database's commits. Not retryable unchanged. SQLSTATE `0A000`.
+
+### `STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`
+
+Messages include:
+
+- `RESTORE cannot run while a plugin takes part in this database's commits: it would replace the database underneath that plugin; restore while no plugin takes part in its commits, or check the backup with VERIFY RESTORE.`
+- `DISCARD RESTORE cannot run while a plugin takes part in this database's commits: it would withdraw a restore that a plugin taking part in commits staged; that plugin withdraws it.`
+- For a plugin's statement, `<statement> cannot run while a plugin takes part in this database's commits: it is a plugin statement that defines structure of the plugin's own, which another engine can reproduce only from text its plugin gives for a statement that commits on its own; run it while no plugin takes part in the database's commits.`
+- For a plugin's statement whose plugin gives no such text, `<statement> cannot run while a plugin takes part in this database's commits: its plugin gives no text that reproduces it, as for a statement that reads a parameter its text cannot carry; write the values into the statement, or run it while no plugin takes part in the database's commits.`
+
+A server plugin takes part in each commit of the database, and the statement would change the database in a way the plugin cannot be handed as the statement's text. These statements do:
+
+- a [`RESTORE … VERIFY`](maintenance.md#restore--verify), with or without `USING ARCHIVE`, which would replace the database underneath the plugin
+- a [`DISCARD RESTORE`](maintenance.md#discard-restore), which would withdraw a restore the plugin staged
+- a statement a plugin adds to MQL that changes the database and needs DDL permission, which defines structure of that plugin's own that no user row carries
+- a statement that reads a parameter its text cannot carry
+
+A plugin's statement runs all the same when it commits on its own and its plugin gives the text that reproduces it, every parameter written in as its value, as [`CREATE VECTOR INDEX` and `DROP VECTOR INDEX`](vectors.md#vector-indexes) do unless the index's `WHERE` reads a parameter. The statement is refused before it runs, so nothing changed. [`VERIFY RESTORE`](maintenance.md#verify-restore), which replaces nothing, stays allowed.
+
+A statement in a migration that writes rows is refused too when it writes them outside the steps whose rows the plugin is handed as written. These steps do:
+
+- filling a materialized view, and the referential actions for the keys it loses when it is refreshed or rebuilt
+- reconciling an incremental view at `COMMIT MIGRATION`
+- the deletes of `DROP SUBTYPE`
+- the referential actions of `DROP COLLECTION`
+- the rewrite of `ALTER ENUM … REPLACE`
+
+That refusal comes as the statement writes the rows, and the migration rolls back, so nothing it changed remains.
+
+To fix it, restore the database, or run the plugin's statement, while no plugin takes part in its commits, write the parameter's value into the statement, or run the migration while no plugin takes part in the database's commits. Not retryable. SQLSTATE `0A000`.
+
 ### `SYNTAX_ERROR`
 
 Message, for example: `Expected FROM but found 'SELECT' (Select) at position 0.`
@@ -772,7 +935,7 @@ To fix it, change the trigger so that it writes other rows ([triggers](triggers.
 
 Messages include `Current transaction is aborted — commands ignored until ROLLBACK (or COMMIT, which rolls back). First failure: <message>` and, at a `COMMIT`, `COMMIT refused — the transaction was aborted by an earlier failed statement and has been rolled back. First failure: <message>`
 
-A statement other than `ROLLBACK` reaches an explicit transaction that is over. An earlier statement failed and made it abort-only, a request the server did not run aborted it, or the session lost it, because the server rolled back an idle transaction or the creator of a joined one ended it. Nothing of the transaction commits:
+A statement other than `ROLLBACK` reaches an explicit transaction that is over. An earlier statement failed and made it abort-only, a request the server did not run aborted it, or the session lost it, because the server rolled back an idle transaction or one its fenced database would refuse to commit, or the creator of a joined one ended it. Nothing of the transaction commits:
 
 ```sql
 -- fails with UNIQUE_VIOLATION
@@ -790,7 +953,7 @@ FROM [Shop].[Products] SELECT [Sku];
 ROLLBACK;
 ```
 
-To fix it, `ROLLBACK`. Whether running the transaction again can succeed is the first failure's class to say, and a lost transaction reports no failure, so that is the application's decision ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Not retryable. SQLSTATE `25P02`.
+To fix it, `ROLLBACK`. Whether running the transaction again can succeed is the first failure's class to say. A transaction rolled back because its database became fenced, and not already aborted by a failed statement, names the class and code its commit would have met, which its `COMMIT` fails with ([fenced databases](health.md#read-only-draining-and-fenced-databases)). A client that asks for it reads that class and code in place of `TX_ABORTED` for every statement of such a transaction ([features](../Protocol/connection.md#features)). Any other lost transaction reports no failure, so that is the application's decision ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Not retryable. SQLSTATE `25P02`.
 
 ### `TX_ALREADY_COMPLETED`
 
@@ -830,7 +993,7 @@ INSERT INTO [Shop].[Products] ([Sku]: 'ELE-2001', [Name]: 'Aurora headphones', [
   [Stock]: 1);
 ```
 
-To fix it, change the value, or write with `ON CONFLICT` to skip or update the document that holds it ([upserts](dml.md#insert--on-conflict-upsert)). Not retryable: the same write collides again. SQLSTATE `23505`.
+To fix it, change the value, or write with `ON CONFLICT` to skip or update the document that holds it ([upserts](dml.md#insert--on-conflict-upsert)). Not retryable: the same write collides again. An insert that leaves out an `AUTOINCREMENT` key is the exception: it fails when another session [forces](dml.md#force-id) the number it was given, and gets the next number when you send it again, in a transaction after `ROLLBACK`. SQLSTATE `23505`.
 
 ### `UNKNOWN_FIELD`
 
@@ -862,7 +1025,7 @@ To fix it, use a function [functions](functions.md) or [window functions](window
 
 Message, for example: `Unknown subtype 'cash'. Known subtypes: card, invoice.`
 
-A statement names something that is not in scope, other than a collection: an alias, a subtype, a type, an enum, a view, an index, a trigger, a namespace, a database, a session parameter, a transaction or a subscription. A missing collection fails with [`COLLECTION_NOT_FOUND`](#collection_not_found).
+A statement names something that is not in scope, other than a collection: an alias, a subtype, a type, an enum, a view, an index, a trigger, a namespace, a database, a session parameter, a transaction or a subscription. A missing collection fails with [`COLLECTION_NOT_FOUND`](#collection_not_found). A connect that gives a required session parameter the database does not have fails with this code too, naming only that parameter, and the connection stays open ([ConnectWithSessionParameters](../Protocol/connection.md#connectwithsessionparameters)).
 
 ```sql
 -- fails with UNKNOWN_OBJECT
@@ -964,9 +1127,15 @@ A `Conflict` error means another transaction's commit, or the engine's budget fo
 
 ### `SNAPSHOT_SCHEMA_CHANGED`
 
-Message: `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.`
+Message, for example: `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.`
 
-A transaction reads a collection whose schema a migration published after the transaction began. A transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)) holds data, not schema, so the read fails rather than mix two schemas ([schema changes](transactions.md#schema-changes)).
+A transaction reads a collection or materialized view that a migration changed, created or re-created after the transaction began. A transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)) holds data, not schema, so the read fails rather than mix two schemas or answer without rows its snapshot cannot see ([schema changes](transactions.md#schema-changes)). The message names the cause:
+
+| Cause | Message |
+|---|---|
+| A migration published a new schema of the collection | `The schema of [Shop].[Products] changed after this transaction's snapshot was taken, so the transaction cannot read it without mixing schema generations. Retry the transaction; a new one reads the published schema.` |
+| A migration replaced the rows of the materialized view, by `REFRESH`, `ALTER MATERIALIZED VIEW` or a change to a collection the view reads ([REFRESH](materialized-views.md#refresh-materialized-view)), or dropped and created the collection again, also by building it under another name and renaming it | `[Shop].[StockSnapshot] was replaced by a new generation of its rows after this transaction's snapshot was taken, so the transaction cannot read it. Retry the transaction; a new one reads the replacement.` |
+| A migration created the collection or the materialized view ([migrations](migrations.md)) | `[Shop].[Returns] was created after this transaction's snapshot was taken, so the transaction cannot read it. Retry the transaction; a new one reads it.` |
 
 To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
 
@@ -996,7 +1165,7 @@ To fix it, run the whole transaction again. Retryable. SQLSTATE `40001`.
 
 ## Transient
 
-A `Transient` error means the engine was busy or changing when the statement ran, such as a lock held too long or a schema change in flight. Wait a moment and run the statement again, or the whole transaction when it ran in one.
+A `Transient` error means the engine was busy or changing when the statement ran, such as a lock held too long or a schema change in flight. Nothing the statement asked for was committed. Wait a moment and run the statement again, or the whole transaction when it ran in one.
 
 ### `AUDIT_UNAVAILABLE`
 
@@ -1005,6 +1174,22 @@ Message: `Operation refused: its authorization audit record could not be persist
 The server could not record a statement's authorization in its audit trail, and its audit policy refuses work it cannot record ([audit](../security.md#audit)).
 
 To fix it, restore the audit trail's storage, then run the statement again. Retryable. No SQLSTATE analogue.
+
+### `AUTHORIZATION_STATE_UNKNOWN`
+
+Message: `Statement refused: the outcome of a change to the authorization state is not known until the master database reopens, which a restart of the server does.`, or for a sign-in `Authentication is unavailable: …`, and for a server plugin's question about what a user holds `Authorization is unavailable: …`.
+
+A change of the server's users, roles or grants failed, and whether it committed is known only once the server's own database reopens and its recovery runs, as after the write fault [`WAL_FLUSH_FAILED`](#wal_flush_failed). Until then the server refuses every sign-in and every statement of a session but `sa`'s, since it cannot tell what each session may do. Sessions of `sa` keep working, and so does a statement a server plugin adds that needs no permission ([troubleshooting](../troubleshooting.md#sign-ins-and-statements-fail-with-authorization_state_unknown)).
+
+To fix it, restart the server once the fault beneath is corrected, then sign in and run the statement again. Retryable. No SQLSTATE analogue.
+
+### `AUTHORIZATION_UNAVAILABLE`
+
+Message: `Authorization is unavailable: no server run serves the server's users, roles and grants, as while its plugins start and once it stopped.`
+
+A server plugin asked whether a user holds a server permission, `ServerMonitor` or `ServerOperator`, while the server could not tell: while its plugins start, before it serves, or once it stopped. Only a server plugin meets it.
+
+To fix it, ask again once the server runs. Retryable. No SQLSTATE analogue.
 
 ### `CASCADE_PLAN_STALE`
 
@@ -1018,17 +1203,41 @@ To fix it, run the statement again: a new plan reads the current views. Retryabl
 
 Message, for example: `Statement yielded for atomic catalog publication; retry the statement.`
 
-A migration or a schema change published new definitions while the statement ran against the old ones, so the statement stopped rather than go on with them. Maintenance such as `ANALYZE` or `DEFRAGMENT` yields the same way. A statement that its caller, a deadline or an operator cancelled first reports that cancellation instead.
+A migration or a schema change published new definitions while the statement ran against the old ones, so the statement stopped rather than go on with them. Maintenance such as `ANALYZE` or `DEFRAGMENT` yields the same way. A statement that its caller, a deadline or an operator cancelled first reports that cancellation instead. A statement the publication stopped whose work the engine refused before it applied anything also reports this code, as 1.0 did, in place of [`STRUCTURAL_WRITE_UNAVAILABLE`](#structural_write_unavailable) for a write or an index change whose collection's admission was closed, or [`SCHEMA_GENERATION_CHANGED`](#schema_generation_changed) for a read that could not start under the definitions it was prepared against. A statement that failed for a reason of its own before it could stop reports that failure instead, such as [`COMMIT_OUTCOME_UNKNOWN`](#commit_outcome_unknown) for a commit whose outcome is unknown, which no client retries, or an error a plugin raised.
 
 To fix it, run the statement again: it reads the new definitions. Retryable. SQLSTATE `40001`.
+
+### `CHANGE_STAGING_TIMEOUT`
+
+Message: `The commit participant did not take part of the transaction's changes within the commit participant deadline; nothing was committed.`
+
+A server plugin takes part in each commit of the database and takes a transaction's changes in parts while the transaction runs. It did not take one part within its deadline ([`MNEMIC_COMMIT_PARTICIPANT_DEADLINE`](../configuration.md#locks-and-commits)), so the statement that handed it over failed and nothing was committed. Outside a transaction, the statement wrote nothing. Inside one, the transaction becomes abort-only, and its `COMMIT` fails with [`TX_ABORTED`](#tx_aborted) and rolls it back ([transactions](transactions.md)).
+
+To fix it, run the transaction again, once the plugin answers in time. Retryable. No SQLSTATE analogue.
+
+### `COMMITS_CLOSING`
+
+Message: `The engine is closing, so it refused the commit and nothing was committed. Run the transaction again once the database is open.`
+
+The database was closing, as when the server stops or `REOPEN DATABASE` closes it, while a server plugin takes part in each of its commits. A commit the plugin had not received yet is refused and writes nothing. The commits the plugin had already received get a short grace period, 10 seconds by default, for the plugin to answer, and each finishes with that answer. One the plugin has not answered when the grace period ends returns [`COMMIT_OUTCOME_UNKNOWN`](#commit_outcome_unknown).
+
+To fix it, run the transaction again once the database is open. Retryable. No SQLSTATE analogue.
 
 ### `DATABASE_DROP_IN_PROGRESS`
 
 Message: `Database 'shop' is being dropped. Retry once the drop has completed.`
 
-A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a database whose drop is still closing it and deleting its files ([DROP DATABASE](databases.md#drop-database)).
+A connect, `CREATE DATABASE`, `DROP DATABASE` or `REOPEN DATABASE` names a database whose drop is still closing it and deleting its files ([DROP DATABASE](databases.md#drop-database)). The same code answers for a database whose create the server cannot settle until it starts again or reopens its own database, because whether its registration was saved is unknown (`Database 'shop' was being created, and the server cannot tell whether its registration committed. …`). It also answers for a name whose earlier create or drop left files the server could not delete yet.
 
-To fix it, run it again once the drop finishes. The name is free then, and a second `DROP` fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
+To fix it, run it again once the drop finishes, or once the server has restarted, or reopened its own database, for a create it could not settle. The name is free then, or the database is there, and a second `DROP` of a dropped name fails with [`UNKNOWN_OBJECT`](#unknown_object). Retryable. SQLSTATE `55006`.
+
+### `DATABASE_OPENING`
+
+Message: `The database is still opening and takes no work yet. Retry once it is open.`
+
+A server plugin's own work, such as a background job, reached the database before its open had finished, and nothing was done. A client never sees this for its own statements, because the server lets no client into a database until its open has finished.
+
+To fix it, retry once the database is open. The plugin's author can have the work wait for the open instead. Retryable. SQLSTATE `57P03`.
 
 ### `DEADLOCK`
 
@@ -1042,7 +1251,7 @@ To fix it, run the whole transaction again. When it happens often, take locks in
 
 Message: `INSERT: Engine is draining — <reason>`
 
-The database's role is `Draining`, which a plugin set to take it out of service in steps. Work already begun finishes, and a new transaction, migration or write outside one fails ([read-only and draining databases](health.md#read-only-and-draining-databases)).
+The database's role is `Draining`, which a plugin set to take it out of service in steps. Work already begun finishes, and a new transaction, migration or write outside one fails ([read-only, draining and fenced databases](health.md#read-only-draining-and-fenced-databases)).
 
 To fix it, run it again once the role changes, or against another database. Retryable. SQLSTATE `57P03`.
 
@@ -1066,9 +1275,17 @@ To fix it, run the statement again. Retryable. SQLSTATE `40001`.
 
 Message: `Bounded wait on lock '<lock>' exceeded <n> ms — caller should back off and retry.`
 
-An operation waited for a lock longer than its bound, 30 seconds by default, such as a write behind a schema change or a migration behind running statements. The message names the lock and how long the wait took.
+An operation waited for a lock longer than its bound, 30 seconds by default, such as a write behind a schema change or a migration behind running statements. `MNEMIC_LOCK_TIMEOUT` sets the bound of a lock, and `MNEMIC_MIGRATION_DRAIN_TIMEOUT` that of a migration's wait for running statements ([locks and commits](../configuration.md#locks-and-commits)). The message names the lock and how long the wait took.
 
 To fix it, run it again, and keep transactions and migrations short ([limits and background work](../configuration.md#limits-and-background-work)). Retryable. SQLSTATE `55P03`.
+
+### `MASTER_DATABASE_REOPENING`
+
+Message: `The server's own database is reopening. Retry.`
+
+A server plugin was reopening the server's own database in process to clear a fault that only a reopen clears. Meanwhile a connect arrived, or an operation that reads or changes the server's list of databases or the server's own database, such as a server plugin creating, dropping or listing databases or reading one of its collections in the server's own database. Nothing was done, and a refused connect leaves its connection open, unless its session sent a connect before the reopen began, which the reopen ends.
+
+To fix it, run it again once the reopen completes. Retryable. No SQLSTATE analogue.
 
 ### `MIGRATION_CONFLICT`
 
@@ -1086,21 +1303,71 @@ Another session holds the database's migration. One migration runs at a time.
 
 To fix it, run `BEGIN MIGRATION` again with the same level once the other ends. When it committed, the level has moved and the retry fails with [`SCHEMA_LEVEL_MISMATCH`](#schema_level_mismatch). Retryable. SQLSTATE `55006`.
 
+### `READ_PAST_DAMAGE_WRITES`
+
+Message: `Other sessions wrote <collection> while its rows were read past damage, so a row can be missing from what was read, or be there twice. Stop writing to it, and run the query again.`
+
+A query with [`read_past_damage`](maintenance.md#set-show-and-reset) gave its rows, and other sessions wrote the collection meanwhile. A write moves a row to another page, which the query can have passed already.
+
+To fix it, stop the writes, as when you [save the rows of a damaged collection](../troubleshooting.md#save-the-rows-of-a-damaged-collection), and run the query again. Retryable. No SQLSTATE analogue.
+
 ### `SCHEMA_GENERATION_CHANGED`
 
-Message: `The query stream cannot start because its schema generation changed after the query was prepared; retry the statement so it reads the published generation.`
+Message, for example: `The query stream cannot start because its schema generation changed after the query was prepared; retry the statement so it reads the published generation.`
 
 A read prepared against a collection's schema started after a migration replaced that schema, so it failed rather than read rows under the wrong layout. Inside a migration, rows a statement returned lazily meet it when a later statement of the migration changes the collection they read.
 
+A statement that reads a collection while the migration that created, re-created or replaced it commits waits until the commit is visible, and then reads its rows. That holds for a materialized view a `REFRESH` replaced ([REFRESH](materialized-views.md#refresh-materialized-view)), and wherever the statement reads the collection, in a subquery or a lateral apply too. The wait ends as the statement does, when it is cancelled, reaches its timeout or a migration drains it. Only a statement that cannot wait fails with this code, before it returns any row: one in work a commit is waiting for, such as a plugin's commit participant. Its message is then `[Shop].[StockSnapshot] was replaced by a new generation of its rows that this statement's snapshot does not cover; retry the statement so it reads the replacement.` For a collection the migration created, it is `[Shop].[Returns] was created by a commit that this statement's snapshot does not cover; retry the statement so it reads it.`
+
 To fix it, run the statement again. Retryable. SQLSTATE `40001`.
+
+### `SESSION_ENDED`
+
+Message, for example: `The session was ended by the server: MAINTENANCE.`
+
+A server plugin ended the session, for the reason the message names, and the server closed its connection ([ended sessions](databases.md#ended-sessions)). The reason is a code the plugin documents, such as `MAINTENANCE`. The end was graceful: the server answered the request the session was running, including a `COMMIT`, and let a transaction or migration the session held run to its `COMMIT` or `ROLLBACK` first. That includes a transaction the server had already rolled back, as idle or because its database became fenced: its statements fail with [`TX_ABORTED`](#tx_aborted) until the client's `ROLLBACK`, and the session ends after that. Every request of the session that had not been answered fails with this code, and so does every later one. None of them ran, and none was sent inside a transaction.
+
+An end that does not come within the grace period the plugin gave is forced, and fails the session with [`SESSION_TERMINATED`](#session_terminated) instead.
+
+Only a client that asks for this code in its `Connect` reads it ([features](../Protocol/connection.md#features)), as the .NET client does. A client that does not ask, as no client of 1.0 does, reads [`SESSION_TERMINATED`](#session_terminated) for the same end, with the same message.
+
+To fix it, open a new connection and send the request again. A transaction whose `BEGIN` failed with this code never began, so run the whole transaction again. Retryable. SQLSTATE `57P01`.
+
+### `SESSION_ROUTE_LOST`
+
+Message, for example: `The route to the server the session was routed to ended before that server answered its connect. Connect again.`
+
+A server plugin routed the session to another server, and that server neither accepted nor refused the connect before the route to it ended or the deadline to sign in passed ([routed sessions](../Protocol/connection.md#routed-sessions)). A final notice that server sends in place of its answer ends the route too. The connection stays open and holds the session it held before.
+
+To fix it, send the connect again. Retryable. No SQLSTATE analogue.
+
+### `STATEMENT_DRAINED`
+
+Message, for example: `Statement drained: a migration of database 'shop' began; retry the statement.`
+
+The database stopped the statements running on it, and this statement was one of them. The message names the cause, and says to retry the statement, or, for a statement that ran in an explicit transaction, `retry its transaction`:
+
+| Cause | Message |
+|---|---|
+| Another session's `BEGIN MIGRATION`, which ends the statements running when the migration begins ([what other sessions see](migrations.md#what-other-sessions-see)) | `Statement drained: a migration of database 'shop' began; retry the statement.` |
+| A close of the database, such as `REOPEN DATABASE` runs, which also applies a staged restore ([ended sessions](databases.md#ended-sessions)) | `Statement drained: database 'shop' closed; retry the statement on a new session.` |
+| A server plugin reopened the server's own database ([ended sessions](databases.md#ended-sessions)) | `Statement drained: the server's own database reopened; retry the statement on a new session.` |
+| The server stopped. Nothing of the statement took effect, so run it on another server, or on this one once it is back | `Statement drained: the server is stopping; retry the statement on a new session.` |
+| The server stopped before it began this request, which waited behind another one of its connection | `Statement drained: the server is stopping; retry the statement, or its transaction, on a new session.` |
+
+The statement committed nothing of its own. Inside a transaction, a write it stopped makes the transaction abort-only and a `COMMIT` it stopped rolled the transaction back, as for a cancelled statement, while a read it stopped leaves the transaction usable. A close or a reopen ends the session, which rolls its transaction back. A statement that its caller cancelled, or that a deadline or an operator cancelled before the database stopped it, reports [`CANCELLED`](#cancelled) instead. A statement whose commit may have taken effect is never answered with this code, which would run it again: it keeps its own answer, which names the transaction that may have committed ([unknown commit outcomes](../Protocol/requests.md#unknown-commit-outcomes)).
+
+Only a client that asks for this code in its `Connect` reads it ([features](../Protocol/connection.md#features)), as the .NET client does, and so does every embedded session. A client that does not ask, as no client of 1.0 does, reads `CANCELLED` for the same statement, with the message 1.0 gave it: `Statement cancelled.`, `Statement cancelled: database closed.` or `Statement cancelled: the server's own database reopened.` A client whose caller cancelled the statement reports this code as that cancellation, as it reports `CANCELLED`.
+
+To fix it, run the statement again, or the whole transaction it ran in. A migration's start leaves the session open. A close or a reopen ended it, so run it on a new connection. Retryable. No SQLSTATE analogue.
 
 ### `STRUCTURAL_WRITE_UNAVAILABLE`
 
 Message: `Collection write admission at '<site>' is temporarily closed for a structural operation — caller should back off and retry.`
 
-A write met a drop or a schema rewrite of its collection, such as `ALTER ENUM … REMOVE VALUE`, and its wait for the change to finish ran out, or the drop won while it waited.
+A write met a drop or a schema rewrite of its collection, such as `ALTER ENUM … REMOVE VALUE`, and its wait for the change to finish ran out, or the drop won while it waited. An online `CREATE INDEX` or `ALTER INDEX` that reaches the collection meanwhile fails the same way. `ANALYZE` fails with it at once while a migration that dropped the collection is open in another session.
 
-To fix it, run the write again: it reads the changed schema. Retryable. SQLSTATE `55P03`.
+To fix it, run the statement again: it reads the changed schema. Retryable. SQLSTATE `55P03`.
 
 ### `WAL_ARCHIVE_BACKUP_NOT_COVERED`
 
@@ -1125,6 +1392,8 @@ Message, for example: `WAL archive retention requires <n> bytes, exceeding the <
 The WAL archive fell so far behind that the WAL it still has to archive passed its time or size budget, so the database refuses writes. Reads go on ([monitor the archive](../wal-archiving-pitr.md#monitor-the-archive)).
 
 To fix it, restore the archive's health. Writes run again once the archive catches up. Retryable. No SQLSTATE analogue.
+
+After a crash, writes can stay refused although the archive works, when the server's log also names [a directory with the files of an interrupted transaction](../troubleshooting.md#a-confirmed-transaction-is-missing-after-a-log-file-was-lost). If no transaction is missing, stop the server, move that directory out of the data directory and start the server. If writes are still refused, restart it once more.
 
 ### `WAL_ARCHIVE_WRITER_LEASE_LOST`
 
@@ -1161,6 +1430,16 @@ Message: `Buffer pool exhausted: all <n> frames are pinned; cannot fetch another
 A statement needed a page while every frame of the buffer pool that holds it was in use by the statements running at once, so the pool is too small for the pages they hold together. The statement fails before it reads the page.
 
 To fix it, run the statement again when the load drops, or give each database a larger buffer pool, the server's `MNEMIC_BUFFER_POOL_BYTES` ([memory settings](../configuration.md#memory-settings)). Retryable. SQLSTATE `53200`.
+
+### `COMMIT_CHANGESET_TOO_LARGE`
+
+Message: `The transaction's row changes need <n> bytes, more than the <n> bytes one commit may carry, so the write failed and nothing was committed. Split the work into smaller transactions.`
+
+A server plugin takes part in each commit of the database, and a write would take the rows its transaction changed past what one commit may hand it. That is 256 MiB unless [`MNEMIC_MAX_COMMIT_CHANGESET_BYTES`](../configuration.md#locks-and-commits) sets another. Each changed row, including a row a statement derives, such as a view's, counts its key, its row images before and after the change and the `CreatedBy` attribution of each, plus 256 bytes for the row itself. So a statement that changes many small rows, such as a large `DELETE`, can meet the limit too. The write fails before the commit. Outside a transaction, the statement writes nothing. Inside one, the transaction becomes abort-only, and only a rollback ends it ([transactions](transactions.md)).
+
+A plugin that takes a transaction's changes in parts while the transaction runs takes them as the transaction writes them, so the limit then counts only the changes it has not taken yet. Then only a single row fails, one whose own changes and those of its triggers and referential actions pass the limit.
+
+To fix it, split the work into smaller transactions, such as a large `UPDATE` or `DELETE` into ranges of keys. Retryable by its class, but running the same transaction again meets the same limit. SQLSTATE `54000`.
 
 ### `COVERED_STATE_LIMIT`
 
@@ -1214,9 +1493,13 @@ To fix it, wait for answers before sending more. Outside a transaction, send the
 
 Message, for example: `Admission rejected for <kind> on <domain>: engine reservation <n>/<n> would exceed reject threshold <n> with <n> more bytes.`
 
-The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)).
+The server's shared memory budget for statements, such as sorts, hash joins and windows, is full, so it refused this statement's reservation ([ALTER ENGINE SET ADMISSION](health.md#alter-engine-set-admission)). A server plugin that asks the server to serve a session while every connection is taken (`MNEMIC_MAX_CONNECTIONS`) is refused with it too. Its message is `The server is at its connection limit (<n>) and serves no further session.`
 
-To fix it, run the statement again when the load drops, or make it need less memory. Retryable. SQLSTATE `53000`.
+A client that signs in while every place for its connection is taken reads it, mostly before its password is checked, and the server then closes the connection. So does one that waited for its password check when the last place went. The message is `The server is at its connection limit and serves no further session. Try again later.` for a session (`MNEMIC_MAX_CONNECTIONS`), and `The server is at its limit of watches and serves no further one. Try again later.` for a [watch](../Protocol/connection.md#watches) (`MNEMIC_MAX_WATCHES`). The first statement on a watch is refused with it when no session is free, and the watch stays: `The server is at its connection limit, so this connection, which only watched the server until now, cannot run a statement. Try again later.`
+
+A server plugin's rehearsal of a snapshot install, or its preparation of an install from a backup, is refused with it too, before anything is written, when the database's volume has less free space than the copy and its open need. Its message is `<what> needs up to <n> bytes beside the database for its copy and the open of that copy, more than the <n> bytes free on the database's volume, so nothing was written. Free space on that volume and try again.`
+
+To fix it, run the statement again when the load drops, or make it need less memory. For a connection, try again after a pause, use smaller pools, or raise the limit ([server settings](../configuration.md)). For a rehearsal or a preparation, free space on the database's volume first. Retryable. SQLSTATE `53000`.
 
 ## Cancellation
 
@@ -1226,15 +1509,37 @@ A `Cancellation` error means the statement stopped before it finished, because y
 
 Messages include `Statement cancelled: timeout exceeded after 30s (elapsed 30.04s).`, `Statement cancelled by user 'sa'.` and `Statement cancelled: client connection lost.`
 
-The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, or a drop or close of its database ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)).
+The statement was cancelled. The message says why: its timeout, a client's cancel, `CANCEL QUERY` by an operator, the end of its connection, the server stopping, a drop of its database, or `CANCEL INDEX BUILD` of the online index build it ran or waited for, which then kept nothing of the index ([why a statement was cancelled](cancellation.md#why-a-statement-was-cancelled)). A statement that a migration's start or a close of its database ended reports the retryable [`STATEMENT_DRAINED`](#statement_drained) instead, to a client that asks for it in its `Connect`. Any other client reads this code for it, as 1.0 answered it, with the message `Statement cancelled.`, `Statement cancelled: database closed.` or `Statement cancelled: the server's own database reopened.`
 
 To fix it, run the statement again if you still want it, with a longer timeout if it ran out. Not retryable by class. SQLSTATE `57014`.
+
+### `COMMIT_OUTCOME_UNKNOWN`
+
+Message: `The commit's outcome is not known to this engine; it is resolved when the engine reopens.`
+
+The database does not know whether your commit happened. A server plugin takes part in each commit of the database, and it failed without refusing your commit, did not answer within its deadline ([`MNEMIC_COMMIT_PARTICIPANT_DEADLINE`](../configuration.md#locks-and-commits)) or before the database finished closing, or accepted the commit and the database then failed before writing it. Unlike other `Cancellation` errors, nothing is rolled back: the database wrote nothing of the commit, but the plugin may have acted on it. Committing or rolling back the transaction again returns the same error. A session joined to the transaction is told the outcome is unknown, never that it was rolled back ([`JOIN TRANSACTION`](transactions.md#join-transaction)).
+
+The database then stops accepting commits ([`COMMITS_HALTED`](#commits_halted)), and `[Mnemic].[Health]` shows a `Degraded` row with this code that only reopening the database clears ([faults the engine reports](health.md#faults-the-engine-reports)). Reads go on.
+
+The error names the transaction whose commit is in doubt, the one the plugin received and the server's log names: an autocommit statement's own, the one `BEGIN TRANSACTION` named, or the one a statement such as `COMMIT MIGRATION` committed in. An in-process caller reads it from the error. Over the protocol, with flag `0x08` the Error says whether the outcome is unknown and names the transaction ([unknown commit outcomes](../Protocol/requests.md#unknown-commit-outcomes)).
+
+To fix it, find the cause in the server's log, then open the database again with [`REOPEN DATABASE`](databases.md#reopen-database) or a server restart. After that, read whether your change is there before you run it again. Not retryable by class. No SQLSTATE analogue.
+
+### `COMMITS_HALTED`
+
+Message: `Commits are halted until the engine reopens: <reason>`, where the reason says what halted them.
+
+The database stopped accepting commits. A server plugin that takes part in each commit left a commit's outcome unknown ([`COMMIT_OUTCOME_UNKNOWN`](#commit_outcome_unknown)), a commit the plugin accepted could not be written, the plugin gave a commit a position that does not follow the one before it, or a statement completed without its change reaching the plugin ([`COMMIT_PARTICIPANT_CONTRACT`](#commit_participant_contract)). A later commit could then be written behind one whose outcome the database does not know, or behind a change the plugin lacks, so it refuses every commit until it opens again. `[Mnemic].[Health]` shows the cause as a `Degraded` row that only reopening the database clears ([faults the engine reports](health.md#faults-the-engine-reports)). Nothing of a refused commit is written, and reads go on.
+
+To fix it, find the cause in the message and the server's log, then open the database again with [`REOPEN DATABASE`](databases.md#reopen-database) or a server restart. Not retryable by class. No SQLSTATE analogue.
 
 ### `SESSION_TERMINATED`
 
 Message, for example: `The session was terminated: database 'shop' was dropped.`
 
-The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, or the client left more notifications unread than the server keeps. Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
+The server ended the session and closes its connection: its database was dropped, or closed as `REOPEN DATABASE` closes it, the server is stopping, a server plugin reopened the server's own database or ended the session, or the client left more notifications unread than the server keeps. A client that asks for [`SESSION_ENDED`](#session_ended) reads that code instead when a server plugin ended the session gracefully. A plugin's end that did not come within the grace period the plugin gave stops the running statement and rolls back the open transaction. Every client reads this code for it, with a message such as `The session was terminated by the server: MAINTENANCE; it did not end within its grace period of 30s.` Every request of the session that had not finished, and every later one, fails with it ([ended sessions](databases.md#ended-sessions)).
+
+A session a server plugin carries ends when the plugin ends it. A session a server plugin routed to another server ends when that route ends or a new connect would bind its database on another server. It also ends when a request refused over the pending-request budget while a connect routed the session would leave a transaction or migration open there without it ([routed sessions](../Protocol/connection.md#routed-sessions)).
 
 To fix it, open a new connection. Not retryable on this session. SQLSTATE `57P01`.
 
@@ -1312,13 +1617,14 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="array_index_format_unsupported"></a>`ARRAY_INDEX_FORMAT_UNSUPPORTED` | StructuralCorruption | An array index has a key format this engine does not read, so the open is refused. Create the database with this engine and load its data again. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="array_key_corrupt"></a>`ARRAY_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="array_payload_corrupt"></a>`ARRAY_PAYLOAD_CORRUPT` | StructuralCorruption | A stored array has a wrong element count, a cut element or bytes after its elements, and the database is quarantined. Restore a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="audit_anchor_failstop"></a>`AUDIT_ANCHOR_FAILSTOP` | StructuralCorruption | A change of the external audit anchor did not finish, and the database is quarantined. Restart the server, whose start settles the anchor. | [Audit](../security.md#audit) |
-| <a id="audit_failstop"></a>`AUDIT_FAILSTOP` | StructuralCorruption | The audit trail cannot be written under a fail-stop policy, so every database of the server is quarantined. Restore the audit storage, then restart the server. | [Audit](../security.md#audit) |
-| <a id="auth_audit_catalog_semantics"></a>`AUTH_AUDIT_CATALOG_SEMANTICS` | StructuralCorruption | The audit trail's rows break their sequence or hash chain, so the server stops. Restore the server's data, or start it on the volume the trail belongs to. | [Audit](../security.md#audit) |
+| <a id="audit_anchor_failstop"></a>`AUDIT_ANCHOR_FAILSTOP` | StructuralCorruption | A change of the external audit anchor did not finish, and the database is quarantined. No `ALTER ENGINE RESUME` clears it. Restart the server, whose start settles the anchor. | [Audit](../security.md#audit) |
+| <a id="audit_failstop"></a>`AUDIT_FAILSTOP` | StructuralCorruption | The audit trail cannot be written under a fail-stop policy, so every database of the server is quarantined. Restore the audit storage, then restart the server. Only `sa` may clear it with `ALTER ENGINE RESUME` instead, which runs the database on before the trail is restored. | [Audit](../security.md#audit) |
+| <a id="auth_audit_catalog_semantics"></a>`AUTH_AUDIT_CATALOG_SEMANTICS` | StructuralCorruption | The audit trail's rows break their sequence or hash chain, so the server stops. Restore the server's data, or start it on the volume the trail belongs to. Or the audit anchor is damaged in a way no power loss leaves it, and the message says what to do. | [Audit](../security.md#audit) |
 | <a id="auth_catalog_semantics"></a>`AUTH_CATALOG_SEMANTICS` | StructuralCorruption | The server's users, roles or grants are damaged. Restore the server's identity backup. | [Restore a server](../backup-restore.md#restore-a-server-whose-volumes-are-lost) |
 | <a id="automatic_index_recovery_chain_cycle"></a>`AUTOMATIC_INDEX_RECOVERY_CHAIN_CYCLE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="automatic_index_recovery_page_identity"></a>`AUTOMATIC_INDEX_RECOVERY_PAGE_IDENTITY` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="automatic_index_recovery_page_range"></a>`AUTOMATIC_INDEX_RECOVERY_PAGE_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="background_worker_failing"></a>`BACKGROUND_WORKER_FAILING` | Internal | The last ten turns or more of a maintenance worker, expiry or the reclamation of pages, all failed, and statements go on. The row names the worker and its last failure, and goes with the first turn that succeeds. | [Health](health.md#faults-the-engine-reports) |
 | <a id="background_worker_stopped"></a>`BACKGROUND_WORKER_STOPPED` | Internal | A maintenance worker, such as checkpointing or statistics, stopped on a failure, and statements go on. Reopen the database to start it again. The log row names it. | [Health](health.md#faults-the-engine-reports) |
 | <a id="btree_bulkload_duplicate_payload"></a>`BTREE_BULKLOAD_DUPLICATE_PAYLOAD` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="btree_bulkload_nonempty"></a>`BTREE_BULKLOAD_NONEMPTY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1333,6 +1639,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="btree_page_graph_routing"></a>`BTREE_PAGE_GRAPH_ROUTING` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="btree_page_owner_mismatch"></a>`BTREE_PAGE_OWNER_MISMATCH` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="btree_page_parse"></a>`BTREE_PAGE_PARSE` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="btree_page_past_end"></a>`BTREE_PAGE_PAST_END` | StructuralCorruption | An index names a page the file does not have, and its domain is quarantined. Resume the domain, run [`VERIFY DATABASE`](maintenance.md#verify-database), and do what its message says: drop the index and create it again in a migration, or save the rows. | [Resume](health.md#alter-engine-resume) |
 | <a id="btree_page_reference_mismatch"></a>`BTREE_PAGE_REFERENCE_MISMATCH` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="btree_page_type_mismatch"></a>`BTREE_PAGE_TYPE_MISMATCH` | ContractViolation | An engine defect or a damaged file. Report it with the server log, and restore the database from a backup. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="btree_promote_child_order"></a>`BTREE_PROMOTE_CHILD_ORDER` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1358,7 +1665,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="catalog_generation_exhausted"></a>`CATALOG_GENERATION_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="catalog_layout_history_corrupt"></a>`CATALOG_LAYOUT_HISTORY_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_layout_history_missing"></a>`CATALOG_LAYOUT_HISTORY_MISSING` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="catalog_metadata_corrupt"></a>`CATALOG_METADATA_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="catalog_metadata_corrupt"></a>`CATALOG_METADATA_CORRUPT` | StructuralCorruption | The catalog is damaged, and the database does not open or is quarantined. If the message says that indexes of two collections `both claim non-empty root page`, the server is an earlier release and no row is lost: [upgrade it](../troubleshooting.md#a-restored-database-does-not-open-after-a-crash-on-100-or-101). If it says `contains unknown flag bits`, a later release wrote the database, and nothing is damaged: start that release again, or [roll back](../upgrade.md#roll-back) to the backups. Otherwise restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_overflow_cycle"></a>`CATALOG_OVERFLOW_CYCLE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_page_cycle"></a>`CATALOG_PAGE_CYCLE` | ContractViolation | An engine defect or a damaged file. Report it with the server log, and restore the database from a backup. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="catalog_page_ownership"></a>`CATALOG_PAGE_OWNERSHIP` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
@@ -1380,6 +1687,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="catalog_spill_stale_reference"></a>`CATALOG_SPILL_STALE_REFERENCE` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_spill_truncated"></a>`CATALOG_SPILL_TRUNCATED` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="catalog_transaction_overlay_mismatch"></a>`CATALOG_TRANSACTION_OVERLAY_MISMATCH` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="change_staging_failed"></a>`CHANGE_STAGING_FAILED` | PluginFault | A server plugin that takes part in each commit failed to take part of a transaction's changes without refusing them, so the statement failed and nothing was committed. The transaction cannot commit, so roll it back. Check the plugin. | [Health](health.md) |
 | <a id="check_expression_invalid"></a>`CHECK_EXPRESSION_INVALID` | StructuralCorruption | A stored `CHECK` cannot be read. The engine checks every stored `CHECK` before a database's first statement, so such a `CHECK` fails that statement, even a read, and quarantines the catalog. Restore the database from a backup. | [Health](health.md#faults-the-engine-reports) |
 | <a id="check_registry_drop_owner_missing"></a>`CHECK_REGISTRY_DROP_OWNER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="check_registry_owner_identity_unavailable"></a>`CHECK_REGISTRY_OWNER_IDENTITY_UNAVAILABLE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1387,11 +1695,18 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="check_registry_scope_missing"></a>`CHECK_REGISTRY_SCOPE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="check_registry_scope_unbalanced"></a>`CHECK_REGISTRY_SCOPE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="check_row_binding_unbound"></a>`CHECK_ROW_BINDING_UNBOUND` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="collection_pages_damaged"></a>`COLLECTION_PAGES_DAMAGED` | StructuralCorruption | A health row, never quarantining: `VERIFY DATABASE` found pages of a collection that are each intact and do not fit together. Save the collection's rows before the server stops, since the database may not open again. | [Save the rows](../troubleshooting.md#save-the-rows-of-a-damaged-collection) |
+| <a id="collection_row_count_wrong"></a>`COLLECTION_ROW_COUNT_WRONG` | StructuralCorruption | A health row, never quarantining: `VERIFY DATABASE` counted another number of rows of a collection than the database has for it, and `COUNT(*)` without a condition answers with the latter. Either that number is wrong, or a disk lost a write, and rows that were deleted are back or others are lost. A restart counts the rows again, and nothing shows it any more. So save the rows first and look at them. | [Save the rows](../troubleshooting.md#save-the-rows-of-a-damaged-collection) |
+| <a id="collection_rows_unreached"></a>`COLLECTION_ROWS_UNREACHED` | StructuralCorruption | A health row, never quarantining: `VERIFY DATABASE` found rows, through an index or on a page where no read looks for them, that reading the whole collection does not reach. Create and drop no index of the collection, and save its rows. | [Unreached rows](../troubleshooting.md#verify-database-finds-rows-that-only-an-index-reaches) |
 | <a id="commit_apply_failed_after_marker"></a>`COMMIT_APPLY_FAILED_AFTER_MARKER` | StructuralCorruption | Only a reopen clears it: reopen the database, whose recovery restores a consistent state. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="commit_chain_hand_on_failed"></a>`COMMIT_CHAIN_HAND_ON_FAILED` | ContractViolation | A commit was recorded and could not finish in this process. Reopen the database, whose recovery finishes it. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="commit_chain_role_not_held"></a>`COMMIT_CHAIN_ROLE_NOT_HELD` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="commit_collection_catalog_missing"></a>`COMMIT_COLLECTION_CATALOG_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="commit_collection_lock_missing"></a>`COMMIT_COLLECTION_LOCK_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_group_format_not_enabled"></a>`COMMIT_GROUP_FORMAT_NOT_ENABLED` | ContractViolation | An engine defect: the commit is refused and wrote nothing. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_origin_accounting_invalid"></a>`COMMIT_ORIGIN_ACCOUNTING_INVALID` | ContractViolation | An engine defect: a plugin's change set, or its install of another engine's portable state, is refused and nothing of it is applied. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_origin_format_not_enabled"></a>`COMMIT_ORIGIN_FORMAT_NOT_ENABLED` | ContractViolation | An engine defect: the commit is refused and wrote nothing. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="commit_participant_contract"></a>`COMMIT_PARTICIPANT_CONTRACT` | ContractViolation | A statement's change may not have reached the server plugin that takes part in each commit of the database, so the statement failed. A refused commit wrote nothing. A statement that succeeded after a commit of its was written also halts the database's commits: every later commit fails with [`COMMITS_HALTED`](#commits_halted) until you reopen the database with [`REOPEN DATABASE`](databases.md#reopen-database) or a server restart, `[Mnemic].[Health]` shows a `Degraded` row with this code that `ALTER ENGINE RESUME` refuses, and reads go on. When the statement is a plugin's, its plugin misused the scope that marks the commit carrying the statement: it committed twice inside the scope, opened the scope from a statement the engine does not hand to that server plugin, or committed the statement's change outside the scope. Report that to the plugin's author. Otherwise it is an engine defect: report it with the statement and the server log. A server plugin that applies changes from another database raises it too, and a reopen is not needed. The plugin that takes part in each commit must not give a commit applied from another database a position of its own. When it does, the commit writes nothing and the change fails. An operation a plugin applies from another database, such as creating a database, must not write a second commit of its own. When it does, that commit writes nothing and the operation's apply fails. Report either to the plugin's author. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="commit_sequence_exhausted"></a>`COMMIT_SEQUENCE_EXHAUSTED` | ContractViolation | The database used up its commit sequence, so it takes no more commits, and reads go on. Load its data into a new database, and report it. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="commit_transient_after_marker"></a>`COMMIT_TRANSIENT_AFTER_MARKER` | ContractViolation | A lock timeout or contention arrived after the commit was recorded. The commit is durable: do not run it again. Reopen the database, whose recovery finishes it. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="compound_key_corrupt"></a>`COMPOUND_KEY_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
@@ -1405,7 +1720,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="createdby_source_missing"></a>`CREATEDBY_SOURCE_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="createdby_target_missing"></a>`CREATEDBY_TARGET_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="database_catalog_semantics"></a>`DATABASE_CATALOG_SEMANTICS` | StructuralCorruption | A database row of the server's catalog is damaged, so the server does not open that database. Restore the server's identity backup. | [Restore a server](../backup-restore.md#restore-a-server-whose-volumes-are-lost) |
-| <a id="database_drop_intent"></a>`DATABASE_DROP_INTENT` | StructuralCorruption | The record of an unfinished drop is damaged, so the server start refuses to delete a file. Restore the server's data directory from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="database_drop_intent"></a>`DATABASE_DROP_INTENT` | StructuralCorruption | The record of an unfinished create or drop is damaged, so the server refuses to delete a file. Restore the server's data directory from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="database_file_missing"></a>`DATABASE_FILE_MISSING` | StructuralCorruption | The server lists the database, and its file is missing. Put the file back, or restore a backup under its catalog entry, which keeps its grants, with `RESTORE DATABASE … VERIFY` and `REOPEN DATABASE`. | [Restore a database whose file is gone](../backup-restore.md#restore-a-database-whose-file-is-gone) |
 | <a id="data_chain_cycle"></a>`DATA_CHAIN_CYCLE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="data_chain_link_range"></a>`DATA_CHAIN_LINK_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
@@ -1429,19 +1744,20 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="document_layout_generation_unknown"></a>`DOCUMENT_LAYOUT_GENERATION_UNKNOWN` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="document_layout_translation_failed"></a>`DOCUMENT_LAYOUT_TRANSLATION_FAILED` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="document_payload_corrupt"></a>`DOCUMENT_PAYLOAD_CORRUPT` | StructuralCorruption | A stored row breaks its schema's layout. No field of it is read as NULL, and the collection is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="doc_spill_corrupt"></a>`DOC_SPILL_CORRUPT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="doc_spill_corrupt"></a>`DOC_SPILL_CORRUPT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. On 1.0.0 and 1.0.1, [check first](../troubleshooting.md#a-healthy-database-stops-with-doc_spill_corrupt-on-100-or-101): a healthy database can report it. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="doc_spill_length"></a>`DOC_SPILL_LENGTH` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="engine_quarantined"></a>`ENGINE_QUARANTINED` | StructuralCorruption | The database is quarantined, and the message names each fault that refuses the statement. Read `[Mnemic].[Health]`, deal with each fault, then resume or reopen. | [Refusal message](health.md#refusal-message-shape) |
 | <a id="enum_definition_missing"></a>`ENUM_DEFINITION_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="enum_page_corrupt"></a>`ENUM_PAGE_CORRUPT` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="fk_cascade_primary_key_missing"></a>`FK_CASCADE_PRIMARY_KEY_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="fk_cascade_temporal_metadata_missing"></a>`FK_CASCADE_TEMPORAL_METADATA_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="format_level_record_damaged"></a>`FORMAT_LEVEL_RECORD_DAMAGED` | StructuralCorruption | The data directory's record of its write format ceiling is damaged, so the server refuses to start rather than raise the ceiling past a hold. Restore the server's data directory from a backup. | [Write format ceiling](../operations.md#the-write-format-ceiling) |
 | <a id="fsm_deferred_free_not_stamped"></a>`FSM_DEFERRED_FREE_NOT_STAMPED` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="fsm_page_corrupt"></a>`FSM_PAGE_CORRUPT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="fsm_page_not_free"></a>`FSM_PAGE_NOT_FREE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="fsm_page_not_free"></a>`FSM_PAGE_NOT_FREE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. On 1.0.0 and 1.0.1, a crash can cause it with every row intact: upgrade instead, and do not run `SHRINK` first. | [After a crash on 1.0.0 or 1.0.1](../troubleshooting.md#every-write-fails-with-fsm_page_not_free-after-a-crash-on-100-or-101) |
 | <a id="header_anchor"></a>`HEADER_ANCHOR` | StructuralCorruption | The open is refused before the database serves. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="header_encryption"></a>`HEADER_ENCRYPTION` | StructuralCorruption | The file header's encryption fields are malformed, so the open is refused. Restore the database from a backup. | [Data at rest](../security.md#data-at-rest) |
-| <a id="header_format_version"></a>`HEADER_FORMAT_VERSION` | StructuralCorruption | The file has a database format other than version 1, which this engine reads. Create the database with this engine and load its data again. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_format_version-or-header_storage_layout) |
+| <a id="header_format_version"></a>`HEADER_FORMAT_VERSION` | StructuralCorruption | The file has a database format other than versions 1 and 2, which this engine reads. Create the database with this engine and load its data again. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_format_version-or-header_storage_layout) |
 | <a id="header_magic"></a>`HEADER_MAGIC` | StructuralCorruption | The file is not a Mnemic database, or both copies of its header were overwritten. Open the right file, or restore a backup. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_magic) |
 | <a id="header_page_count"></a>`HEADER_PAGE_COUNT` | StructuralCorruption | The open is refused before the database serves. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="header_page_size"></a>`HEADER_PAGE_SIZE` | StructuralCorruption | The file was created with another page size than the engine opens it with, 8,192 bytes on a server. Open it with its own page size. | [Troubleshooting](../troubleshooting.md#an-open-fails-with-header_page_size) |
@@ -1456,7 +1772,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="hook_breaker_per_invocation_domain"></a>`HOOK_BREAKER_PER_INVOCATION_DOMAIN` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
 | <a id="hook_breaker_registry_required"></a>`HOOK_BREAKER_REGISTRY_REQUIRED` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
 | <a id="hook_ddlobserver_failed"></a>`HOOK_DDLOBSERVER_FAILED` | PluginFault | A plugin failed after a schema change. The change applied, and the plugin's own copy of it may lag. Check the plugin. | [Health](health.md) |
-| <a id="hook_executioninterceptor_failed"></a>`HOOK_EXECUTIONINTERCEPTOR_FAILED` | PluginFault | A plugin failed before the statement ran, so it did not run. Check the plugin the message names. | [Health](health.md) |
+| <a id="hook_executioninterceptor_failed"></a>`HOOK_EXECUTIONINTERCEPTOR_FAILED` | PluginFault | A plugin failed before the statement ran, or before a connect created its database, so neither happened. Check the plugin the message names. | [Health](health.md) |
 | <a id="hook_mutationlogsubscriber_failed"></a>`HOOK_MUTATIONLOGSUBSCRIBER_FAILED` | PluginFault | A plugin's change observer failed. The write went on and its outcome does not depend on it. Check the plugin. | [Health](health.md) |
 | <a id="hook_pluginshutdown_failed"></a>`HOOK_PLUGINSHUTDOWN_FAILED` | PluginFault | A plugin failed while shutting down. The close went on. Check the plugin. | [Health](health.md) |
 | <a id="hook_policy_breaker_probes_invalid"></a>`HOOK_POLICY_BREAKER_PROBES_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
@@ -1469,14 +1785,20 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="hook_policy_timeout_invalid"></a>`HOOK_POLICY_TIMEOUT_INVALID` | ContractViolation | A plugin registered a hook policy the engine refuses, and the hook does not run. Correct the plugin. | [Health](health.md) |
 | <a id="hook_postcommitcallback_failed"></a>`HOOK_POSTCOMMITCALLBACK_FAILED` | ContractViolation | A health row for one post-commit callback that failed. The transaction committed: do not run it again. Check the plugin or the subscription it served. | [Health](health.md#faults-the-engine-reports) |
 | <a id="hook_readgate_failed"></a>`HOOK_READGATE_FAILED` | PluginFault | A plugin's read gate failed, which counts as an objection, so the statement fails with `PLUGIN_VETO`. Check the plugin. | [`PLUGIN_VETO`](#plugin_veto) |
+| <a id="hook_servergroup_failed"></a>`HOOK_SERVERGROUP_FAILED` | PluginFault | The plugin that provides the server group failed to say what became of a transaction, whose outcome is as unknown as before. Ask again, and check the plugin when it goes on failing. | [Ask what became of a transaction](transactions.md#ask-what-became-of-a-transaction) |
+| <a id="hook_sessionrouter_failed"></a>`HOOK_SESSIONROUTER_FAILED` | PluginFault | The plugin that routes sessions to other servers failed, so the connect was refused and the connection holds the session it held before. Check the plugin the message names. | [Routed sessions](../Protocol/connection.md#routed-sessions) |
+| <a id="hook_statementanswerannotator_failed"></a>`HOOK_STATEMENTANSWERANNOTATOR_FAILED` | PluginFault | A plugin that sets values on statement answers failed. The answer went out as it was, without that plugin's values, and nothing is refused. Check the plugin. | [Health](health.md#faults-the-engine-reports) |
 | <a id="hook_writeguard_failed"></a>`HOOK_WRITEGUARD_FAILED` | PluginFault | A plugin's write guard failed, which counts as an objection, so the statement fails with `PLUGIN_VETO`. Check the plugin. | [`PLUGIN_VETO`](#plugin_veto) |
 | <a id="implicit_lifecycle_duplicate"></a>`IMPLICIT_LIFECYCLE_DUPLICATE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="implicit_rollback_cleanup_failed"></a>`IMPLICIT_ROLLBACK_CLEANUP_FAILED` | ContractViolation | A failed write could not undo all its changes in memory, and the database is quarantined. Reopen the database. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="index_backfill_slot_corrupt"></a>`INDEX_BACKFILL_SLOT_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
+| <a id="index_build_gate_contract"></a>`INDEX_BUILD_GATE_CONTRACT` | ContractViolation | The server plugin that decides whether the database builds an index failed while it was asked about the statement's index, so the statement failed before it built anything. Nothing was written. Running the statement again fails the same way while the plugin does. Report it to the plugin's author with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="index_ddl_serialization_owner"></a>`INDEX_DDL_SERIALIZATION_OWNER` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_entries_disagree"></a>`INDEX_ENTRIES_DISAGREE` | StructuralCorruption | A health row, never quarantining: `VERIFY DATABASE` found an index that disagrees with its collection's rows. The row's message says whether to drop the index and create it again in one migration, or to save the rows, since the index can be right and the rows older or lost. | [Damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index) |
 | <a id="index_include_row_corrupt"></a>`INDEX_INCLUDE_ROW_CORRUPT` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="index_pointer_invalid"></a>`INDEX_POINTER_INVALID` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="index_redo_diverged"></a>`INDEX_REDO_DIVERGED` | ContractViolation | A health row, never quarantining: recovery could not replay an index, so the open rebuilds it from its collection's rows. Nothing to fix. `ALTER ENGINE RESUME` clears the row. | [Health](health.md#faults-the-engine-reports) |
+| <a id="index_root_shared"></a>`INDEX_ROOT_SHARED` | ContractViolation | A health row, never quarantining: the catalog named a page for an index that is another index's or was given to something else since, as a crash after a restore on 1.0.0 or 1.0.1 can leave it. The open built every index again from the rows, and nothing is lost. Nothing to fix. `ALTER ENGINE RESUME` clears the row. | [After a restore](../troubleshooting.md#a-restored-database-does-not-open-after-a-crash-on-100-or-101) |
 | <a id="index_removal_gate_capacity_exhausted"></a>`INDEX_REMOVAL_GATE_CAPACITY_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="index_removal_gate_state_invalid"></a>`INDEX_REMOVAL_GATE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="index_removal_gate_unbalanced"></a>`INDEX_REMOVAL_GATE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1484,6 +1806,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="index_replacement_previous_missing"></a>`INDEX_REPLACEMENT_PREVIOUS_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="index_rollback_restore_collision"></a>`INDEX_ROLLBACK_RESTORE_COLLISION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="index_rollback_restore_lost"></a>`INDEX_ROLLBACK_RESTORE_LOST` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="index_root_not_committed"></a>`INDEX_ROOT_NOT_COMMITTED` | ContractViolation | An engine defect: a commit found an index whose start no commit had stored, and was refused so that no crash can empty the index. Later writes to the collection fail the same way until you restart the server or run `REOPEN DATABASE`. Nothing committed is lost. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="index_row_predicate_mismatch"></a>`INDEX_ROW_PREDICATE_MISMATCH` | StructuralCorruption | An index is damaged and its domain is quarantined. Rebuild it: resume its domain, then drop and create the index in a migration. Or restore a backup. | [Resume](health.md#alter-engine-resume) |
 | <a id="index_scalar_key_encoding_size_changed"></a>`INDEX_SCALAR_KEY_ENCODING_SIZE_CHANGED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="internal_error"></a>`INTERNAL_ERROR` | Internal | The server could not handle a request. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1506,6 +1829,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="lock_write_release_state_invalid"></a>`LOCK_WRITE_RELEASE_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="logical_write_csn_missing"></a>`LOGICAL_WRITE_CSN_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="log_row_unrenderable"></a>`LOG_ROW_UNRENDERABLE` | ContractViolation | A log row of the standalone server could not be written, so the server logged this row in its place. The work that logged goes on. Report it. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="master_database_reopen_failed"></a>`MASTER_DATABASE_REOPEN_FAILED` | Internal | A server plugin's reopen of the server's own database failed once it began, before or after the old instance closed, and the server stops, as a start that cannot open that database stops. An old instance that had not begun closing stays open until the server has stopped. Until it has stopped, a connect and an operation on its list of databases fail with this code, and a start of the server with what stopped the server. Read the log row's failure, and start the server again. A setting a plugin refused as the reopen opened the database stops the server as a refused setting stops a start, with [code 2](../troubleshooting.md#server-exits-with-configuration-code-2): fix it first. | [Server log](../configuration.md#standalone-server-log) |
 | <a id="matview_refresh_mode_invalid"></a>`MATVIEW_REFRESH_MODE_INVALID` | StructuralCorruption | The catalog is damaged and the database is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="migration_active_count_exhausted"></a>`MIGRATION_ACTIVE_COUNT_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="migration_active_count_unbalanced"></a>`MIGRATION_ACTIVE_COUNT_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1516,6 +1840,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="migration_statement_identity_reused"></a>`MIGRATION_STATEMENT_IDENTITY_REUSED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="migration_statement_park_unregistered"></a>`MIGRATION_STATEMENT_PARK_UNREGISTERED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="migration_statement_rows_outlived_read_admission_root"></a>`MIGRATION_STATEMENT_ROWS_OUTLIVED_READ_ADMISSION_ROOT` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="migration_statement_rows_outlived_statement"></a>`MIGRATION_STATEMENT_ROWS_OUTLIVED_STATEMENT` | ContractViolation | A plugin kept the rows a hook of a commit had asked for and read on after the statement that committed had ended. The read is refused. Report it to the plugin's author. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="mql_bound_dml_relation"></a>`MQL_BOUND_DML_RELATION` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="mql_bound_dml_suspended"></a>`MQL_BOUND_DML_SUSPENDED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="mql_bound_dml_typing"></a>`MQL_BOUND_DML_TYPING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1540,18 +1865,21 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="nested_result_shape"></a>`NESTED_RESULT_SHAPE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="nonce_counter_exhausted"></a>`NONCE_COUNTER_EXHAUSTED` | ContractViolation | The storage encryption used up its counter, so pages and the WAL are not written. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="page0_checksum"></a>`PAGE0_CHECKSUM` | StructuralCorruption | Both copies of the file's header are damaged, so the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="page_authentication"></a>`PAGE_AUTHENTICATION` | StructuralCorruption | An encrypted page fails authentication or needs a key the key file lacks, and the database is quarantined. Provide the key, or restore a backup. | [Data at rest](../security.md#data-at-rest) |
+| <a id="page_authentication"></a>`PAGE_AUTHENTICATION` | StructuralCorruption | An encrypted page fails authentication or needs a key the key file lacks, and the database is quarantined. Provide the key. If the key is right, the page is damaged: save the rows [before a restart](../troubleshooting.md#verify-database-reports-corruption), then restore a backup. When only `BACKUP`, `VERIFY DATABASE` or the check in the background meets the page, nothing may use it, and [`RECLAIM ORPHAN PAGES`](maintenance.md#reclaim-orphan-pages) and a reopen free it. If the damage is reported again after that, a page in use is damaged. | [Data at rest](../security.md#data-at-rest) |
 | <a id="page_chain_cycle"></a>`PAGE_CHAIN_CYCLE` | ContractViolation | An engine defect or a damaged file. Report it with the server log, and restore the database from a backup. | [Support](../troubleshooting.md#requesting-support) |
-| <a id="page_checksum"></a>`PAGE_CHECKSUM` | StructuralCorruption | A page failed its checksum, and the domain its owner names is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="page_checksum"></a>`PAGE_CHECKSUM` | StructuralCorruption | A page failed its checksum, and the domain its owner names is quarantined. Do not restart the server before you have saved the rows, since the database may not open again. Then restore a backup. When only `BACKUP`, `VERIFY DATABASE` or the check in the background meets the page, nothing may use it, and [`RECLAIM ORPHAN PAGES`](maintenance.md#reclaim-orphan-pages) and a reopen free it. If the damage is reported again after that, a page in use is damaged. | [Corruption](../troubleshooting.md#verify-database-reports-corruption) |
 | <a id="page_file_alignment"></a>`PAGE_FILE_ALIGNMENT` | StructuralCorruption | The file's length is no whole number of pages, so the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="page_header_invalid"></a>`PAGE_HEADER_INVALID` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="page_item_count"></a>`PAGE_ITEM_COUNT` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="page_read_lease_capacity"></a>`PAGE_READ_LEASE_CAPACITY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
-| <a id="page_scrub_corruption"></a>`PAGE_SCRUB_CORRUPTION` | StructuralCorruption | The background scrubber found a page whose checksum fails, before a statement read it. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="page_scrub_corruption"></a>`PAGE_SCRUB_CORRUPTION` | StructuralCorruption | The background scrubber or `VERIFY DATABASE` found a damaged page before a statement read it. Save the rows before a restart, then restore a backup. For a page that no collection or index uses, which `BACKUP` refuses, run `ALTER ENGINE RESUME`, then `RECLAIM ORPHAN PAGES`, then reopen the database instead of restoring. If the damage is reported again after that, a page in use is damaged. | [Corruption](../troubleshooting.md#verify-database-reports-corruption), [`RECLAIM ORPHAN PAGES`](maintenance.md#reclaim-orphan-pages) |
 | <a id="partial_filter_recompile"></a>`PARTIAL_FILTER_RECOMPILE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="partial_filter_rename_scan"></a>`PARTIAL_FILTER_RENAME_SCAN` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
-| <a id="plugin_recovery_required"></a>`PLUGIN_RECOVERY_REQUIRED` | StructuralCorruption | A plugin's derived state, such as a vector index, may miss a commit. Reopen the database, which rebuilds that state from its source. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="plugin_recovery_required"></a>`PLUGIN_RECOVERY_REQUIRED` | StructuralCorruption | A plugin's derived state may miss a commit. For a vector index it takes the server running out of memory, or a change of the index's definition whose outcome cannot be read back. Reopen the database, which rebuilds that state from its source. | [Recovery](health.md#faults-that-require-recovery) |
+| <a id="plugin_stop_requested"></a>`PLUGIN_STOP_REQUESTED` | Internal | A plugin asked the server to stop, for its configuration or on a failure it cannot serve past, and the server stops, or ends at once where the row says `Immediate`. Read the row's message, which names the plugin and what to fix, fix it and start the server again. | [Server log](../configuration.md#standalone-server-log) |
 | <a id="plugin_upsert_retry_state_invalid"></a>`PLUGIN_UPSERT_RETRY_STATE_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="portable_state_read_point_invalid"></a>`PORTABLE_STATE_READ_POINT_INVALID` | ContractViolation | An engine defect: a plugin's copy of the database's portable state is refused and nothing of it is written. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="positioned_read_invalidated"></a>`POSITIONED_READ_INVALIDATED` | ContractViolation | A server plugin read the database as of a position in its own order of commits before every commit at or below that position was written, and a commit at or below it was written afterwards. The commit went ahead. Only the plugin's read fails, on every later call, and the plugin reads again. If it repeats, report it to the plugin's author with the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="post_commit_callback_failed"></a>`POST_COMMIT_CALLBACK_FAILED` | ContractViolation | Work after a commit, such as sending notifications, failed. The transaction committed: do not run it again. Report it with the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="primary_key_schema_missing"></a>`PRIMARY_KEY_SCHEMA_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="projection_plan_invalid"></a>`PROJECTION_PLAN_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1577,6 +1905,8 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="schema_barrier_transition_set_missing"></a>`SCHEMA_BARRIER_TRANSITION_SET_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="seal_state_diverged"></a>`SEAL_STATE_DIVERGED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="server_loop_stopped"></a>`SERVER_LOOP_STOPPED` | Internal | A loop of the server, accepting connections or renewing the certificate, stopped on a failure, and the server stops. Read the log row's failure, and start it again. | [Server log](../configuration.md#standalone-server-log) |
+| <a id="plugin_grammar_failed"></a>`PLUGIN_GRAMMAR_FAILED` | PluginFault | The statement was not run, because the grammar a server plugin adds to MQL failed on its text. An open transaction can only be rolled back, and an open migration has rolled back. The server log names the grammar and where it failed, and quotes none of the text. Report it to the plugin's author. | [Troubleshooting](../troubleshooting.md#requesting-support) |
+| <a id="session_parameter_plugin_failed"></a>`SESSION_PARAMETER_PLUGIN_FAILED` | PluginFault | A plugin failed while it checked a value given for one of its settings, so the `SET` did nothing, or the connect that gave the value was refused. No health fault is recorded: the server log names the plugin. Check the plugin. | [Plugin parameters](maintenance.md#plugin-parameters) |
 | <a id="shutdown_catalog_read_gate_not_drained"></a>`SHUTDOWN_CATALOG_READ_GATE_NOT_DRAINED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="slot_index_out_of_range"></a>`SLOT_INDEX_OUT_OF_RANGE` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="slot_page_type_invalid"></a>`SLOT_PAGE_TYPE_INVALID` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
@@ -1591,11 +1921,12 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="spill_nonce_counter_exhausted"></a>`SPILL_NONCE_COUNTER_EXHAUSTED` | ContractViolation | The encryption of temporary spill files used up its counter, so the statement is refused. Restart the process. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="standalone_ddl_overlay_conflict"></a>`STANDALONE_DDL_OVERLAY_CONFLICT` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="standalone_ddl_overlay_missing"></a>`STANDALONE_DDL_OVERLAY_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
-| <a id="statistics_catalog_corrupt"></a>`STATISTICS_CATALOG_CORRUPT` | StructuralCorruption | A stored statistics row is damaged and the planner does not use it. Run `ANALYZE` on the collection again, or restore a backup. | [ANALYZE](analyze.md) |
+| <a id="statistics_catalog_corrupt"></a>`STATISTICS_CATALOG_CORRUPT` | StructuralCorruption | A stored row of planner statistics is damaged. When the database does not open because of it, keep a copy of the files, restore a backup, and run `VERIFY DATABASE` on it. When it is open, run `ANALYZE` on the collection again. | [ANALYZE](analyze.md) |
 | <a id="structural_barrier_bypass_missing"></a>`STRUCTURAL_BARRIER_BYPASS_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="structural_ddl_ownership_invalid"></a>`STRUCTURAL_DDL_OWNERSHIP_INVALID` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="structural_teardown_scope_unbalanced"></a>`STRUCTURAL_TEARDOWN_SCOPE_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="temporal_boundary_key_unresolved"></a>`TEMPORAL_BOUNDARY_KEY_UNRESOLVED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
+| <a id="temporal_boundary_not_in_hand"></a>`TEMPORAL_BOUNDARY_NOT_IN_HAND` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="temporal_retry_backlog_exhausted"></a>`TEMPORAL_RETRY_BACKLOG_EXHAUSTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="temporal_retry_backlog_unbalanced"></a>`TEMPORAL_RETRY_BACKLOG_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="temporal_slot_kind_mismatch"></a>`TEMPORAL_SLOT_KIND_MISMATCH` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
@@ -1604,7 +1935,7 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="temporal_unique_owner_resolver_missing"></a>`TEMPORAL_UNIQUE_OWNER_RESOLVER_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="temporal_valid_from_missing"></a>`TEMPORAL_VALID_FROM_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="temporal_version_valid_from_missing"></a>`TEMPORAL_VERSION_VALID_FROM_MISSING` | StructuralCorruption | Stored data is damaged and its domain is quarantined. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="transaction_completion_inside_operation"></a>`TRANSACTION_COMPLETION_INSIDE_OPERATION` | ContractViolation | A trigger or plugin tried to commit, roll back or end the transaction or migration whose statement still runs it, from an ordinary statement or from that `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` itself. The attempt is refused and the running statement keeps the outcome. Complete the transaction or migration from the session, after the statement. | [Transactions](transactions.md#details) |
+| <a id="transaction_completion_inside_operation"></a>`TRANSACTION_COMPLETION_INSIDE_OPERATION` | ContractViolation | A trigger or plugin tried to commit, roll back or end the transaction or migration whose statement still runs it, from an ordinary statement or from that `COMMIT`, `ROLLBACK`, `COMMIT MIGRATION` or `ABORT MIGRATION` itself. Or a plugin tried to commit on the same database from code a commit waits for: a plugin that takes part in the database's commits while it decided on a commit, or a plugin's hook that runs before a commit, with a commit that writes. The attempt is refused and the running statement keeps the outcome. Complete the transaction or migration from the session, after the statement. A plugin that takes part in commits writes elsewhere, and a hook that runs before a commit writes after that commit. | [Transactions](transactions.md#details) |
 | <a id="transaction_completion_owner_suspended"></a>`TRANSACTION_COMPLETION_OWNER_SUSPENDED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="transaction_hook_context_missing"></a>`TRANSACTION_HOOK_CONTEXT_MISSING` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="transaction_lifecycle_observer_failed"></a>`TRANSACTION_LIFECYCLE_OBSERVER_FAILED` | StructuralCorruption | A plugin's observer failed after a transaction ended, and the database is quarantined. Reopen the database, and check the plugin. | [Recovery](health.md#faults-that-require-recovery) |
@@ -1623,8 +1954,12 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="unpublished_collection_is_committed"></a>`UNPUBLISHED_COLLECTION_IS_COMMITTED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="unpublished_collection_not_empty"></a>`UNPUBLISHED_COLLECTION_NOT_EMPTY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="unpublished_collection_page_not_empty"></a>`UNPUBLISHED_COLLECTION_PAGE_NOT_EMPTY` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
-| <a id="vamana_consolidation_deferred"></a>`VAMANA_CONSOLIDATION_DEFERRED` | PluginFault | The vector index plugin could not merge recent changes into its index. A later commit tries again. Nothing to fix. | [Vector search](vectors.md) |
-| <a id="vamana_publication_recovery_required"></a>`VAMANA_PUBLICATION_RECOVERY_REQUIRED` | PluginFault | The vector index plugin could not publish a committed index generation. Exact search answers, and a later query tries again. Nothing to fix. | [Vector search](vectors.md) |
+| <a id="vamana_build_failed"></a>`VAMANA_BUILD_FAILED` | PluginFault | The vector index plugin could not build an index, so approximate searches of it read the whole collection. The message says why, and when the next attempt follows. A collection whose vectors outgrew one index needs fewer rows or a partial index. The row goes once an attempt succeeds. | [Memory and recovery](vectors.md#memory-and-recovery) |
+| <a id="vamana_build_outrun"></a>`VAMANA_BUILD_OUTRUN` | PluginFault | Commits change a collection faster than the vector index plugin can follow while it builds an index, so approximate searches of it read the whole collection. The row goes once the writes let up. | [Memory and recovery](vectors.md#memory-and-recovery) |
+| <a id="vamana_build_over_memory"></a>`VAMANA_BUILD_OVER_MEMORY` | PluginFault | The build of a vector index needs more memory than all builds of the server may use together, so it runs alone. The row goes when the build ends. | [Vector-index builds](../configuration.md#vector-index-builds) |
+| <a id="vamana_consolidation_deferred"></a>`VAMANA_CONSOLIDATION_DEFERRED` | PluginFault | The vector index plugin could not merge recent changes into its index, which goes on answering. It tries again by itself, and the row goes once it succeeds. | [Vector search](vectors.md) |
+| <a id="vamana_graph_damaged"></a>`VAMANA_GRAPH_DAMAGED` | PluginFault | A search found a vector index damaged at least three times in a row, each time within ten minutes after it was built, so what damages it lasts. Approximate searches answer exactly while it is out of service, and it is built again after a pause that grows. Check the disk, and run [`VERIFY DATABASE`](maintenance.md). The row goes once the index has served for ten minutes. | [Memory and recovery](vectors.md#memory-and-recovery) |
+| <a id="vamana_publication_recovery_required"></a>`VAMANA_PUBLICATION_RECOVERY_REQUIRED` | PluginFault | The vector index plugin could not open an index it had built. Exact search answers until the next attempt, which follows by itself. Nothing to fix. | [Vector search](vectors.md) |
 | <a id="vamana_reclamation_deferred"></a>`VAMANA_RECLAMATION_DEFERRED` | PluginFault | The vector index plugin could not free a replaced index's state. The next start frees it. Nothing to fix. | [Vector search](vectors.md) |
 | <a id="wal_archive_authentication_failed"></a>`WAL_ARCHIVE_AUTHENTICATION_FAILED` | StructuralCorruption | A sealed backup, a plugin snapshot or a protected archive object fails authentication: a short salt or tag, a chunk that fails, or framing that is cut or runs on. It quarantines nothing: the statement that read it fails. Restore another copy. | [Encrypted backups](../backup-restore.md#encrypted-backups) |
 | <a id="wal_archive_damaged"></a>`WAL_ARCHIVE_DAMAGED` | StructuralCorruption | An archive object does not parse, its digest or the segments' hash chain fails, or it contradicts the objects it is bound to, as does a progress record changed or removed under the writer that published it. It quarantines nothing: the open, the publication, such as `ARCHIVE WAL`, or the `RESTORE … USING ARCHIVE`, `VERIFY RESTORE` or retention statement that read it fails. Recover the archive from an independent copy, or take a new `REQUIRE PITR` backup. | [Point-in-time recovery](../wal-archiving-pitr.md) |
@@ -1632,11 +1967,11 @@ An open refuses a write-ahead log whose checksums are valid and whose transactio
 | <a id="wal_archive_writer_lease_invalid"></a>`WAL_ARCHIVE_WRITER_LEASE_INVALID` | ContractViolation | An archive provider returned a writer lease that is not valid, or a write used a lease for objects of another database: a defect of the engine or of the provider. Report it. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="wal_authentication"></a>`WAL_AUTHENTICATION` | StructuralCorruption | A WAL frame fails authentication or needs a key the key file lacks, so the WAL is not replayed. Provide the key, or restore a backup. | [Data at rest](../security.md#data-at-rest) |
 | <a id="wal_database_mismatch"></a>`WAL_DATABASE_MISMATCH` | StructuralCorruption | The WAL beside the file belongs to another database, so the open is refused. Put the database's own WAL beside it, or restore a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="wal_flush_failed"></a>`WAL_FLUSH_FAILED` | StructuralCorruption | A flush failed, so writes are refused until a reopen, and reads go on while it stands alone. Fix the disk, then reopen the database. | [Reads after a failed flush](health.md#reads-after-a-failed-wal-flush) |
+| <a id="wal_flush_failed"></a>`WAL_FLUSH_FAILED` | StructuralCorruption | A flush failed, so writes are refused until a reopen, and reads go on while it stands alone. A commit the flush reached may have taken effect: with flag `0x08` the Error says whether the outcome is unknown and names the transaction ([unknown commit outcomes](../Protocol/requests.md#unknown-commit-outcomes)). Fix the disk, then reopen the database. | [Reads after a failed flush](health.md#reads-after-a-failed-wal-flush) |
 | <a id="wal_header_invalid"></a>`WAL_HEADER_INVALID` | StructuralCorruption | The WAL's control block is not one the engine writes, so the open is refused. Restore the WAL, or the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="wal_missing"></a>`WAL_MISSING` | StructuralCorruption | The database was not closed cleanly and its WAL is not beside its file, as when the file was copied while the database was open, so the open is refused and the file stays as it was. Put the WAL back beside the file, or restore the database from a backup. | [Restoring by copying files](maintenance.md#pitfall-restoring-by-copying-files) |
 | <a id="wal_pagewrite_replay_invalid"></a>`WAL_PAGEWRITE_REPLAY_INVALID` | StructuralCorruption | A WAL record is invalid, so recovery writes nothing and the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
-| <a id="wal_segment_corrupt"></a>`WAL_SEGMENT_CORRUPT` | StructuralCorruption | A WAL segment the database needs is missing or damaged, so the open is refused. Restore the database from a backup. | [Restore](../backup-restore.md#restore-a-database) |
+| <a id="wal_segment_corrupt"></a>`WAL_SEGMENT_CORRUPT` | StructuralCorruption | A WAL segment the database needs is missing or damaged, so the open is refused, or the first commit that finds it. When the message names a file that is missing or cut short, put the undamaged file back into the `.wal.d` directory and open the database again. Otherwise restore the database from a backup. When a database opened without its last transaction, see [the steps to put it back](../troubleshooting.md#a-confirmed-transaction-is-missing-after-a-log-file-was-lost). | [Restore](../backup-restore.md#restore-a-database) |
 | <a id="wal_write_failed"></a>`WAL_WRITE_FAILED` | StructuralCorruption | A write to the WAL failed, such as on a full disk, and the WAL takes no more writes. Free the disk, then reopen the database. | [Recovery](health.md#faults-that-require-recovery) |
 | <a id="write_admission_duplicate_write_lease"></a>`WRITE_ADMISSION_DUPLICATE_WRITE_LEASE` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
 | <a id="write_context_depth_unbalanced"></a>`WRITE_CONTEXT_DEPTH_UNBALANCED` | ContractViolation | An engine defect: the operation is refused. Report it with the statement and the server log. | [Support](../troubleshooting.md#requesting-support) |
@@ -1820,3 +2155,4 @@ A query without a `WHERE` that an index answers, and without `LIMIT`, reads ever
 - [System collections](system-collections.md#mnemicerrorcatalog) — `[Mnemic].[ErrorCatalog]` lists every code with its class
 - [Troubleshooting](../troubleshooting.md) — a server that does not start, a client that cannot connect, a backup that fails
 - [Requests](../Protocol/requests.md#error) — the Error frame, which carries the class and the code
+- [Cluster errors](../Clustering/errors.md) — **Enterprise.** The codes that cluster statements, writes and reads fail with.

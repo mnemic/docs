@@ -73,9 +73,9 @@ Two transactions that write the same data at once cannot both commit: the second
 | Any other `ServerException`, or an exception the function throws | Rolls back and throws it at once. |
 | A `ConnectionException` before the `COMMIT` was written | Throws it on a connection. On a pool, runs the function again on a new lease. |
 | A `ConnectionException` after the `COMMIT` was written | Throws it and never runs the function again, since the transaction may have committed. |
-| A `ROLLBACK` that failed, or [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/health.md) | Closes the connection, whose end rolls the transaction back, and throws the failure with the rollback's suppressed in it. |
+| A `ROLLBACK` the server answers with an error, or [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/health.md) | Closes the connection, whose end rolls the transaction back, and throws the failure with the rollback's suppressed in it. |
 
-The function's work outside the database runs again with it, so write it to be repeatable. `RetryPolicy` and `TransactionOptions` change the attempts and the isolation:
+The function's work outside the database runs again with it, so write it to be repeatable. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. `RetryPolicy` and `TransactionOptions` change the attempts and the isolation:
 
 ```java title="src/main/java/Main.java"
 import io.mnemic.client.Connection;
@@ -125,6 +125,7 @@ It prints:
 - It waits a random time below a ceiling that starts at its initial delay, 20 milliseconds by default, and doubles after each attempt up to its maximum, 1 second.
 - An interrupt of the waiting thread ends the wait with a `CancelledException` ([cancellation](cancellation.md)).
 - An attempt after an error of a retryable class runs on the same connection, its session going on as it was.
+- The function may end the transaction itself, with a `COMMIT` or `ROLLBACK` statement. `runTransaction` then sends no `COMMIT` of its own and never runs the function again, whatever fails after it, and returns or throws what the function did. The `Transaction` a function gets refuses `commit()` and `rollback()` with an `IllegalStateException`.
 
 ### Which statement decides
 
@@ -135,13 +136,13 @@ A statement the client refused before sending it aborts nothing, and why the cli
 - One refused for what it holds, such as a value outside its type's range, or one cancelled before it was written, is the function's own failure when the function throws it, and nothing when the function catches it.
 - One refused because the connection had already ended reports that end: a `ConnectionException`, including after you closed the connection, or the `SessionTerminatedException` the client throws for every request once the server ended the session. It decides as the connection's end when the function throws it, and is nothing when the function catches it.
 
-A `COMMIT` that was written and never answered, because the connection ended before its answer arrived, has an unknown outcome, since it may have committed. The function never runs again for it.
+A `COMMIT` that was written and never answered, because the connection ended before its answer arrived, has an unknown outcome, since it may have committed. The function never runs again for it. A pool of [several servers](several-servers.md#when-the-outcome-is-unknown) asks first what became of it.
 
 ### Rollbacks
 
 The client sends the `ROLLBACK` that ends a failed attempt only while the session holds the transaction, as the last answer reports it ([session state](../../Protocol/requests.md#session-state)). A refused `COMMIT` already ended the transaction, and a connection that ended before the `ROLLBACK` was written rolled it back, so neither is followed by one.
 
-A `ROLLBACK` that was written and then failed stops the retries, whatever failure decided: the server refused it, the connection ended before its answer, or the server ended the session. The session may still hold the transaction, or may have run the `ROLLBACK` and failed unseen. After `ROLLBACK_CLEANUP_FAILED` the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
+A `ROLLBACK` the server answers with an error stops the retries, whatever failure decided, since the session may still hold the transaction. One whose answer never came, because the connection or the session ended, stops nothing: that end rolled the transaction back. The function then goes on as the failure that decides says, and nothing is said of the `ROLLBACK`. After `ROLLBACK_CLEANUP_FAILED` the database refuses ordinary statements until it is reopened ([health](../../MqlReference/health.md)).
 
 ### On a pool
 
@@ -151,6 +152,8 @@ On a pool, `runTransaction` runs on a leased connection, which it keeps for ever
 - an error of a retryable class decides and the connection ended after it.
 
 On a connection, which has no other to run the function on, that failure is thrown instead. Every statement other threads send on the connection meanwhile belongs to the transaction.
+
+A pool of [several servers](several-servers.md) counts only the attempts that ended in a `Conflict` or a `ResourcePressure`, with the waits of the `RetryPolicy` between them. After a `Transient` error, or when the server went away or stopped taking writes, it runs the function again without a count, for up to `selectTimeout` from the first such end on. A `RetryPolicy` of one attempt runs the function once there too, whatever ended it.
 
 ## A transaction step by step
 
@@ -200,6 +203,7 @@ committed <uuid>, open: false
 - `commit()` sends `COMMIT` only once every one of them succeeded. After a failed statement it rolls back instead and throws that failure, which `failure()` also holds.
 - When the `ROLLBACK` it writes then, or after a `COMMIT` that failed, fails too, it closes the connection and throws the failure with the rollback's suppressed in it, as `runTransaction` does.
 - `rollback()` of a transaction that ended does nothing. A `ROLLBACK` the server fails throws its failure and closes the connection, whose end rolls the transaction back.
+- End it with `commit()` or `rollback()`, never with a `COMMIT` or `ROLLBACK` sent as text. On a connection that other callers share, another transaction may have begun since, and the handle could then end that one. Give each caller a lease of its own ([the pool](pooling.md#leasing-a-connection)).
 - A transaction begun on a lease ends when the lease is given back ([the pool](pooling.md#leasing-a-connection)).
 - `id()` is the transaction's identifier, which another connection joins it by ([distributed transactions](#distributed-transactions)).
 
@@ -269,14 +273,31 @@ It prints:
 statement 1 failed with ServerException, 1 outcome before it, nothing committed
 ```
 
-At the first failure the statements not sent yet are withdrawn, those sent are cancelled and their answers read, and the transaction is rolled back, so nothing of the batch commits.
+At the first failure the statements not sent yet are withdrawn, those sent are cancelled and their answers read, and the transaction is rolled back. So nothing of the batch commits but what a statement [commits by itself](../server-groups.md#what-is-sent-again), such as a `COMMIT` or a `GRANT` in the batch.
+
+A `COMMIT`, a `ROLLBACK` or a `BEGIN TRANSACTION` among your statements is sent only once every statement before it succeeded, and nothing behind it before it succeeded too. When your statements ended the transaction themselves, `batch` sends no `COMMIT` of its own. Once a `COMMIT` of yours succeeded, its work stays saved. Whatever stops the batch later throws a `BatchException` with the outcomes up to there, also a timeout or a cancellation, which is then its `failure()`. So do not run the whole batch again ([the rule](../conventions.md#batches-that-end-their-transaction-themselves)).
 
 ### Details
 
 - The `BatchException` says which statement failed, as `index()`: -1 for the `BEGIN`, and the number of statements for the `COMMIT`. It holds the `outcomes()` before it and the `failure()`.
-- `BatchOptions` gives a batch its isolation, a timeout and a `CancelHandle`. A batch that times out or is cancelled throws a `RequestTimeoutException` or a `CancelledException`, with nothing of it committed.
+- `BatchOptions` gives a batch its isolation, a timeout and a `CancelHandle`. A batch that times out or is cancelled throws a `RequestTimeoutException` or a `CancelledException`, unless a statement of it saved something, or may have. That is a `COMMIT` of yours that succeeded, or a statement outside a transaction that succeeded or was never answered. Then it throws the `BatchException`.
 - A batch of no statements sends nothing and returns no outcomes, and telemetry reports it as a batch of size 0.
 - On a pool, a batch runs on one lease, and a batch of no statements on none. So it returns no outcomes at once, also on a pool you closed or whose every connection is leased.
+- A pool of [several servers](several-servers.md) sends a batch again when it failed before its `COMMIT` was written and another attempt can help, for as long as it does a statement. That holds for a batch whose every statement begins with `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`. Any other, such as one with a `COMMIT` or a `GRANT`, may have saved something by then, so it is sent again only when nothing of it was written, not even its `BEGIN`.
+
+## Unknown commit outcomes
+
+A `TransactionOutcomeUnknownException` says that a commit may have committed: running the work again may apply it twice. It is a `ServerException` with the class and the code the server answered, so code that decides by the code goes on doing so. Its `transactionId()` names the transaction. The client throws it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with `RequestOptions`' `reportCommitOutcome()`. A batch throws it in place of its `BatchException`, which says that nothing committed. `runTransaction` never runs its work again after one, and `isRetryable()` says no.
+
+A `COMMIT` written whose answer never came, as when the connection ended, throws a `ConnectionException` whose `outcome()` is `UNKNOWN`. Build the `ConnectionOptions` with `reportUnknownCommitOutcomes(true)`, and it throws a `TransactionOutcomeUnknownException` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its cause the connection's failure. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+A batch throws that exception too, never a `BatchException`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice. When the statements end the batch's transaction themselves and begin another, `transactionId()` names the one the last `COMMIT` was sent into. What the server says of it speaks of that transaction alone: when it did not commit, what an earlier `COMMIT` of yours saved is saved all the same. A `COMMIT` among the statements whose answer never came names none, so it throws the `ConnectionException` with the option too ([batches](../conventions.md#batches)).
+
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its answer, or in the middle of its rows, is reported by the transaction it named, whether you read the rows with `query` or `execute`. One sent beside another request is reported by the connection's failure.
+
+A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+
+On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
 ## Distributed transactions
 

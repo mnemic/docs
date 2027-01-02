@@ -33,7 +33,10 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[Enums]`](#mnemicenums) | Each enum and its values. |
 | [`[Mnemic].[Types]`](#mnemictypes) | Each named composite type and its fields. |
 | [`[Mnemic].[Indexes]`](#mnemicindexes) | Each index of each collection. |
+| [`[Mnemic].[IndexesOutOfUse]`](#mnemicindexesoutofuse) | The indexes that queries do not read, with why and what to do. |
 | [`[Mnemic].[IndexBuilds]`](#mnemicindexbuilds) | The online index builds running. |
+| [`[Mnemic].[IndexBuildStates]`](#mnemicindexbuildstates) | The online index builds running, as plugins see them, and the builds of plugins' own indexes: their phase and their runs. |
+| [`[Mnemic].[StagedIndexBuilds]`](#mnemicstagedindexbuilds) | The [staged index builds](indexes.md#staged-builds) between their first and last commit, a real collection. |
 | [`[Mnemic].[Constraints]`](#mnemicconstraints) | Each primary key, `CHECK`, unique and foreign-key constraint. |
 | [`[Mnemic].[ForeignKeys]`](#mnemicforeignkeys) | Each foreign key. |
 | [`[Mnemic].[CollectionStats]`](#mnemiccollectionstats) | Each collection's counts and statistics summary. |
@@ -44,9 +47,11 @@ Most system collections are virtual: the engine builds their rows when a stateme
 | [`[Mnemic].[CreatedBy]`](#mnemiccreatedby) | The attribution policy. |
 | [`[Mnemic].[Capabilities]`](#mnemiccapabilities) | The database's effective settings. |
 | [`[Mnemic].[Version]`](#mnemicversion) | The server's release and the database's format. |
+| [`[Mnemic].[FormatLevel]`](#mnemicformatlevel) | The write format ceiling, the format levels the release reads and writes, and the database's level. |
 | [`[Mnemic].[Keywords]`](#mnemickeywords), [`[Mnemic].[Functions]`](#mnemicfunctions) | The words MQL reads as keywords, and the functions the server looks up by name. |
 | [`[Mnemic].[ErrorCatalog]`](#mnemicerrorcatalog) | Every error code. |
 | [`[Mnemic].[ActiveQueries]`](#mnemicactivequeries), [`[Mnemic].[Sessions]`](#mnemicsessions), [`[Mnemic].[Transactions]`](#mnemictransactions) | The statements running, the connections open, and the transactions open. |
+| [`[Mnemic].[Servers]`](#mnemicservers) | The servers that hold the same data as this one, and which of them takes writes. |
 | [`[Mnemic].[Locks]`](#mnemiclocks), [`[Mnemic].[LockTimeoutsBySite]`](#mnemiclocktimeoutsbysite), [`[Mnemic].[MigrationDrains]`](#mnemicmigrationdrains) | Waits for locks, and the migrations waiting for statements to leave. |
 | [`[Mnemic].[Health]`](#mnemichealth), [`[Mnemic].[Metrics]`](#mnemicmetrics) | The database's faults and its counters. |
 | [`[Mnemic].[SlowQueries]`](#mnemicslowqueries), [`[Mnemic].[StatementStats]`](#mnemicstatementstats) | Recent slow statements, and running totals per kind of statement. |
@@ -55,10 +60,12 @@ Most system collections are virtual: the engine builds their rows when a stateme
 ### Rules
 
 - Every system collection is read-only. A write to one fails with [`RESERVED_NAMESPACE`](errors.md#reserved_namespace), and so does a schema change in the `[Mnemic]` namespace.
+- A read of a system collection needs `Read` on the database. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) reads `[Mnemic].[Sessions]`, `[Mnemic].[ActiveQueries]`, `[Mnemic].[Transactions]`, `[Mnemic].[Locks]`, `[Mnemic].[LockTimeoutsBySite]`, `[Mnemic].[MigrationDrains]`, `[Mnemic].[Health]`, `[Mnemic].[Version]` and `[Mnemic].[Capabilities]` on any database without it, in a query that reads nothing else, calls no function, and has no join, derived source, `WITH`, set operation, `AS OF` or `IN BETWEEN`.
 - Names compare without regard to case, as every collection name does, so `[mnemic].[health]` reads `[Mnemic].[Health]`.
 - A virtual collection is the state of one moment and keeps no history: `AS OF`, `IN BETWEEN` and `LAST PER` on one fail with [`WRONG_OBJECT_TYPE`](errors.md#wrong_object_type).
 - A virtual collection joined to another relation holds the same rows, under the same rules of who sees what, as when it is the `FROM` source. It is read once per statement, so it takes part in every kind of join, `APPLY` and correlated subquery. `EXPLAIN` shows it as a `System input:`.
 - A read of the catalog sees a migration wholly or not at all, never an old list of collections beside new schema rows. `DESCRIBE COLLECTION` holds to the same rule.
+- In a transaction, the catalog collections show the database as it is now, with what other sessions changed since `BEGIN TRANSACTION`. Only the rows of your own collections come from the transaction's snapshot.
 - A result's total count, when your client asks for it, counts the rows before `SKIP` and `LIMIT` ([request options](connecting.md#request-options)).
 - A name of an enum or named type in a catalog row is spelled as MQL writes it, `[Ns].[Name]` in a namespace and `[Name]` at the top level, so you can paste it back into a statement, filter on it and pass it to `ENUM_VALUE`.
 - The catalog collections list only the collections a user sees: never one the engine keeps for itself, nor the generation of a materialized view that a refresh replaced ([materialized views](materialized-views.md#refresh-transaction-scope)).
@@ -162,13 +169,28 @@ One row for each index of each collection, as PostgreSQL's `pg_indexes` has.
 | `ExpireAfterTicks` | `INT64` (nullable) | An expiry index's lifetime in 100-nanosecond ticks, `0` for an absolute deadline, and `NULL` without expiry ([expiry indexes](indexes.md#expiry-indexes)). |
 | `RootPageId` | `INT64` (nullable) | The page the index starts at, and `NULL` while the index has no page. An index takes its first page with its first entry. |
 
+An index that is out of use has a row too, with `NULL` for `RootPageId`. The next section lists those alone.
+
+### `[Mnemic].[IndexesOutOfUse]`
+
+One row for each index that writes do not keep and queries do not read. It is empty in a database whose indexes are all in use.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `CollectionName`, `IndexName`, `KeyFields` | `STRING` | The index, as `[Mnemic].[Indexes]` names it. |
+| `State` | `STRING` | `BuiltAgain` when its pages were damaged as the database opened, and the engine builds it from the rows in the background. `DoesNotFit` when its definition does not fit the collection, which stays so until a statement changes it. |
+| `Advice` | `STRING` | Why it is out of use and what to do, with the statement that drops it. |
+
+- A `UNIQUE` index out of use keeps no value unique, so `[Mnemic].[Constraints]` does not list it.
+- [Index details](indexes.md#indexes-out-of-use) says how an index gets out of use.
+
 ### `[Mnemic].[IndexBuilds]`
 
 One row for each online `CREATE INDEX` or `ALTER INDEX` build that is running ([online index build](indexes.md#online-index-build--with-online--on)). A user without `UserAdmin` gets the columns with no rows.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `BuildId` | `GUID` | The build's id. |
+| `BuildId` | `GUID` | The build's id, which [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) names. A staged build shows its own id, as `[Mnemic].[StagedIndexBuilds]` does. |
 | `CollectionName`, `IndexName`, `KeyFields` | `STRING` | The index being built. |
 | `State` | `STRING` | `Registered`, `Backfilling`, `Publishing` or `Failed`. |
 | `RowsScanned` | `INT64` | The live rows the backfill has visited, before filtering. |
@@ -179,6 +201,39 @@ One row for each online `CREATE INDEX` or `ALTER INDEX` build that is running ([
 - A row leaves when its build ends, whatever the end. The view keeps no history of builds.
 - The counts are no completion percentage: writes during the build change what it scans.
 - A committed write gives its pages back before the backfill meets them, so a count of waits that grows means a transaction kept a page past its commit. Each wait lasts at most the lock wait, after which the build fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout).
+- A [staged build](indexes.md#staged-builds) whose index is ready shows as `Publishing` until its publish or abandon step ends it. It tracks no entries then, as writes maintain its hidden index.
+
+### `[Mnemic].[IndexBuildStates]`
+
+One row for each online index build that is running, staged or whole, and for each defective record of a staged build, as a plugin reads them through `IPluginContext.IndexBuilds`. A plugin that keeps indexes of a kind of its own can show the builds it runs here too. A user without `UserAdmin` gets the columns with no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `BuildId` | `GUID` | The build's id, as in `[Mnemic].[IndexBuilds]`, which shows no build of a plugin's own index. |
+| `CollectionName`, `IndexName` | `STRING` | The collection's name now, and the index being built. The collection's name is empty for a `Defective` record whose collection the database does not hold. |
+| `Kind` | `STRING` | `Create` for a new index, `AlterInclude` for a new tree of an index whose included fields change, `Plugin` for an index of a plugin's own kind. |
+| `PluginId`, `PluginIndexKind` | `GUID`, `STRING` (nullable) | For `Plugin`, the plugin that keeps the index and its own name for the kind. `NULL` otherwise. |
+| `Rebuilds` | `BOOL` | True when the collection has the index already and the build makes it again, false for an index that takes effect once the build ends. |
+| `Staged` | `BOOL` | True for a staged build, false for one built whole. |
+| `Publisher` | `STRING` | `Local` when this database publishes or abandons the build. `Applied` when it applies the step that ends it from another database: one that began the build, or that takes writes while this one does not. |
+| `Phase` | `STRING` | `Registered`, `Backfilling`, `Ready` (a staged build's index is built and waits to publish), `Publishing`, `Failed` or `Defective`. |
+| `Attempts` | `INT32` | The runs the build began since the database opened. |
+| `ConsecutiveFailures` | `INT32` | The runs that failed since the last one that did not. A staged build runs again after a pause. |
+| `LastFailureCode` | `STRING` (nullable) | The [error code](errors.md) of the last failed run or refused step, and `NULL` while nothing failed. |
+| `RefusedSince` | `DATETIME` (nullable) | Since when a staged build's next step is refused for a reason that passes by itself, such as a transaction or a cursor that stays open. The build keeps what it has built and tries again. `NULL` while nothing refuses it. |
+| `WaitsFor` | `GUID` (nullable) | The open transaction whose end the staged build of a plugin's index waits for, such as the migration that renames a field of a vector index: a `TransactionId` of [`[Mnemic].[Transactions]`](#mnemictransactions). The session that opened it ends the wait with `COMMIT MIGRATION` or `ABORT MIGRATION`. `NULL` while the build waits for none, and for every other build. |
+| `RowsScanned` | `INT64` | The rows the build's current or last scan read. |
+
+A build that is `Ready` stays so while its collection is written, with two exceptions, after which it is `Failed` until its next run has built the index again:
+
+- A build that changes an index's included fields tracks the rows written while it waits, and fails once there are more than an online build tracks.
+- A unique index built by a database that applies another one's writes fails when such a write meets another row's key in it.
+
+A `Defective` row is a record of a staged build that the database could not continue when it opened, which only a defect or a damaged file leaves. Nothing runs for it, and the log says what is wrong with it. A statement that changes the collection's definition fails with [`INDEX_BUILD_IN_PROGRESS`](errors.md#index_build_in_progress) while the row is there. [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) with its `BuildId` clears it, and the index can be built again.
+
+A `Defective` row of a plugin's index also stands for a build whose plugin is not loaded. It keeps the collection from being dropped or replaced and the index from being built, and other changes of the definition go on. Once the database opens with the plugin again, the build goes on.
+
+A plugin can also show a build that it runs by itself, without a statement. `CANCEL INDEX BUILD` refuses its `BuildId` with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
 
 ### `[Mnemic].[Constraints]`
 
@@ -327,6 +382,29 @@ The [database diagrams](diagrams.md) `CREATE DIAGRAM` stores, a real collection 
 
 The `DIAGRAM` statements and the drop of a diagrammed relation are the only writes. A row that is not exactly what they write is damage, reported with a `DDL_CATALOG_*` code ([engine faults](errors.md#engine-faults)), never a diagram drawn in part.
 
+### `[Mnemic].[StagedIndexBuilds]`
+
+One row per [staged index build](indexes.md#staged-builds) between its first commit and its last, a real collection the first staged build creates. Before it, a read returns no rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `BuildId` | `GUID` | The build's id, which [`CANCEL INDEX BUILD`](cancellation.md#cancel-index-build) names. |
+| `CollectionId` | `INT32` | The collection it indexes. |
+| `IndexId` | `GUID` | The identity the index takes. |
+| `IndexName` | `STRING` | The index's name. |
+| `Kind` | `INT32` | `0` for `CREATE INDEX`, `1` for `ALTER INDEX ... INCLUDE`, `2` for an index of a plugin's own kind. The fields from `IndexKind` to `ExpireAfter` say nothing about such an index. |
+| `IndexKind` | `INT32` | The index's kind. |
+| `KeyFields`, `IncludeFields` | `STRING` | The key and include fields, as JSON arrays. |
+| `FilterText` | `STRING` | The partial index's filter, or empty. |
+| `IsUnique` | `BOOL` | Whether the index is unique. |
+| `ExpireAfter` | `INT64` | The expiry in ticks, or `0`. |
+| `StatementText` | `STRING` | The statement that began the build. |
+| `StatementInstant` | `INT64` | When that statement ran, in UTC ticks. |
+| `Defective` | `BOOL` | True for a row that stayed while another build of its collection began or ended, or, for a plugin's index, another build of that index. No open continues its build, and `[Mnemic].[IndexBuildStates]` shows it as `Defective`. |
+| `PluginId`, `PluginIndexKind` | `GUID`, `STRING` (nullable) | For `Kind` `2`, the plugin that keeps the index and its own name for the kind. `NULL` otherwise. |
+
+The build's first commit inserts the row and its last commit deletes it.
+
 ### `[Mnemic].[CreatedBy]`
 
 <a id="createdby-policy-and-collection-participation"></a>
@@ -394,10 +472,29 @@ One row: the release and the database's format, as PostgreSQL's `version()` retu
 |---|---|---|
 | `Product` | `STRING` | `Mnemic`. |
 | `Version` | `STRING` | The release and the source revision it was built from, such as `1.0.0+bdc3c49…`, as a server's [Connect-Ok](../Protocol/connection.md#connect-ok) names it. |
-| `FormatVersion` | `INT32` | The database file's format version ([compatibility](../compatibility.md)). |
+| `FormatVersion` | `INT32` | The database file's format version: `1`, or `2` once a plugin that takes part in the database's commits has registered ([compatibility](../compatibility.md#one-version-for-each-format-and-protocol)). |
 | `PageSize` | `INT32` | The page size in bytes. |
 | `Runtime`, `Os`, `ProcessArchitecture` | `STRING` | What the server runs on. |
 | `AppliedCommitSequenceNumber` | `INT64` | The last commit applied to the database's pages. |
+
+### `[Mnemic].[FormatLevel]`
+
+One row: the [write format ceiling](../operations.md#the-write-format-ceiling), the highest format level the server writes, what holds it, the levels the release reads and writes, and the level the database's file needs ([format levels](../compatibility.md#format-levels)).
+
+```sql
+FROM [Mnemic].[FormatLevel] SELECT [Ceiling], [HeldByOperator], [NewestLevel], [DatabaseLevel];
+```
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Ceiling` | `INT32` | The highest level the server writes. |
+| `Held` | `BOOL` | `TRUE` while the operator or a loaded plugin holds the ceiling, which then stays where it is at a start. |
+| `HeldByOperator` | `BOOL` | `TRUE` while the operator holds it, with [`ALTER SERVER HOLD FORMAT LEVEL`](maintenance.md#alter-server-hold-format-level) or `MNEMIC_INITIAL_FORMAT_LEVEL`. |
+| `HeldBy` | `STRING` (nullable) | The names of the loaded plugins that hold it, separated by `, `, or `NULL` for none. |
+| `OldestReadableLevel`, `OldestWritableLevel`, `NewestLevel` | `INT32` | The levels the release reads, from `OldestReadableLevel` to `NewestLevel`, and writes, from `OldestWritableLevel` to `NewestLevel`. |
+| `DatabaseLevel` | `INT32` | The level the database's file needs: `1`, or `2` once its file is version `2`. |
+
+An engine a .NET application opens without a server shows the ceiling its options set, with `Held` `FALSE`.
 
 ### `[Mnemic].[Keywords]`
 
@@ -463,11 +560,33 @@ One row for each open client connection, as PostgreSQL's `pg_stat_activity` has.
 | `ConnectedAtUtc` | `DATETIME` | When it connected. |
 | `LastActivityUtc` | `DATETIME` (nullable) | Its last activity. |
 
-A user without `UserAdmin` sees only the sessions of their own user name, and a session before its sign-in is hidden from them.
+A user without `UserAdmin` sees only the sessions of their own user name, and a session before its sign-in is hidden from them. A holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) sees every session.
+
+### `[Mnemic].[Servers]`
+
+One row for each server of this server's [server group](../Protocol/server-groups.md): the servers that hold the same data, where clients reach them and which one takes writes. It is empty on a server that belongs to none. The server alone never does, and a server plugin may provide a group.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ServerId` | `STRING` | The server's name in the group. |
+| `Host` | `STRING` | The host a client connects to, an IPv6 address without brackets. |
+| `Port` | `INT32` | The port a client connects to. |
+| `Fingerprint` | `STRING` (nullable) | The [fingerprint](../security.md#certificate-fingerprints) of its certificate, 64 hexadecimal digits, when the group gives it. |
+| `IsThisServer` | `BOOL` | Whether it is the server that answers. |
+| `TakesWrites` | `BOOL` | Whether the server that answers believes this one takes writes. |
+| `ServesReads` | `BOOL` (nullable) | Whether it answers reads of current data. This and the next four columns are `NULL` on every row but this server's own. |
+| `ServesStaleReads` | `BOOL` (nullable) | Whether it answers reads that allow data up to an age. |
+| `AnswersOutcomes` | `BOOL` (nullable) | Whether it answers [`SHOW TRANSACTION OUTCOME`](transactions.md#ask-what-became-of-a-transaction). |
+| `StalenessMs` | `INT64` (nullable) | How many milliseconds its data is behind at most, and `NULL` when it does not know. |
+| `Reason` | `STRING` (nullable) | Why it takes no writes, a stable code such as `MAINTENANCE`, when it gives one. |
+| `GroupId` | `GUID` | The group's identity. |
+| `Epoch` | `INT64` | A number that rises each time another server takes the writes. |
+
+Every user who may read the database sees every row, since a client needs the addresses to connect.
 
 ### `[Mnemic].[Transactions]`
 
-One row for each transaction a session opened with `BEGIN TRANSACTION`, and each open migration. Only `UserAdmin` sees rows.
+One row for each transaction a session opened with `BEGIN TRANSACTION`, and each open migration. Only `UserAdmin` and a holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) see rows, and no column holds a key, a value or a statement's text.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -481,7 +600,7 @@ A statement outside a transaction is not listed, except while it runs one of its
 
 ### `[Mnemic].[Locks]`
 
-One row for each lock a transaction holds or waits for, among those the deadlock detector tracks, as PostgreSQL's `pg_locks` has for its locks. Only `UserAdmin` sees rows, and the view is empty while deadlock detection is off.
+One row for each lock a transaction holds or waits for, among those the deadlock detector tracks, as PostgreSQL's `pg_locks` has for its locks. Only `UserAdmin` and a holder of [`ServerMonitor`](auth-admin.md#roles-and-permissions) see rows, and the view is empty while deadlock detection is off.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -491,6 +610,8 @@ One row for each lock a transaction holds or waits for, among those the deadlock
 | `Cost` | `INT64` | A waiter's cost when the detector picks a victim, and `0` for a lock held. |
 
 The tracked resources are a collection a commit publishes (`commitflush:<collection>`, and `commitflush:<collection>:apply:<transaction>` for a commit that applies after another), a unique key another transaction is deleting or moving (`indexowner:<transaction>`), and a data page another transaction writes (`pageowner:<transaction>`). So the view is empty while no write runs.
+
+Each resource names a kind, a collection's number and a transaction's id, never a key or a value. A holder of `ServerMonitor` without `UserAdmin` reads each resource of these forms whole, and any other resource by its kind alone, such as `commitflush`.
 
 ### `[Mnemic].[LockTimeoutsBySite]`
 
@@ -550,6 +671,7 @@ One row of the database's counters since it opened. A count stops at the largest
 | `WalDurablePasses`, `WalDurableBarriers` | Passes that made commits durable, which concurrent commits share, and the device flushes they needed. `TransactionCommits / WalDurablePasses` is about the commits each pass carried. |
 | `WalPageImageBytes`, `WalCompressedPageImageBytes`, `WalPageDeltaBytes`, `WalPageOperationBytes` | The bytes commits logged as whole pages, compressed whole pages, changed ranges of pages, and index changes, which show how much of the WAL each takes. |
 | `Checkpoints`, `WalPageImageCoverageDrops` | Checkpoints that finished, after which a page's next change is logged whole again, and pages a write outside the WAL made the next change log whole. |
+| `AppliedChangeSets`, `AppliedChangeSetGroups` | Changes from another database that a plugin applied, and the commits that carried them: a change applied alone adds one to each, and a batch adds its count to the first and one to the second for each commit it was applied in, one unless its writes took long enough to split it. `AppliedChangeSets / AppliedChangeSetGroups` is about the changes each such commit carried. Both are `0` while no plugin applies changes. |
 
 <a id="retries"></a>
 
@@ -559,14 +681,16 @@ The four `Retried` counts each count one discarded attempt of work that the serv
 - a standalone `UPSERT` that lost its insert race ([UPSERT](dml.md#insert--on-conflict-upsert));
 - a `DIAGRAM` statement, and the server's own audit writes;
 - a relational subscription after a serializable conflict ([subscriptions](subscriptions.md));
-- a plugin's upsert.
+- a plugin's upsert;
+- the first commit of an index build in steps, and the only commit of a vector index built in one, while the server itself changes the catalog ([staged builds](indexes.md#staged-builds));
+- compaction, of a [`DEFRAGMENT`](maintenance.md#defragment), a [`SHRINK`](maintenance.md#shrink) or in the background, that gave way to a read, a write or an index build of the collection.
 
 How they count:
 
 - By the failure that ended the attempt. `RetriedConflicts` counts [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww), [`TX_CONFLICT_SERIALIZABLE`](errors.md#tx_conflict_serializable) and a lost insert race's [`UNIQUE_VIOLATION`](errors.md#unique_violation), `RetriedDeadlocks` a deadlock's victim and `RetriedLockTimeouts` an expired lock wait. `RetriedOtherTransients` counts every other transient code, such as [`WRITE_CONTENTION`](errors.md#write_contention) from a retry that gave up within one, [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry) and [`WAL_ARCHIVE_UNAVAILABLE`](errors.md#wal_archive_unavailable).
 - The attempt that uses up the budget is not counted: its work fails, with [`WRITE_CONTENTION`](errors.md#write_contention) or the failure it met.
 - The engine never retries a transaction your client opened, so its conflicts and deadlocks reach your client and count in none of them.
-- The server's log records each retry as an information line naming where it ran, the collection, the code and the attempt. The engine's meter counts the same as `mnemic.retries`, tagged by `cause` and `collection`, and the detector's deadlocks as `mnemic.deadlocks`.
+- The server's log records each retry as an information line naming where it ran, the collection, the code and the attempt. The engine's meter counts the same as `mnemic.retries`, tagged by `cause` and `collection`, and the detector's deadlocks as `mnemic.deadlocks`. The `cause` is `stalled` for one retry of compaction, when reads or writes have kept it from every page of a collection for ten minutes, and the log then warns of it once.
 
 ### `[Mnemic].[SlowQueries]`
 
@@ -603,7 +727,7 @@ The history holds only the read: `ALTER ENGINE SET SLOWQUERY` started before its
 | `Mql` | `STRING` | The statement's text, at most 4,096 characters, with every credential as `'***'`. |
 
 - The history keeps the newest statements up to its capacity, 1,024 unless `ALTER ENGINE SET SLOWQUERY` sets another, and it is empty after the database reopens.
-- A user without `UserAdmin` sees only their own statements, since the text holds its literals, and a statement no user name is recorded for is hidden from them.
+- A user without `UserAdmin`, even one who holds `ServerMonitor`, sees only their own statements, since the text holds its literals, and a statement no user name is recorded for is hidden from them.
 
 ### `[Mnemic].[StatementStats]`
 

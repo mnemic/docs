@@ -88,7 +88,7 @@ A batch of two or more statements is one span, named `BATCH` and the keyword the
 | `db.operation.batch.size` | The number of statements of a batch of two or more, and `0` for an empty batch. On the span only. |
 | `server.address`, `server.port` | The host as the URL writes it, an IPv6 address without its brackets, and the port of the URL. |
 | `error.type` | A failed statement's error class and code, such as `Conflict/TX_CONFLICT_FWW` or `Cancellation/CANCELLED`, or for a failure the server did not answer one of the values below. |
-| `db.response.status_code` | A failed statement's error code, when the server answered with one, and `SESSION_TERMINATED` for a statement a SessionTerminated notice failed, also one sent after it. |
+| `db.response.status_code` | A failed statement's error code, when the server answered with one, and `SESSION_TERMINATED` or `SESSION_ENDED` for a statement the notice that ended the session failed, also one sent after it. |
 | `db.query.text` | The statement's text, only with `WithQueryText`. It holds the parameters' names, never their values. A batch's is the text all its statements share, or their texts joined by `; `. |
 
 `db.operation.name` is absent for a statement that begins with no word, as one does that begins with a digit, or with other white space such as a no-break space, which the server refuses.
@@ -100,6 +100,7 @@ A batch of two or more statements is one span, named `BATCH` and the keyword the
 | `ConnectionFailed` | The connection could not be opened, or it ended before the answer. Or it had ended before the statement by no fault, notice or bound. That is the server's stream ending, the transport failing, a reset the server refused, or a failed `ROLLBACK`, which closes it. It is also the rows held after a cancel passing their bound, or the program closing it. |
 | `ProtocolFault` | The client faulted the connection on a frame the protocol forbids, before the answer or before the statement. |
 | `PoolExhausted` | The pool leased no connection within its wait. |
+| `NoServer` | The pool found no server that fits the call ([when no server fits](several-servers.md#when-no-server-fits)). |
 | `Refused` | The client refused the statement or a value before sending it ([what Refused covers](#what-refused-covers)). |
 | `_OTHER` | Any other failure. |
 
@@ -114,7 +115,7 @@ The client refuses these before sending them, and each is an operation all the s
 - a statement on a closed pool, a released lease or a transaction it began, or on a transaction that ended;
 - an isolation that is none.
 
-A `Rollback` after the transaction ended, as a deferred one after `Commit`, sends nothing and is no operation. A statement on a connection whose session the server ended, by a SessionTerminated notice, fails with that notice's `*mnemic.Error`, whatever ended the connection behind it, and is `Cancellation/SESSION_TERMINATED`. A span ends when the statement's answer ends, including the last row of a query, and a failed one has the status `Error`. `mnemic.ErrorType(err)` gives the `error.type` and the code of any failure, for your program's own records.
+A `Rollback` after the transaction ended, as a deferred one after `Commit`, sends nothing and is no operation. A statement on a connection whose session the server ended, by a SessionTerminated or SessionEnded notice, fails with that notice's `*mnemic.Error`, whatever ended the connection behind it, and is `Cancellation/SESSION_TERMINATED`. A span ends when the statement's answer ends, including the last row of a query, and a failed one has the status `Error`. `mnemic.ErrorType(err)` gives the `error.type` and the code of any failure, for your program's own records.
 
 ## Metrics
 
@@ -128,8 +129,12 @@ A `Rollback` after the transaction ended, as a deferred one after `Commit`, send
 | `db.client.connection.create_time` | s | Opening a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
+| `mnemic.client.server.wait_time` | s | How long a pool's call waited until a server fitted it, without opening the connection, by `mnemic.client.access`: `read` for a [declared read](several-servers.md#choose-where-reads-go), `write` for everything else. A call that found none has the `error.type` `NoServer`. |
+| `mnemic.client.server.moves` | {move} | Calls that went on at another server than their attempt before. |
+| `mnemic.client.server.writable_changes` | {change} | How often a pool saw another server take over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | A pool's calls that failed with an [unknown outcome](transactions.md#unknown-commit-outcomes). A lost `COMMIT` the pool settled is none. |
 
-A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the `PoolConfig`'s `Name`. They carry `db.system.name` too, and the `db.namespace`, `server.address` and `server.port` of the pool's connections:
+A pool's `db.client.connection.*` metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the `PoolConfig`'s `Name`. They carry `db.system.name` too, and the `db.namespace`, `server.address` and `server.port` of the pool's connections. The `mnemic.client.*` metrics carry `db.system.name` and name no server, database or pool, since the servers of a group come and go. This program lists what one statement on a pool reports:
 
 ```go title="main.go"
 package main
@@ -186,6 +191,7 @@ It prints:
 
 ```text
 mnemic.io/go db.client.operation.duration
+mnemic.io/go mnemic.client.server.wait_time
 mnemic.io/go db.client.connection.count
 mnemic.io/go db.client.connection.limit
 mnemic.io/go db.client.connection.pending_requests
@@ -194,7 +200,7 @@ mnemic.io/go db.client.connection.wait_time
 mnemic.io/go db.client.connection.use_time
 ```
 
-`db.client.connection.timeouts` appears once a lease has given up waiting.
+`db.client.connection.timeouts` and the other `mnemic.client.*` metrics appear once there is something to count.
 
 ## Telemetry of your own
 
@@ -211,7 +217,7 @@ An operation's `op` is a `mnemic.Operation`, the conventions' attributes:
 - `Text`, the statement's text, holding parameters' names and never their values, which only a program that opted in records;
 - `Batch` and `BatchSize`, for a batch of two or more statements or of none.
 
-`op.SpanName()` is the span's name, and `mnemic.ErrorType(err)` the `error.type` and the status code of the error the end receives. A `mnemic.PoolTelemetry`'s `Created`, `Waited` and `Used` receive how long a connection took to open, a lease to obtain one and a holder to give it back. Its `TimedOut` receives each lease that gave up waiting, and `Close` the pool's close.
+`op.SpanName()` is the span's name, and `mnemic.ErrorType(err)` the `error.type` and the status code of the error the end receives. A `mnemic.PoolTelemetry`'s `Created`, `Waited` and `Used` receive how long a connection took to open, a lease to obtain one and a holder to give it back. Its `TimedOut` receives each lease that gave up waiting, and `Close` the pool's close. `ServerWaited`, `ServerMoved`, `WritableServerChanged` and `OutcomeUnknown` are the four `mnemic.client.*` metrics.
 
 The client calls them, and the functions `StartOperation` returns, on the goroutines that run its operations, several at once. So an implementation is safe for concurrent use and returns quickly:
 
@@ -259,6 +265,11 @@ func (poolRecorder) Waited(time.Duration)  {}
 func (poolRecorder) Used(time.Duration)    {}
 func (poolRecorder) TimedOut()             {}
 func (poolRecorder) Close()                {}
+
+func (poolRecorder) ServerWaited(d time.Duration, read, found bool) {}
+func (poolRecorder) ServerMoved()                                   {}
+func (poolRecorder) WritableServerChanged()                         {}
+func (poolRecorder) OutcomeUnknown()                                {}
 
 func main() {
 	cfg, err := mnemic.ParseConfig(os.Getenv("MNEMIC_URL"))

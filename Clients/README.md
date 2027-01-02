@@ -30,6 +30,12 @@ The connection is encrypted with TLS. A server that is given no certificate make
 
 Each guide's connecting page shows how its client opens a connection, trusts an authority's certificate or a server's own by its fingerprint, and presents a certificate of its own for mutual TLS: [.NET](DotNet/connecting.md), [TypeScript](TypeScript/connecting.md), [Python](Python/connecting.md), [Go](Go/connecting.md), [Java](Java/connecting.md), [Rust](Rust/connecting.md) and [PHP](PHP/connecting.md). Every client reads the same [connection URLs](conventions.md#connection-urls) and sends the URL's host as the [TLS](conventions.md#tls) server name. The [protocol](../Protocol/README.md) specifies the connection itself, every frame and value byte for byte. A client in another language implements it and tests itself against the [conformance kit](../Protocol/conformance.md).
 
+### Several servers
+
+Available in: **Mnemic Enterprise**, license capability `cluster`.
+
+With several servers that hold the same data, another takes over when one fails. Only the servers need Mnemic Enterprise. Every client works with them as it is: give it their addresses, and it finds the one that takes writes ([several servers](server-groups.md)).
+
 ## What every client does
 
 Every client reads the same connection URLs, starts from the same timeouts and pool sizes, retries the same failures and names its telemetry the same ([defaults](conventions.md#defaults)). [Client conventions](conventions.md) states each of these rules once, for every client and for anyone who writes one.

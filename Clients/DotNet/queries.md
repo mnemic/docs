@@ -73,7 +73,7 @@ The client translates a query as a whole. A method it cannot translate, or a syn
 
 ## Reading a large result
 
-`await foreach` reads a query's documents as the server sends them, one at a time, so a result of any size takes little memory when each document is handled before the next is read. Leaving the loop early, with `break` or an exception, cancels the rest of the query:
+`await foreach` reads a query's documents as the server sends them, one at a time, so a result of any size takes little memory when each document is handled before the next is read. Leaving the loop early, with `break` or an exception, cancels the rest of the query, which in a transaction function also [ends the transaction](transactions.md#run-a-transaction):
 
 ```csharp
 using Mnemic.Client.Remote;
@@ -784,9 +784,56 @@ Here read 0 is the products, collection 5, and read 1 the lines, collection 8. T
 
 `Columns` gives each place in the rows, by its `Path`, the positions of the fields that lead to it, the reads its values came from. Its `Kind` is `Row` when each value passed unchanged from one row of the read, and `Computed` when it was computed from them. `Find` looks a place up by its path.
 
+## Statement answers
+
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. The remote client raises `StatementAnswered` with each answer, the values among them:
+
+```csharp
+using Mnemic.Abstractions.Errors;
+using Mnemic.Client.Remote;
+
+await using var shop = await MnemicDatabaseExtensions.OpenRemoteAsync(
+    Environment.GetEnvironmentVariable("MNEMIC_URL")!,
+    options => { });
+
+var remote = (RemoteClient)await shop.GetClientAsync();
+remote.StatementAnswered += answered => {
+    var outcome = answered.Succeeded ? "succeeded" : "failed";
+    Console.WriteLine($"{answered.Statement.Mql}: {outcome}, {answered.Annotations.Count} values");
+};
+
+var products = await remote.ExecuteMqlAsync("FROM [Shop].[Products]");
+if (products.RowsAsync is { } rows)
+    await foreach (var _ in rows) { }
+
+try {
+    await remote.ExecuteMqlAsync("FROM [Shop].[Missing]");
+} catch (MqlException missing) {
+    Console.WriteLine(missing.Code);
+}
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `Annotations` maps each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to a `long`, a `bool` or a `string`.
+
+### Details
+
+- `StatementAnswered` is raised once for every statement `StatementSending` reports, the transactions', batches' and subscriptions' own among them, with the same `RemoteStatement`. A statement whose connection ended before its answer raises nothing.
+- It is raised before the caller sees the answer end: before the call returns, or before the reading of the rows it streams ends. `Succeeded` is false for an error the server answered.
+- It is raised on the thread that reads the connection, so a handler returns quickly and never waits on the client. A handler that throws is ignored, and the answer goes on to its caller.
+- The client asks for the values when it connects ([features](../../Protocol/connection.md#features)). A server that sets none, or that predates them, answers with none, and `Annotations` is empty.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) in the MQL reference: `FROM`, `WHERE`, `SELECT`, `GROUP BY` and the rest of a read.
 - [Joins and APPLY](../../MqlReference/joins.md), [array queries](../../MqlReference/arrays.md) and [vector search](../../MqlReference/vectors.md) in the MQL reference.
 - [Your own types](types.md): the classes a query reads into.
 - [Reading and writing](documents.md): a document by its key, and the writes.
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) in the protocol: the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows.

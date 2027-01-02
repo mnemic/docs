@@ -67,6 +67,7 @@ The instrumentation scope is `@mnemic/client`, with the client's release as its 
 | `ConnectionFailed` | A `MnemicConnectionError` for any other reason: the connection could not be opened, or it ended. |
 | `ProtocolFault` | A `MnemicProtocolError`: a server frame broke the protocol. |
 | `PoolExhausted` | The pool leased no connection within `acquireTimeout`. |
+| `NoServer` | None of several servers fitted the call within `selectTimeoutMs`. |
 | `Refused` | The client refused the statement or a value before sending it, for what it holds, for a limit or on a handle the application finished. |
 | `_OTHER` | Any other failure. |
 
@@ -101,6 +102,8 @@ A statement on a connection that had already ended reports that end, whatever en
 
 A client's call that the pool leases no connection for is an operation too. It ends as `PoolExhausted` when every connection stayed leased past `acquireTimeout`, as `Refused` once the application closed the client, or with the failure of the connection the pool opened for it. For a client's `transaction`, that operation is its `BEGIN TRANSACTION`.
 
+With [several servers](several-servers.md), each attempt at a statement is an operation of its own, and `server.address` and `server.port` name the server it ran on. Each server has a pool of its own in the metrics, named by its address unless `poolName` names them all.
+
 ### Batches
 
 A [batch](transactions.md#batches) of two or more statements is one operation: one span from its `BEGIN TRANSACTION` to its `COMMIT` or `ROLLBACK`, and no span for each statement inside it. Its span is named `BATCH` and the keyword every statement begins with, such as `BATCH INSERT shop`, or `BATCH shop` when they differ. A batch of one statement is reported as that statement. An empty batch, which sends nothing and leases no connection, is reported as a `BATCH` of size 0.
@@ -117,8 +120,12 @@ A [batch](transactions.md#batches) of two or more statements is one operation: o
 | `db.client.connection.create_time` | s | Opening a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
+| `mnemic.client.server.wait_time` | s | How long a call of a client of [several servers](several-servers.md) waited until one fitted it, without the opening of a connection. `mnemic.client.access` is `read` for a declared read and `write` for everything else. A call that found none has the `error.type` `NoServer`. |
+| `mnemic.client.server.moves` | {move} | How often a call went on at another server than its attempt before. |
+| `mnemic.client.server.writable_changes` | {change} | How often the client saw another server take over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | Calls that failed without anybody knowing whether their work took effect. |
 
-The pool's metrics carry `db.client.connection.pool.name`, the host, port and database by default, or `telemetry.poolName`, with `db.system.name`, and the `db.namespace`, `server.address` and `server.port` of the pool's connections.
+The pool's metrics carry `db.client.connection.pool.name`, the host, port and database by default, or `telemetry.poolName`, with `db.system.name`, and the `db.namespace`, `server.address` and `server.port` of the pool's connections. The `mnemic.client.*` metrics carry only `db.system.name`, since the servers of a group come and go.
 
 ## Options
 

@@ -36,7 +36,7 @@ It prints:
 [3, 3]
 ```
 
-`query`, `execute`, `transaction`, `run_transaction`, `batch` and `subscribe` on the pool each lease a connection for one call. A query's lease is held until its rows run out or are closed, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user and TLS setup, and two pools never share one.
+`query`, `execute`, `transaction`, `run_transaction`, `batch` and `subscribe` on the pool each lease a connection for one call. A query's lease is held until its rows run out or are closed, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user, TLS setup and [session parameters](#session-parameters), and two pools never share one. A pool of [several servers](several-servers.md) keeps connections to each.
 
 `AsyncConnectionPool` is the same for asyncio:
 
@@ -152,11 +152,15 @@ Refused, released True, closed True
 - A lease's `batch` given back while it runs refuses the statement or the `COMMIT` it would send next.
 - A subscription made on a lease ends the same way, without an error ([subscriptions](subscriptions.md#subscriptions-on-a-pool)).
 
+## Session parameters
+
+`ConnectionPool` and `AsyncConnectionPool` take the `session_parameters` argument `connect` takes, and every connection of the pool starts its session with them ([session parameters at connect](connecting.md#session-parameters-at-connect)). The reset of a returned connection returns each parameter to that value, whatever `SET` the last holder ran, so the next holder starts where every connection of the pool starts. A value one unit of work needs is set with `SET` on its lease. A session parameter is never a credential, so put no secret in one.
+
 ## Sizing and waiting
 
 | Option | Default | What it does |
 |---|---|---|
-| `max_size` | 16 | The most connections the pool holds, leased and idle together. |
+| `max_size` | 16 | The most connections the pool holds to one server, leased and idle together. |
 | `acquire_timeout` | 10 | Seconds a lease waits for a connection when all are leased. 0 fails at once. |
 | `idle_timeout` | 300 | Seconds an idle connection is kept. 0 keeps it. |
 | `health_check` | `True` | Whether an idle connection is sent a ping before it is leased. |
@@ -200,4 +204,5 @@ It prints:
 
 - [Connection pools](../conventions.md#connection-pools) — the pool rules every client shares.
 - [Connecting](connecting.md) — the options each connection opens with.
+- [Several servers](several-servers.md) — **Enterprise.** A pool that finds the server that takes writes.
 - [Transactions on a pool](transactions.md#transactions-on-a-pool) — how a retried transaction moves to a new connection.

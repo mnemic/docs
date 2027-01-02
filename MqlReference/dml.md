@@ -176,6 +176,8 @@ Returns:
 
 - The key is required, and a `FORCE ID` without one fails with [`INVALID_STATEMENT`](errors.md#invalid_statement). 0 and negative values are valid forced keys. A forced 0 does not conflict with an insert that leaves the key out, while `ON CONFLICT` with `FORCE ID` handles a conflict on that exact key.
 - The generator moves past a forced key and never goes back below its highest value. A forced key at the type's ceiling uses up the generator, so a later generated insert fails with `INVALID_VALUE` and the counter keeps its value, as a PostgreSQL sequence at its limit does.
+- One key names one row, forced or generated. On a standard collection, forcing a number that the generator has given to a row of an open transaction fails with [`UNIQUE_VIOLATION`](errors.md#unique_violation), also when that transaction rolls back later. An insert that leaves the key out fails the same way when another session forces its number at that moment. Send it again, in a transaction after `ROLLBACK`, and it gets the next number.
+- On a temporal collection, a forced number that a row already has writes that row's next version, as any insert of an existing key does, also when the generator gave the number to another session's insert a moment before. While that session's transaction is open, the forced insert fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) inside a transaction. Outside one it waits, and fails with [`LOCK_TIMEOUT`](errors.md#lock_timeout) when the wait gets too long. Import into a temporal collection while no other session inserts into it.
 - Numbers the generator handed out are never given back, so a failed insert or a rollback leaves a gap. After a crash, a number that left no durable trace may be handed out again.
 - `EXPLAIN INSERT … FORCE ID` notes the forced key and the generator's move past it.
 
@@ -290,10 +292,29 @@ Returns:
 |---|---|
 | 1 | 'Ada L.' |
 
+Documents of one list that share a key take effect in list order, so the second one updates what the first one wrote:
+
+```sql
+INSERT INTO [Shop].[Products] (
+  ([Sku]: 'HOM-3010', [Name]: 'Tea towel', [Price]: 60, [Stock]: 5),
+  ([Sku]: 'HOM-3010', [Name]: 'Tea towel', [Price]: 60, [Stock]: 7)
+)
+ON CONFLICT DO UPDATE SET ([Stock]: [Stock] + EXCLUDED.[Stock])
+RETURNING [Sku], [Stock];
+```
+
+Returns:
+
+| Sku | Stock |
+|---|---|
+| 'HOM-3010' | 5 |
+| 'HOM-3010' | 12 |
+
 ### Rules
 
 - **`EXCLUDED.[Field]` reads the value the `INSERT` proposed**, after its defaults and expressions. A plain `[Field]` reads the stored document, so `[Stock] + EXCLUDED.[Stock]` adds the two. A nested path, as `EXCLUDED.[Dimensions].[Width]`, and a function of the field, as `ENUM_LABEL(EXCLUDED.[Status])`, keep the field's type.
 - **Without a target, the conflict is on the primary key.** A target lists the fields of one unique index exactly, in one or several fields, nested scalar fields among them (`ON CONFLICT ([Address].[Email])`). A target that matches a non-unique index, or no index, could match several documents, so it fails with [`INVALID_STATEMENT`](errors.md#invalid_statement): `ON CONFLICT ([Country]): no index covers the target. ON CONFLICT requires a UNIQUE index on the target field(s).`, or `…: the index on this target is not UNIQUE.`
+- **A list that repeats a key conflicts with itself.** A document with the primary key of an earlier one in the list, or with its value under the target, meets that one as if it had been stored before the statement. `DO NOTHING` keeps the earlier one. `DO UPDATE` updates it, and counts 1 for each document. This holds inside a transaction too, and the list's order decides the result ([multi-row INSERT](#multi-row-insert)).
 - **`DO NOTHING` counts 0, and `DO UPDATE` counts 1.** The `SET` list of `DO UPDATE` follows [UPDATE](#update)'s rules, and it changes the fields it names.
 - **The proposed document is checked whole, also when a conflict wins**: unknown fields, `NOT NULL`, enums, `CHECK`s and validity, for `DO NOTHING` too. An unknown `EXCLUDED` path fails before the probe with [`UNKNOWN_FIELD`](errors.md#unknown_field) (`EXCLUDED field 'Nope' does not exist in the proposed row's schema.`).
 - **The probe uses the value the insert would store.** Defaults, generated keys, expressions and `NOW` are evaluated once before the probe, and an insert after a miss stores that same document. A NULL key part is no conflict.
@@ -316,8 +337,11 @@ Returns:
 
 ### Details
 
+- **A document that changes before the update.** Another session can give the conflicting document another value under a unique index's target, or take it out of a partial index, before `DO UPDATE` reaches it. Outside a transaction the statement then leaves that document as it is and probes again: it inserts its own when nothing conflicts any more, or updates the document that holds the value by now. These attempts count among the nine of the next point, and the last one fails with [`WRITE_CONTENTION`](errors.md#write_contention). On a temporal collection the statement can fail so at once, because the other document held the value at the instant the statement writes at. Run it again then. In a transaction the change is a conflict, [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww).
 - **Concurrent inserts outside a transaction.** An insert that loses its race to a document another session committed between the probe and the insert probes again and applies its action to that document. The statement makes nine attempts in all, as every write outside a transaction does ([statements outside a transaction](transactions.md#statements-outside-a-transaction)), and then fails with the last lost insert's `UNIQUE_VIOLATION`. A transient conflict on a unique index during the probe spends an attempt too, and each attempt after the first counts in [`[Mnemic].[Metrics]`](system-collections.md#virtual-collections).
-- **Concurrent inserts in a transaction.** The statement probes once, at the transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). When the target's key is one another transaction inserted after `BEGIN`, committed or not, the insert fails the statement with `TX_CONFLICT_FWW` and aborts the transaction, so run the whole transaction again ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Its next run reads the document and takes the conflict's action.
+- **A document deleted before the update.** Another session can delete the document between the probe and the update. Outside a transaction the statement then probes again and inserts its document. These attempts count with those above, and the last one fails with [`WRITE_CONTENTION`](errors.md#write_contention). It also fails that way on a temporal collection when the target is a unique index, since the deleted document held the key until its `DELETE`. Run the statement again. In a transaction the statement fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww).
+- **Concurrent inserts in a transaction.** The statement probes once, at the transaction's snapshot ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)). When the target's key is one another transaction inserted after `BEGIN`, committed or not, the insert fails the statement with `TX_CONFLICT_FWW` and aborts the transaction, so run the whole transaction again ([a failed statement aborts the transaction](transactions.md#a-failed-statement-aborts-the-transaction)). Its next run reads the document and takes the conflict's action. A standard collection checks the primary key first. When the target is a unique index and the other document has the same primary key too, the statement fails with [`UNIQUE_VIOLATION`](errors.md#unique_violation) instead.
+- **Concurrent inserts and a list of documents.** A list is written in one piece, so a document in it that loses its race cannot be probed again. The statement fails with [`UNIQUE_VIOLATION`](errors.md#unique_violation) and writes none of its documents. Run it again.
 - **`DO UPDATE` reads the stored document at each attempt**, so its `SET` expressions see the document it changes.
 - **Subtypes.** The proposed document needs `SUBTYPE`. A miss inserts that subtype, and `DO UPDATE` keeps the stored document's subtype and changes its base and subtype fields, while `EXCLUDED` reads the proposed subtype's values. An assignment to a field the stored subtype lacks fails the statement with `UNKNOWN_FIELD`. `DO NOTHING`'s `RETURNING` reads the stored document's subtype fields.
 - **Temporal collections.** The conflict is a version valid at the proposed `VALID FROM`, or `NOW` without one, for both target kinds. `DO UPDATE` then acts as `UPDATE … VALID FROM` that instant: it supersedes that version, keeps its end, and leaves the versions before and after it. With no version valid then, the `INSERT` runs and splices the timeline. `VALID TO` with `DO UPDATE` fails with `FEATURE_NOT_SUPPORTED`, whichever way the probe would go, since the updated version ends where the superseded one ends.
@@ -415,7 +439,7 @@ Returns:
 - **The update reads the document when it writes it**, and again when a transient conflict makes it run again. So two updates outside a transaction that run at once both keep their change, also of different fields, and two `[Stock] - 1` updates subtract twice. Inside a transaction, a document another transaction changed after `BEGIN` fails the update with `TX_CONFLICT_FWW` instead ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
 - **`CHECK`s, foreign keys, `EXPECTED REVISION` and `SKIP IF UNCHANGED` judge the document the update produces.**
 - **An `UPDATE` that matches many documents is one transaction**: a failure at one of them, such as a foreign key checked again, rolls back the documents changed before it.
-- **A `WHERE` that matches nothing changes nothing** and counts 0, without evaluating the `SET` list.
+- **A `WHERE` that matches nothing changes nothing** and counts 0, without evaluating the `SET` list. Outside a transaction, a document that another session deletes while the statement runs is not matched either: the statement passes over it and counts the others.
 - **A subtype's object is assigned with `SUBTYPE`**: `SET ([Part]: SUBTYPE [Solar] ([Power]: 300))`. A list of such objects is replaced whole, and [array edits](arrays.md#editing-arrays) change elements in place, under the same rules.
 - **A collection with subtypes checks each document under its own subtype.** A value is admitted when one subtype declares its path and accepts it, and each document then takes it under the subtype it holds, with that subtype's type, nullability and default. A matched document whose subtype lacks the field fails the statement with `UNKNOWN_FIELD` (`Cannot SET field 'DueDays' on document with subtype 'card': the field is defined on a different subtype. …`), so narrow the `WHERE` to that subtype's documents.
 
@@ -718,6 +742,22 @@ Returns:
 ## Concurrency control
 
 Three checks guard an `UPDATE` or a `REPLACE`, after its `WHERE`: `EXPECTED REVISION` first, then at most one of `SKIP IF UNCHANGED` and `FORCE WRITE`. `SEAL` and `UNSEAL` take `EXPECTED REVISION` too. `UPDATE PREVIOUS` inside `CANCEL VERSION` takes none, and each there is a `SYNTAX_ERROR`.
+
+### Rows that change meanwhile
+
+A write finds its documents first and then changes them one after the other. Another session can change one in between:
+
+- **Outside a transaction, the write looks at that document again.** It changes only a document its `WHERE` still matches, by the values the document has now. One that has stopped matching stays as the other session left it, and is neither counted nor returned. This holds for `UPDATE`, `REPLACE`, `DELETE`, `SEAL`, `UNSEAL` and `CANCEL VERSION`, and for the statements of a trigger.
+- **A document that has come to match in the meantime is not looked for**, so run the statement again to reach it.
+- **In a transaction the document is a conflict**, and the write fails with [`TX_CONFLICT_FWW`](errors.md#tx_conflict_fww) ([what a server transaction gets](transactions.md#what-a-server-transaction-gets)).
+- **What the statement changes itself**, by a removal action or a trigger, takes no document out of it. The statement changes each of its documents once, also when the change makes the `WHERE` match again.
+- **On a temporal collection** the version that is current by then is looked at, or the one valid at the instant the statement names.
+
+This `DELETE` therefore never removes an order that another session marks as paid while the statement runs:
+
+```sql
+DELETE FROM [Shop].[Orders] WHERE [Status] = 1 AND [PlacedAt] < '2020-01-01T00:00:00Z';
+```
 
 ### EXPECTED REVISION
 

@@ -48,7 +48,8 @@ the connection still answers
 - A cancelled statement fails with an `Error::Cancelled`, whose `reason()` is `CancelReason::Timeout` with the timeout.
 - `was_sent()` is false when the statement was withdrawn before it was written, and so had no effect.
 - `server_error()` holds the server's `Cancellation` error when the server answered with one.
-- The blocking API takes the same timeout.
+- `TransactionOptions::with_timeout` bounds a whole transaction, with every run of its closure ([transactions](transactions.md#details)).
+- The blocking API takes the same timeouts.
 
 ## Dropping a future or rows
 

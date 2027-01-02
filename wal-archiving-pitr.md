@@ -19,6 +19,7 @@ The recovery cycle has five parts: [configure the archive](#configure-the-archiv
 - They run on `shop`, the [sample database](MqlReference/sample-database.md), which [load the sample database](backup-restore.md#load-the-sample-database) puts on the server.
 - Two steps of [take a base backup](#take-a-base-backup) change a row of `shop`, so that the restore has a change to bring back and one to undo. On a database of your own, leave those two steps out, and restore to a target of your own.
 - `mnemic-shell` inside the container runs each statement as `sa` ([the shell](shell.md)). Every `RESTORE` and `APPLY WAL ARCHIVE RETENTION` need `ServerAdmin`, which only `sa` holds.
+- [A server in a cluster](Clustering/backups.md) — **Enterprise.** It refuses a restore to an instant.
 
 ## Configure the archive
 
@@ -435,6 +436,8 @@ A server that was killed, or that stops at its start, can leave WAL behind that 
    ```
 
    It prints a line that begins `Published the WAL tail of 'shop', which ends at LSN`, and then says how far the archive now covers the database. The capture holds the data directory's lock, so no server starts on it meanwhile, and publishes only the last complete, validated group of records.
+
+   When the log ends in an unfinished transaction, the capture leaves that out and keeps its files in a directory beside the log, whose name ends in `.unfinished-` and a position. The report names it. Delete it once the database is restored and complete.
 
 3. Start the server once its fault is fixed, then restore from step 3 of [restore during an incident](#restore-during-an-incident):
 

@@ -41,6 +41,7 @@ It answers `ANALYZE '[Shop].[Products]' complete: <n> rows scanned, <n> column(s
 - It needs `Ddl`, as `BACKUP` and `DEFRAGMENT` do, and runs outside a transaction or migration.
 - Two analyses of one collection, by hand or in the background, run one after the other, so an older scan never overwrites a newer one. Analyses of different collections run side by side.
 - An analysis that waited while its collection was dropped, renamed or replaced fails rather than write statistics under the old name.
+- While another session's migration that dropped the collection is open, `ANALYZE` fails with the transient [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable). Run it again once the migration has ended.
 - A commit to the collection waits while the scan reads the rows of its commit point, so the statistics describe one state of the collection.
 
 ### What a row holds
@@ -64,6 +65,7 @@ A compound index or a declared group also gets a row for its fields together: th
 | [`RESERVED_NAMESPACE`](errors.md#reserved_namespace) | The collection is in the `[Mnemic]` namespace. |
 | [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | The statement runs in a transaction or migration. |
 | [`LOCK_TIMEOUT`](errors.md#lock_timeout) | Another analysis of the collection ran longer than the lock wait allows. Nothing changed. |
+| [`STRUCTURAL_WRITE_UNAVAILABLE`](errors.md#structural_write_unavailable) | A migration that dropped the collection is still open in another session. Transient, and nothing changed. |
 | [`STATISTICS_CATALOG_CORRUPT`](errors.md#statistics_catalog_corrupt) | A stored row breaks the statistics' rules, such as a correlation ratio below 1. |
 
 ### Details
@@ -106,7 +108,7 @@ Returns:
 
 Scanning four orders costs less than reading the index on `[PlacedAt]` first, so the planner scans them. `EstimatedRows` still counts the 2 orders the query returns, not the 4 it reads: a `FullScan` chosen over an index keeps the index's estimate. The estimate is the one the planner acted on.
 
-Some strategies give an estimate without statistics: a primary-key equality is `1` (`IS NULL` on the key is `0`), a temporal point read is `1`, an `INSERT` is `1`, an aggregation reports its distinct groups, and `LIMIT <n>` caps a known estimate at `<n>`. A `FullScan` or ordered index scan without a `WHERE` reports a standard collection's document count, and `NULL` over a temporal collection, whose count holds every version. These strategies need statistics, and report `NULL` without fresh ones:
+Some strategies give an estimate without statistics: a primary-key equality is `1` (`IS NULL` on the key is `0`), a temporal point read is `1`, an `IN` list on the primary key is its number of distinct members, an `INSERT` is `1`, an aggregation reports its distinct groups, and `LIMIT <n>` caps a known estimate at `<n>`. A `FullScan` or ordered index scan without a `WHERE` reports a standard collection's document count, and `NULL` over a temporal collection, whose count holds every version. These strategies need statistics, and report `NULL` without fresh ones:
 
 - `SecondaryEquality`, `SecondaryRange` and `SecondaryInList`;
 - `PkRange` and `TemporalRange`;
@@ -213,7 +215,7 @@ Returns:
 ## Lifecycle
 
 - Statistics are keyed by the collection's identity. Renaming a collection or its namespace keeps its rows, their ids and the planner's cache of them, and only `CollectionName` shows the new name.
-- Dropping a collection deletes its rows in the dropping migration, and an abort restores them. A collection created again under the name starts with none, so it never inherits estimates of other data.
+- Dropping a collection deletes its rows when the migration commits, and an abort keeps them. A collection created again under the name starts with none, so it never inherits estimates of other data.
 - A materialized view's replaced generation keeps its rows until its drop deletes them, and `[Mnemic].[Statistics]` never lists them. The generation that replaced it starts with none.
 
 ## Common mistakes

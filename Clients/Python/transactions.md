@@ -95,8 +95,8 @@ Two transactions that write the same data at once cannot both commit. The second
 | A `ConflictError`, `TransientError` or `ResourcePressureError` | Rolls back and runs the function again, up to five attempts by default, then raises the last failure. |
 | Any other `ServerError`, such as a `UserError` | Rolls back and raises it at once. |
 | The function raises an exception of its own | Rolls back and raises it at once. |
-| A `ConnectionLostError` while the `COMMIT` awaits its answer | Raises it without running again, since the transaction may have committed. |
-| The `ROLLBACK` after a failure fails too | Closes the connection and raises a `RollbackFailedError`, an `ExceptionGroup` that `except*` matches by either failure's type. |
+| A `ConnectionLostError` while the `COMMIT` awaits its answer | Raises it without running again, since the transaction may have committed. A pool of several servers [asks what became of it](several-servers.md#when-another-server-takes-over) first. |
+| The server answers the `ROLLBACK` after a failure with an error | Closes the connection and raises a `RollbackFailedError`, an `ExceptionGroup` that `except*` matches by either failure's type. |
 
 ### Details
 
@@ -113,13 +113,15 @@ Two transactions that write the same data at once cannot both commit. The second
 - A `COMMIT` that was written and never answered, because the connection ended first, has an unknown outcome, so the function is never run again for it. A `COMMIT` committed nothing when the server refused it, when a SessionTerminated notice failed it, or when the connection's end kept it from being written.
 - The client sends the `ROLLBACK` that ends a failed attempt only while the session still holds the transaction, as the last answer reports it ([session state](../../Protocol/requests.md#session-state)).
 - A refused `COMMIT` already ended the transaction, and a session that ended before the `ROLLBACK` was written rolled it back. So neither is followed by a `ROLLBACK`, and neither is a failed one.
-- A `ROLLBACK` that was written can fail by the server refusing it, by the connection ending before its answer or by a SessionTerminated notice. The session may then still hold the transaction, so nothing runs again, and the client closes the connection, whose end rolls the transaction back.
+- A `ROLLBACK` the server answers with an error is a failed one. The session may then still hold the transaction, so nothing runs again, and the client closes the connection, whose end rolls the transaction back.
+- A `ROLLBACK` lost with its connection, which ended before the answer or by a SessionTerminated notice, is no failed one: the end of the session rolled the transaction back. The attempt ends as its own failure says, and a pool runs it again on another connection.
 - `RollbackFailedError` holds the attempt's failure and the rollback's, in that order, also as its `failure` and its `rollback`. Its `error_class` and `code` are the attempt's failure's, `None` when that is no error of the server's, and `RetryPolicy.retries` tells whether a retry could cure it.
 - Nothing runs again after a statement of the attempt, including its `ROLLBACK`, failed with [`ROLLBACK_CLEANUP_FAILED`](../../MqlReference/health.md), a fault of the engine's health, since the database then refuses ordinary statements until it is reopened.
+- The function may end the transaction itself, with the transaction's `commit` or `rollback` or with a `COMMIT` or `ROLLBACK` statement. `run_transaction` then sends no `COMMIT` of its own and never runs the function again, whatever fails after it, and returns or raises what the function did.
 
 ## Isolation and retries
 
-The function may run more than once, so read what it decides on inside the transaction. Leave effects outside the database, such as sending an email, until `run_transaction` returned:
+The function may run more than once, so read what it decides on inside the transaction. What it writes over another connection, such as a batch run on the pool, is no part of the transaction: it stays saved, and is written again. Leave such writes, and effects outside the database such as sending an email, until `run_transaction` returned:
 
 ```python
 import os
@@ -183,12 +185,14 @@ Reserved: True
 
 ## Transactions on a pool
 
-On a pool, `run_transaction` runs on a leased connection ([the pool](pooling.md)). It runs the function again on a new connection, within the same attempts, in two cases:
+On a pool, `run_transaction` runs on a leased connection ([the pool](pooling.md)). It runs the function again on another connection, within the same attempts, in two cases:
 
 - The failure that decides is the end of that connection before the transaction's `COMMIT` was written, including a SessionTerminated notice that failed a statement or the `COMMIT`. A session that ends rolls its transaction back, and the notice fails only requests the session never started, so nothing of it committed.
 - An error of a retryable class decides, and the connection ended after it.
 
 A connection that ended after any other failure runs nothing again. A function that caught a `UserError` before the connection ended raises, and so does one that failed on its own without a statement failing. On a connection or a lease, which has no other connection to run the function on, a connection that ends raises at once, and every statement sent on it meanwhile belongs to the transaction.
+
+A pool of several servers counts fewer failures among the attempts, and goes on for longer while its servers change ([when another server takes over](several-servers.md#when-another-server-takes-over)).
 
 `AsyncConnection.run_transaction` takes an `async` function, which it awaits.
 
@@ -228,9 +232,10 @@ Still active: False
 ```
 
 - `commit()` and `rollback()` end the transaction before the block does.
-- When the block raises and its `ROLLBACK` was written and failed, the client closes the connection, whose end rolls the transaction back. The block then raises a `RollbackFailedError` of the block's exception and the rollback's failure, as `run_transaction` does.
+- When the block raises and its `ROLLBACK` was written and failed, the client closes the connection, whose end rolls the transaction back. The block then raises a `RollbackFailedError` of the block's exception and the rollback's failure, as `run_transaction` does. Nothing runs again here, so a `ROLLBACK` lost with its connection is reported so too.
 - An exception that is no `Exception`, such as `KeyboardInterrupt`, goes on with a note that names the rollback's failure.
 - A transaction that ended, `tx.active` then `False`, runs no further statement. `tx.execute`, `tx.query` and `tx.commit()` raise `InterfaceError` before anything is sent, while the connection runs statements as before.
+- End it with `commit()` or `rollback()`, never with a `COMMIT` or `ROLLBACK` sent as text. On a connection that other callers share, another transaction may have begun since, and the handle could then end that one. Give each caller a lease of its own ([the pool](pooling.md#leasing-a-connection)).
 - A transaction a lease made ends when the lease is given back ([the pool](pooling.md#leasing-a-connection)).
 
 ## Batches
@@ -310,8 +315,12 @@ The keyboard is still in stock: True
 
 - The first statement that fails stops the batch. The client cancels the statements still unanswered, rolls the transaction back and raises `BatchError`.
 - `BatchError`'s `index` names the failing statement, its `outcomes` hold the answers before it, and its `error`, also its cause, is the failure.
-- A `BEGIN TRANSACTION` or `COMMIT` that fails raises its own error, and a batch does not run again on its own.
+- A `BEGIN TRANSACTION` or `COMMIT` of the client's that fails raises its own error, unless a `COMMIT` among your statements had succeeded.
 - An empty batch returns an empty list and sends nothing, not even its `BEGIN TRANSACTION`.
+
+A `COMMIT`, a `ROLLBACK` or a `BEGIN TRANSACTION` among your statements is sent only once every statement before it succeeded, and nothing behind it before it succeeded too. When your statements ended the transaction themselves, `batch` sends no `COMMIT` of its own. Once a `COMMIT` of yours succeeded, its work stays saved. Whatever stops the batch later raises a `BatchError` with the outcomes up to there, also a timeout or a cancellation, which is then its `error`. So do not run the whole batch again ([the rule](../conventions.md#batches-that-end-their-transaction-themselves)).
+
+A batch does not run again on its own, except on a pool of [several servers](several-servers.md#when-another-server-takes-over), which sends one again that certainly had no effect. That holds for a batch whose statements all begin with `FROM`, `WITH`, `INSERT`, `UPDATE`, `REPLACE`, `DELETE`, `SEAL` or `UNSEAL`. Any other statement may save something by itself, as a `COMMIT` or a `GRANT` among them does, so such a batch is sent again only when nothing of it was written. What it saved itself stays, also when it raises a `BatchError` ([what is sent again](../server-groups.md#what-is-sent-again)).
 
 ## Distributed transactions
 
@@ -380,6 +389,20 @@ True JOINED_TRANSACTION
 - Once the creator ended it, the joiner's next statement, including a `ROLLBACK`, raises `UserError` with [`INVALID_TRANSACTION_STATE`](../../MqlReference/errors.md#invalid_transaction_state), naming whether the transaction committed or rolled back. Every later one raises [`TX_ABORTED`](../../MqlReference/errors.md#tx_aborted) until a `ROLLBACK`.
 - `reset()` frees the joiner's session at once, as the example does and as a pool's reset does when a lease comes back, and so does closing the connection. A joiner that closes its connection leaves the transaction as it was.
 - `run_transaction` begins its own transaction on the connection it runs on and joins none.
+
+## Unknown commit outcomes
+
+A `mnemic.TransactionOutcomeUnknownError` says that a commit may have committed: running the work again may apply it twice. It has the class and the code the server answered, and is an exception of that class too, such as a `CancellationError`. Its `tx_id` names the transaction. The client raises it for a `COMMIT` answered with [`COMMIT_OUTCOME_UNKNOWN`](../../MqlReference/errors.md#commit_outcome_unknown), a batch's among them, and for an error the server marked with the transaction it left in doubt. A statement asks for that mark with `RequestOptions(report_commit_outcome=True)`. No transaction function runs its work again after one ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
+
+A `COMMIT` written whose answer never came, as when the connection ended, raises `ConnectionLostError`. Pass `report_unknown_commit_outcomes=True` to `connect`, `AsyncConnection.connect` or a pool, and it raises a `TransactionOutcomeUnknownError` instead. Its class is `Cancellation`, its code `COMMIT_OUTCOME_UNKNOWN`, and its `__cause__` the connection's failure. A pool that follows [several servers](several-servers.md) always raises it so, without the option. Servers of the 1.0 releases refuse the requests the option sends with [`MALFORMED_REQUEST`](../../MqlReference/errors.md#malformed_request), so set it only against a server of a later release.
+
+A batch raises that failure too, never a `BatchError`. Its message says that the outcome of the commit is unknown and that running the batch again may apply it twice. When the statements end the batch's transaction themselves and begin another, `tx_id` names the one the last `COMMIT` was sent into. What the server says of it speaks of that transaction alone: when it did not commit, what an earlier `COMMIT` of yours saved is saved all the same. A `COMMIT` among the statements whose answer never came names none, so it raises `ConnectionLostError` with the option too ([batches](../conventions.md#batches)).
+
+With the option, every request asks the server whether its failure left a commit in doubt. Every statement you send outside a transaction also names a fresh transaction, unless another request of the same connection still awaits its answer, since that one could begin or end a transaction before the statement runs. So a write outside a transaction whose connection ended before its whole answer arrived is reported by the transaction it named, also when some of its rows had arrived and however you read them. One sent beside another request is reported by the connection's failure.
+
+A read whose connection ended is reported as unknown as well, since the client does not tell reads from writes. No commit carries its id.
+
+On a server without a commit participant, the id is for correlation and logs: no row carries it. To learn whether the write took effect, check your data by an idempotency key of your own ([unknown commit outcomes](../conventions.md#unknown-commit-outcomes)).
 
 ## See also
 

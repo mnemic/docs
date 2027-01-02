@@ -2,7 +2,7 @@
 
 Back up and restore a database or the server's identity, check a database's pages, and give back the space deleted rows leave.
 
-These statements act on the database the connection is bound to, except the [server identity](#server-identity) statements, which act on the server. [Back up and restore](../backup-restore.md) walks an operator through backups and restores on the container image, and [point-in-time recovery](../wal-archiving-pitr.md) through the WAL archive.
+These statements act on the database the connection is bound to, except the [server identity](#server-identity) and [write format ceiling](#write-format-ceiling) statements, which act on the server. [Back up and restore](../backup-restore.md) walks an operator through backups and restores on the container image, and [point-in-time recovery](../wal-archiving-pitr.md) through the WAL archive.
 
 ```sql
 BACKUP TO '/backups/shop.mnemic';
@@ -15,14 +15,14 @@ Each statement needs the permission this table names:
 | Statements | Permission |
 |---|---|
 | `BACKUP`, `ARCHIVE WAL`, `CREATE RESTORE POINT`, `PLAN WAL ARCHIVE RETENTION`, `VERIFY DATABASE`, `DEFRAGMENT`, `SHRINK` and `SET CREATEDBY` | `Ddl`, which `[Admin]` and `[Owner]` hold |
-| `RESTORE`, `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, `REOPEN DATABASE`, which promotes a restore, and the server identity statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE` | `ServerAdmin`, which only `sa` holds |
-| `SET` and `SHOW` | `Read` |
+| `RESTORE`, `VERIFY RESTORE`, `APPLY WAL ARCHIVE RETENTION`, `RECLAIM ORPHAN PAGES`, `REOPEN DATABASE`, which promotes a restore, `DISCARD RESTORE` and `DISCARD RESTORE DATABASE`, which withdraw one, the server identity statements `BACKUP SERVER`, `RESTORE SERVER`, `RESTORE DATABASE` and `ALTER SERVER ROTATE CERTIFICATE`, and the write format ceiling statements `ALTER SERVER HOLD FORMAT LEVEL` and `ALTER SERVER RELEASE FORMAT LEVEL` | `ServerAdmin`, which only `sa` holds |
+| `SET`, `SHOW` and `RESET` | `Read` |
 
 The permissions are on [users and roles](auth-admin.md#roles-and-per-database-authorization).
 
-The statements that act on the bound database run outside a transaction or a migration, except `SET` and `SHOW`, which also run inside one, and `SET CREATEDBY`, which runs only inside a migration. Inside one the others fail with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state), such as `Cannot backup while a transaction is active. COMMIT or ROLLBACK first.`
+The statements that act on the bound database run outside a transaction or a migration, except `SET`, `SHOW` and `RESET`, which also run inside one, and `SET CREATEDBY`, which runs only inside a migration. Inside one the others fail with [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state), such as `Cannot backup while a transaction is active. COMMIT or ROLLBACK first.`
 
-The [server identity](#server-identity) statements and `REOPEN DATABASE` act on the server, apart from the session's transaction or migration. An open one neither refuses them nor holds their effect, so a `ROLLBACK` undoes nothing they did.
+The [server identity](#server-identity) and [write format ceiling](#write-format-ceiling) statements, `REOPEN DATABASE` and `DISCARD RESTORE DATABASE` act on the server, apart from the session's transaction or migration. An open one neither refuses them nor holds their effect, so a `ROLLBACK` undoes nothing they did.
 
 ## BACKUP
 
@@ -123,8 +123,8 @@ It answers `Backup verified (<n> pages, <n> bytes) and staged for restore. Reope
 
 A restore runs in two steps:
 
-1. `RESTORE … VERIFY` stages the backup in a private directory beside the database, `.mnemic-restore-staging-*`, and checks it. It copies a backup that is not sealed and checks the copy's exact length and every page's SHA-256 against the manifest. It opens a sealed backup from its source under the archive key the seal names, checks the manifest against those bytes and authenticates the whole file under the key. Only a backup that passes every check is staged as the database's pending restore.
-2. The database's next open promotes it: [`REOPEN DATABASE`](databases.md#reopening-a-database) on a server, a server restart, or any later open. The open checks a copy of the staged backup again, then removes the old database's WAL before it puts the restored file in place, so the old log can never be replayed over the restored data.
+1. `RESTORE … VERIFY` stages the backup in a private directory beside the database, `.mnemic-restore-staging-*`, and checks it. It copies a backup that is not sealed and checks the copy's exact length and every page's SHA-256 against the manifest. It opens a sealed backup from its source under the archive key the seal names, checks the manifest against those bytes and authenticates the whole file under the key. It then opens a copy of the backup beside the database, as the database's next open will, and builds every index of it from the rows. Only a backup that passes every check is staged as the database's pending restore. The check of a large backup takes about as long as that next open will, and room for a second copy. The database serves on meanwhile, and cancelling the statement ends the check.
+2. The database's next open promotes it: [`REOPEN DATABASE`](databases.md#reopening-a-database) on a server, a server restart, or any later open. The open checks a copy of the staged backup again, then removes the old database's WAL before it puts the restored file in place, so the old log can never be replayed over the restored data. Until then, [`DISCARD RESTORE`](#discard-restore) withdraws the staged backup.
 
 [Restore a database](../backup-restore.md#restore-a-database) shows both steps on the container image.
 
@@ -152,11 +152,12 @@ A refused restore stages nothing and leaves an earlier staged restore as it was.
 | Code | When it happens | What to do |
 |---|---|---|
 | [`BACKUP_NOT_FOUND`](errors.md#backup_not_found) | The backup does not exist. | Name the backup's path on the server. |
-| [`BACKUP_INVALID`](errors.md#backup_invalid) | The backup and its manifest are no complete, consistent pair: a missing or malformed manifest, a cut or longer file, a changed page or another page size. Also a backup written without a key, on a server with an archive key. | Restore another copy, with its own manifest. |
+| [`BACKUP_INVALID`](errors.md#backup_invalid) | The backup and its manifest are no complete, consistent pair: a missing or malformed manifest, a cut or longer file, a changed page or another page size. Also a backup that does not open as a database, because its pages do not fit together or a row in it is damaged, and one written without a key, on a server with an archive key. | Restore another copy, with its own manifest. |
 | [`INVALID_VALUE`](errors.md#invalid_value) | The backup is an identity backup, which `BACKUP SERVER` wrote. | Restore it with [`RESTORE SERVER`](#restore-server--verify). |
 | [`WAL_ARCHIVE_KEY_MISSING`](errors.md#wal_archive_key_missing) | The backup is sealed under a key the server's key file does not list. The message names the key. The class is `Validation`. | Add the key to the key file, below the current one. |
 | [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](errors.md#wal_archive_protection_unsupported) | The backup is sealed, and the server has no archive key, or cannot open its seal. The class is `Validation`. | Start the server with the archive key file. |
 | [`WAL_ARCHIVE_AUTHENTICATION_FAILED`](errors.md#wal_archive_authentication_failed) | A byte or the length of a sealed backup is not the one it was sealed with. It quarantines nothing. | Treat the copy as damaged, and restore another. |
+| [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | A server plugin takes part in each commit of the database, and the restore, with or without `USING ARCHIVE`, would replace the database underneath it. | Restore while no plugin takes part in the database's commits. `VERIFY RESTORE` still checks the backup. |
 
 ## Server identity
 
@@ -191,6 +192,7 @@ It takes one committed state of the server's own database with its manifest, as 
 - A server with an archive key seals it under that key, so the file reveals neither. A server without one writes it unsealed and logs a warning for each `BACKUP SERVER`, which begins `BACKUP SERVER wrote /backups/server.mnemic unsealed` and names `MNEMIC_ARCHIVE_KEY_FILE`.
 - The identity backup holds the catalog's entries, not the databases, so back up each database with `BACKUP` too ([back up the server identity](../backup-restore.md#back-up-the-server-identity)).
 - Its manifest marks it as an identity backup, so only `RESTORE SERVER` restores it.
+- It carries the [write format ceiling](#write-format-ceiling) and whether the operator holds it.
 - It fails as `BACKUP` does for its destination: with [`BACKUP_DIRECTORY_NOT_FOUND`](errors.md#backup_directory_not_found) for a directory that does not exist, with [`BACKUP_DIRECTORY_UNWRITABLE`](errors.md#backup_directory_unwritable), class `User`, for one the server's user cannot write, and with [`INVALID_VALUE`](errors.md#invalid_value). It writes nothing then.
 
 ## RESTORE SERVER … VERIFY
@@ -208,6 +210,8 @@ It checks the backup as [`RESTORE … VERIFY`](#restore--verify) checks a databa
 - At the restart, the backed-up users, roles, grants, TLS key and database catalog replace the current ones, and the server presents the backed-up fingerprint again. `sa` signs in with the password the server starts with, `MNEMIC_ROOT_PASSWORD` or `MNEMIC_ROOT_PASSWORD_FILE`.
 - The restored catalog lists every database the backup held, each without its file until [`RESTORE DATABASE`](#restore-database--verify) restores it. [Restore a server whose volumes are lost](../backup-restore.md#restore-a-server-whose-volumes-are-lost) runs the whole procedure.
 - A sealed backup opens under the archive key that sealed it, the current one or a previous one the key file lists.
+- A backup taken while the operator held the [write format ceiling](#write-format-ceiling) holds the server's ceiling once the restore is staged, at the level it is at, since the ceiling never drops. A ceiling above the backup's level is logged as a warning that names `MNEMIC_INITIAL_FORMAT_LEVEL`, with which a new data directory starts at the backup's level ([the write format ceiling](../operations.md#the-write-format-ceiling)).
+- While the ceiling is held at level `1`, a backup taken at level `2` is refused before anything is staged. Its user records are in a form 1.0 reads wrongly: 1.0 would reset `sa` to the configured root password. Its role records may carry `ServerMonitor` or `ServerOperator`, which 1.0 refuses as corruption.
 - With audit on, the restored audit trail ends at the backup's head, behind the one the anchor holds. The start records the restore in the anchor, naming the backup by its path and its manifest's SHA-256, and the trail goes on from that head ([audit](../security.md#audit)). A server that stops after it promoted the restore and before that record writes the record at its next start.
 
 ### Errors
@@ -217,6 +221,7 @@ It checks the backup as [`RESTORE … VERIFY`](#restore--verify) checks a databa
 | [`INVALID_VALUE`](errors.md#invalid_value) | The backup is no identity backup, such as a database's. Nothing is staged. |
 | [`BACKUP_INVALID`](errors.md#backup_invalid) | The backup does not verify, or its identity mark is not the one this release writes. |
 | [`BACKUP_NOT_FOUND`](errors.md#backup_not_found), [`WAL_ARCHIVE_KEY_MISSING`](errors.md#wal_archive_key_missing), [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](errors.md#wal_archive_protection_unsupported) | As for `RESTORE … VERIFY`. |
+| [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) | The backup's user and role records are in a form above the server's write format ceiling. Nothing is staged. |
 
 ## RESTORE DATABASE … VERIFY
 
@@ -242,7 +247,56 @@ It answers `Backup verified (<n> pages, <n> bytes) and staged for restore of dat
 
 ### Errors
 
-A name the catalog does not hold fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). An identity backup fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything is staged, here and in a database's own `RESTORE … VERIFY`. Every other refusal is as for `RESTORE … VERIFY`.
+A name the catalog does not hold fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object). An identity backup fails with [`INVALID_VALUE`](errors.md#invalid_value) before anything is staged, here and in a database's own `RESTORE … VERIFY`. A database that is open, and that a server plugin takes part in each commit of, refuses the restore under every role with [`STRUCTURAL_CHANGE_REQUIRES_STATEMENT`](errors.md#structural_change_requires_statement), since it would replace the database underneath that plugin. One that is open and fenced, with no such plugin, refuses it with [`ENGINE_READ_ONLY`](errors.md#engine_read_only), or the code its role's plugin gives, also when it becomes fenced while the backup is checked. Either way nothing is staged ([engine roles](health.md#read-only-draining-and-fenced-databases)). Every other refusal is as for `RESTORE … VERIFY`.
+
+## DISCARD RESTORE
+
+`DISCARD RESTORE` withdraws the restore staged for the database's next open, and `DISCARD RESTORE DATABASE` the one staged for a database the server's catalog holds, open or not. It withdraws a restore that a failed open left claimed too, so the database opens as it was.
+
+```
+DISCARD RESTORE
+DISCARD RESTORE DATABASE <database>
+```
+
+```sql
+RESTORE DATABASE [shop] FROM '/backups/shop.mnemic' VERIFY;
+DISCARD RESTORE DATABASE [shop];
+```
+
+Returns:
+
+| RestoreDiscarded |
+|---|
+| TRUE |
+
+`RestoreDiscarded` is `FALSE` when no restore was staged.
+
+### Rules
+
+- `DISCARD RESTORE` acts on the bound database, outside a transaction or a migration. `DISCARD RESTORE DATABASE` acts on the server, from any connection, including the database's own, since it ends no session. A database that is not open is not opened. Outside a server, `DISCARD RESTORE DATABASE` fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported).
+- It withdraws the staged backup and what travels with it, such as a point-in-time restore's target. The database keeps serving as it was, and its next open promotes nothing.
+- An open that claimed a restore and failed may already have removed the database's WAL. The withdrawal is then refused, however the database was closed: that open had begun retiring what describes the old file, a database that needs its WAL would not open without it, and one that archives its WAL would go on under a new timeline that no earlier base backup reaches. Open the database again to finish the restore, then stage again what it should hold. A restore staged over the claimed one does not replace it.
+- A withdrawal that a crash cut short is finished, never undone, by the database's next open, restore or withdrawal.
+- A [point-in-time restore](#restore--using-archive) it withdraws leaves its child timeline in the archive, as a restore staged over it does.
+- A database whose file is gone still fails with [`DATABASE_FILE_MISSING`](errors.md#database_file_missing) once its restore is withdrawn.
+- A connection, `REOPEN DATABASE`, `DROP DATABASE` or `RESTORE DATABASE` of the same database that arrives during `DISCARD RESTORE DATABASE` waits for it.
+
+### Errors
+
+A refused withdrawal leaves the staged restore as it was.
+
+| Code | When it happens | What to do |
+|---|---|---|
+| [`UNKNOWN_OBJECT`](errors.md#unknown_object) | The server holds no database of that name. | Check the name with `LIST DATABASE`. |
+| [`RESERVED_NAME`](errors.md#reserved_name) | The name is `_master`, the server's own database. | Stage another identity backup with [`RESTORE SERVER`](#restore-server--verify) to replace a staged one. |
+| [`DATABASE_DROP_IN_PROGRESS`](errors.md#database_drop_in_progress) | A drop of the same name has not finished. | Retry once the drop has completed. |
+| [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) | The open that claimed the restore removed the database's WAL, or the database needs a WAL that is gone. | Run `REOPEN DATABASE` to finish the restore, then stage again what the database should hold. |
+| [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | A server plugin takes part in each commit of the database, and `DISCARD RESTORE` would withdraw a restore that plugin staged. | The plugin that staged it withdraws it. |
+| [`STRUCTURAL_CHANGE_REQUIRES_STATEMENT`](errors.md#structural_change_requires_statement) | The same for `DISCARD RESTORE DATABASE` of an open database. A database that is not open has no such plugin. | The plugin that staged it withdraws it. |
+| [`ENGINE_READ_ONLY`](errors.md#engine_read_only) | `DISCARD RESTORE DATABASE` while the server's own database takes no writes, as `RESTORE DATABASE` is refused. | Retry once it takes writes. |
+| [`DATABASE_FILE_IN_USE`](errors.md#database_file_in_use) | Another program holds the file of a database the server has not opened. | Stop that program. |
+| [`FORMAT_LEVEL_NOT_RAISED`](errors.md#format_level_not_raised) | A restore is staged and the [write format ceiling](#write-format-ceiling) is held at level 1: a release of that level would ignore the withdrawal and install the restore. | Raise the ceiling to level 2 once no earlier release needs the data directory, or, for a restore no open has claimed, stage another restore over it. |
+| [`INVALID_TRANSACTION_STATE`](errors.md#invalid_transaction_state) | `DISCARD RESTORE` inside a transaction or a migration: `Cannot discard a restore while a transaction is active. COMMIT or ROLLBACK first.` | End the transaction or migration first. |
 
 ## ALTER SERVER ROTATE CERTIFICATE
 
@@ -271,9 +325,58 @@ Its message is `Cannot rotate certificate: TLS is not enabled on this server.`
 - The fingerprint names the key, so every client that trusts the server by its fingerprint needs the new one. The server's automatic renewal keeps the key and so the fingerprint ([certificate fingerprints](../security.md#certificate-fingerprints)).
 - A server that presents the operator's certificate, with `MNEMIC_TLS=file`, refuses the statement with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state) as well. Its message says how to replace that certificate: replace the file `MNEMIC_TLS_CERT_FILE` names and restart the server.
 
+## Write format ceiling
+
+The [write format ceiling](../operations.md#the-write-format-ceiling) is the highest [format level](../compatibility.md#format-levels) the server writes. While the operator holds it at a level an earlier release writes, that release can still start on the data directory ([keep going back possible](../upgrade.md#keep-going-back-possible)). Two statements hold and release it. Each runs on any connection, a server-level one or one bound to a database, and needs `ServerAdmin`, which only `sa` holds.
+
+```
+ALTER SERVER HOLD FORMAT LEVEL [AT <level>]
+ALTER SERVER RELEASE FORMAT LEVEL
+```
+
+Each returns one row, the ceiling as the statement leaves it, with the columns of [`[Mnemic].[FormatLevel]`](system-collections.md#mnemicformatlevel) except `DatabaseLevel`.
+
+## ALTER SERVER HOLD FORMAT LEVEL
+
+`ALTER SERVER HOLD FORMAT LEVEL` holds the ceiling where it is, so a later release started on the data directory keeps it there.
+
+```sql
+ALTER SERVER HOLD FORMAT LEVEL;
+```
+
+`AT <level>` raises the ceiling to that level first, and holds it there.
+
+### Rules
+
+- The data directory records the hold before the statement returns. It lasts across restarts and later releases until `ALTER SERVER RELEASE FORMAT LEVEL`.
+- The ceiling never drops. A level below it, or one the release does not write, fails with [`FORMAT_LEVEL_OUT_OF_RANGE`](errors.md#format_level_out_of_range) and changes nothing.
+- While a loaded plugin holds the ceiling, `AT` a level above it fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state), since the raise would break the plugin's hold. The message names the plugin. A hold at the ceiling's own level is accepted.
+- A hold the ceiling already has changes nothing.
+- A loaded plugin that needs a higher level may raise the ceiling past the hold, which then holds the raised level. The server logs the raise as `WRITE_FORMAT_CEILING_RAISED`, naming the plugin.
+
+```sql
+-- fails with FORMAT_LEVEL_OUT_OF_RANGE
+ALTER SERVER HOLD FORMAT LEVEL AT 0;
+```
+
+## ALTER SERVER RELEASE FORMAT LEVEL
+
+`ALTER SERVER RELEASE FORMAT LEVEL` ends the operator's hold. Unless a loaded plugin holds the ceiling, the ceiling rises to the release's newest level at once, and to each later release's newest level as it starts.
+
+```sql
+ALTER SERVER RELEASE FORMAT LEVEL;
+```
+
+### Rules
+
+- The data directory records the release before the statement returns.
+- Once the ceiling is above the levels an earlier release writes, that release cannot start on the data directory. Going back to it means restoring the backups taken before the upgrade ([roll back](../upgrade.md#roll-back)).
+- A plugin's hold keeps the ceiling where it is, and `HeldBy` names the plugin.
+- A ceiling the operator does not hold is left as it is.
+
 ## VERIFY DATABASE
 
-`VERIFY DATABASE` checks every allocated page of the database while it keeps serving.
+`VERIFY DATABASE` checks every allocated page of the database, and compares every index with the rows of its collection, while the database keeps serving.
 
 ```sql
 VERIFY DATABASE;
@@ -281,21 +384,38 @@ VERIFY DATABASE;
 
 Returns:
 
-| Status | PagesChecked | CorruptionCount | StartedAtUtc | CompletedAtUtc | ElapsedMicroseconds |
-|---|---|---|---|---|---|
-| 'Healthy' | <n> | 0 | <instant> | <instant> | <n> |
+| Status | PagesChecked | CorruptionCount | StartedAtUtc | CompletedAtUtc | ElapsedMicroseconds | IndexesChecked | DamagedIndexes | UnreachedRows | NotCompared |
+|---|---|---|---|---|---|---|---|---|---|
+| 'Healthy' | <n> | 0 | <instant> | <instant> | <n> | <n> | 0 | 0 | NULL |
 
 | Column | Type | Meaning |
 |---|---|---|
-| `Status` | `STRING` | `Healthy` when it found no damage, and `Corrupt` otherwise. |
+| `Status` | `STRING` | `Healthy` when it checked everything and found no damage. `Corrupt` when it found damage. `Incomplete` when it found none and `NotCompared` names what it could not check. |
 | `PagesChecked` | `INT64` | The distinct pages it checked, including damaged ones. |
-| `CorruptionCount` | `INT64` | The damaged pages it found. |
+| `CorruptionCount` | `INT64` | The damaged pages it found, and the collections whose pages do not fit together or whose number of rows is wrong. |
 | `StartedAtUtc`, `CompletedAtUtc` | `DATETIME` | When it started and finished, in UTC. |
 | `ElapsedMicroseconds` | `INT64` | How long it took, in microseconds. |
+| `IndexesChecked` | `INT64` | The indexes it compared with the rows of their collections, including those of primary keys. |
+| `DamagedIndexes` | `INT64` | The indexes that disagree with the rows. |
+| `UnreachedRows` | `INT64` | The rows that are there and that reading the whole collection does not come to. |
+| `NotCompared` | `STRING NULLABLE` | What it could not check, with the reason and what to do: a collection, its number of rows, an index that is out of use, a vector index. `NULL` when there is none. |
 
 ### Rules
 
 - It checks each page's checksum and what its header says of the page: its identity, its owner, its item count, its free space and the pages it continues on.
+- When every page is intact, it reads each row whole, counts the rows, and compares each index with them. An index is damaged when it misses the entry of a row, holds an entry no row has, or holds two rows under one key of a primary key or a `UNIQUE` index. It is damaged too when its pages do not form one index, so a query can pass over a part of it.
+- The database keeps serving. [`[Mnemic].[Health]`](health.md#mnemichealth) says what it found and what to do. A collection that is quarantined has that fault there instead: [resume its domain](health.md#alter-engine-resume), and run the statement again. An index that is the older side, on rows that are sound, is dropped and created again ([`VERIFY DATABASE` reports a damaged index](../troubleshooting.md#verify-database-reports-a-damaged-index)). For anything else, repair nothing in place and [save the rows](../troubleshooting.md#save-the-rows-of-a-damaged-collection). A later run that finds the index right clears its row.
+- When `UnreachedRows` is not `0`, there are rows that reading the whole collection does not come to ([rows that only an index finds](../troubleshooting.md#verify-database-finds-rows-that-only-an-index-reaches)).
+- `COUNT(*)` without a condition answers with a number the database keeps. When the rows are another number, `[Mnemic].[Health]` has [`COLLECTION_ROW_COUNT_WRONG`](errors.md#collection_row_count_wrong). While other sessions keep writing a large collection, its rows cannot be counted, and `NotCompared` says so.
+- It checks the pages, rows and indexes of what a plugin derives from other collections, such as a vector index, and cannot tell whether that agrees with them. So a database with a vector index is `Incomplete` at best, and `NotCompared` says why.
+- It cannot see that a disk lost writes when the pages are intact as they were before and agree with each other, or when only a seal or the end of a version is lost.
+- It reports only what it saw while nothing of the collection changed, so writes, index builds, `DEFRAGMENT` and `SHRINK` beside it are never taken for damage.
+- An index that was damaged when the database opened is out of use while the database builds it again in the background. An open transaction or migration of the collection delays that until it has ended. Queries read the rows meanwhile, and nothing keeps the values of a `UNIQUE` index unique. The statement answers `Incomplete` and names the index in `NotCompared`. Run it again later. If the index is still named after a restart, drop it and create it again in a migration.
+- A collection that another session's open migration has changed cannot be compared. The statement waits as long as a query does for such a migration to end, once for all collections. After that it answers `Incomplete` and names the collection in `NotCompared`. Commit or abort the migration, and run the statement again. A collection the migration only dropped is compared as any other, since it is there until the commit.
+- A migration of another session that begins or commits ends a running `VERIFY DATABASE`, as it ends other statements, with [`STATEMENT_DRAINED`](errors.md#statement_drained) or [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). Run it again.
+- Comparing the indexes reads each collection and each of its indexes once more, and needs at most about 100 MB of memory for it, whatever their size. On the machine it was measured on, a million rows with three indexes took about a second, with the pages in memory, and 12 million rows in 16 GB took half a minute with a cache of 256 MB. It reads without holding commits back. Where many rows changed while it read, it reads again, which made that half minute five to seven beside four sessions that updated without a pause. It looks at the few that are left one by one, and commits to that collection then wait a few milliseconds at a time.
+- An index that is still being built serves no query and is left out.
+- It does not compare the index behind `CREATEDBY`, nor whether two rows of a temporal collection share a `UNIQUE` key at the same time.
 - A damaged page does not stop the scan. Each one is reported in [`[Mnemic].[Health]`](health.md#mnemichealth), which quarantines the part of the database it belongs to.
 - It checks the pages that existed when it started, each at most once. A page added later waits for the next pass, and a `SHRINK` running at the same time can lower `PagesChecked`.
 - It reads only, and cancelling the statement stops it between pages.
@@ -381,7 +501,7 @@ TO LATEST;
 | Target | Replays up to |
 |---|---|
 | `TO LATEST` | The last commit the archive has proved it holds, never a WAL tail that only the database's own disk holds. |
-| `TO CSN <n>` | The commit with that commit sequence number, exactly. |
+| `TO CSN <n>` | The commit with that commit sequence number, exactly. A commit applied inside a commit group is not a target on its own: recover to the group's last commit, or to the commit before its first. |
 | `TO TIMESTAMP '<instant>'` | The last commit at or before the instant, which must carry its UTC offset, such as `'2026-08-22T14:30:00+00:00'`. |
 | `TO RESTORE POINT '<restore point>'` | The mark whose id `CREATE RESTORE POINT` returned. |
 
@@ -457,6 +577,7 @@ A preflight replays nothing and reports zero in every replay count. A rehearsal 
 | [`WAL_ARCHIVE_PROTECTION_UNSUPPORTED`](errors.md#wal_archive_protection_unsupported) | The engine cannot verify the protection the archive or the base records, or refuses it as weaker than it requires, such as integrity-only history on a server with an archive key. The class is `Validation`. | Configure the archive key the archive was written with. |
 | [`WAL_ARCHIVE_DAMAGED`](errors.md#wal_archive_damaged) | An object of the archive does not parse, its digest or the segments' hash chain does not verify, or it contradicts the objects it is bound to. It quarantines nothing: the statement fails and the database keeps serving. | Recover the archive from an independent copy, or take a new `REQUIRE PITR` base. |
 | [`WAL_ARCHIVE_AUTHENTICATION_FAILED`](errors.md#wal_archive_authentication_failed), [`WAL_ARCHIVE_METADATA_AUTHENTICATION_FAILED`](errors.md#wal_archive_metadata_authentication_failed) | A protected archive object or the base fails authentication. It quarantines nothing. | Treat the object as tampered with, and recover it from an independent copy. |
+| [`STRUCTURAL_STATEMENT_NOT_REPRODUCIBLE`](errors.md#structural_statement_not_reproducible) | A server plugin takes part in each commit of the database, and `RESTORE … USING ARCHIVE` would replace the database underneath it. `VERIFY RESTORE` stays allowed. | Restore while no plugin takes part in the database's commits. |
 
 ### WAL archive retention
 
@@ -533,15 +654,32 @@ DEFRAGMENT;
 SHRINK;
 ```
 
-It answers `Defragmentation complete.` Follow it with [`SHRINK`](#shrink) to return the freed pages to the file system.
+It answers `Defragmentation complete.` When [other sessions kept it out](#what-an-incomplete-answer-means) of a collection, it answers `Defragmentation incomplete.` instead and names what it left. Follow it with [`SHRINK`](#shrink) to return the freed pages to the file system.
 
 ### Rules
 
 - It moves the live rows off pages that hold deleted ones, in small units, and follows its own moves until none of the space it found at its start is left. On a database without concurrent writes, it leaves no reclaimable space behind.
 - It takes no lock on the whole database: queries and writes run beside it, and indexes stay in use.
 - Space that writes leave while it runs waits for the next `DEFRAGMENT` or `DEFRAGMENT INCREMENTAL`, so a steady stream of writes cannot keep it running.
+- Where sessions write a collection without a pause, it takes turns with them: it waits for the writes in flight, moves a page, and then leaves the collection alone for nine times as long as that took. It can then run for much longer than on a quiet database.
+- A migration that begins while it runs ends it: it answers [`STATEMENT_DRAINED`](errors.md#statement_drained), as other running statements do. What it moved stays moved, so run it again.
+- An open transaction that has deleted or updated a row keeps the pages of that collection in place. `DEFRAGMENT` waits for it for at most the lock timeout, 30 seconds by default, then goes on with the other collections and says in its answer what it left.
 - A crash during `DEFRAGMENT` leaves a consistent database, and the next `DEFRAGMENT` goes on where it stopped. No repair is needed.
 - It always works on every collection. To work on one, use `DEFRAGMENT INCREMENTAL`.
+
+### What an incomplete answer means
+
+`DEFRAGMENT`, `DEFRAGMENT INCREMENTAL` and `SHRINK` wait for other sessions for at most the lock timeout for each collection. Where that was not enough, they leave the collection's pages in place, go on with the others and name it in their answer:
+
+```
+Defragmentation incomplete. Pages left in [Shop].[Orders] (120 page(s)), because open transactions, writes or reads kept it out. Run it again once they have ended.
+```
+
+- The number is how many pages with deleted rows it had still to work on in that collection. It is left out where the statement does not count them, as `SHRINK` never does.
+- A collection that another session's open migration dropped is named without a number, and the statement does not wait for that migration.
+- The pages it moved stay moved, in that collection too. Nothing is lost, and running the statement again goes on from there.
+- An answer names at most 10 collections and says how many more there are.
+- When every commit of the database is refused, as while [WAL archiving](#wal-archiving-and-point-in-time-recovery) is too far behind, the statement fails with that error instead.
 
 ### DEFRAGMENT INCREMENTAL
 
@@ -558,7 +696,7 @@ DEFRAGMENT INCREMENTAL BUDGET 100;
 DEFRAGMENT INCREMENTAL [Shop].[Orders] BUDGET 5;
 ```
 
-It answers `Incremental defragmentation complete. <n> page(s) compacted.` One pass does two jobs:
+It answers `Incremental defragmentation complete. <n> page(s) compacted.`, or [`incomplete`](#what-an-incomplete-answer-means) with the same count and what it left. One pass does two jobs:
 
 - **Space.** In every collection, it moves the live rows off interior pages that hold mostly deleted ones, frees those pages, and frees pages at a collection's head and tail that hold only deleted rows.
 - **Versions.** In a temporal collection, it moves the scattered versions of one key onto pages next to each other, so reading a document's history with `AS OF` or `IN BETWEEN` reads fewer pages. Every version and every `AS OF` answer stays as it was. Histories already packed as tightly as appending allows are left alone.
@@ -573,14 +711,16 @@ It answers `Incremental defragmentation complete. <n> page(s) compacted.` One pa
 SHRINK;
 ```
 
-It answers `Shrink complete.`
+It answers `Shrink complete.`, or [`Shrink incomplete.`](#what-an-incomplete-answer-means) with the collections whose pages it left in place.
 
 ### Rules
 
 - It first moves the collections' data pages that sit above a free page down into the free pages, lowest first, with the overflow pages of each row it moves, then cuts the free pages at the end of the file away.
 - It returns only the free pages above the highest page it cannot move. These pages stay in place: index pages, the catalog's pages, the pages that track free space, a collection's last data page, and an overflow page whose row sits below every free page. A free page below one of them stays in the file, and later writes use it.
 - Rebuilding a secondary index after `DEFRAGMENT`, by `DROP INDEX` and `CREATE INDEX` in a migration, writes the new index into the lowest free pages and frees the old one, after which `SHRINK` can return more.
-- It returns only pages that no running read still uses. A page a read holds waits for a later `SHRINK`.
+- It returns only pages that no running read or write still uses, and it leaves a data page that a running write holds where it is. A page a read or a write holds waits for a later `SHRINK`.
+- It waits for an open transaction that has deleted or updated a row for at most the lock timeout for each collection, 30 seconds by default, and otherwise leaves the pages of that collection where they are. It does not fail for it, and names the collection in its answer.
+- A migration of another session that begins or commits while it runs ends it, as it ends other statements, with [`STATEMENT_DRAINED`](errors.md#statement_drained) or [`CATALOG_PUBLICATION_RETRY`](errors.md#catalog_publication_retry). What it moved stays moved, so run it again.
 
 ## RECLAIM ORPHAN PAGES
 
@@ -596,21 +736,28 @@ It answers `Orphan-page reclamation requested. Reopen the database to run it (RE
 
 - An unclean shutdown can leave pages allocated that no collection, index or catalog structure reaches, when recovery cannot prove a page free. Such pages are orphans.
 - The statement writes a request beside the database file, `<file>.reclaim-orphans`, and returns. The repair runs at the next open, such as the one [`REOPEN DATABASE`](databases.md#reopening-a-database) runs, after recovery and before the database runs any statement or background work, since only then is nothing else allocating.
-- The repair walks every structure of the database and frees each allocated page none of them reaches. The server log reports how many pages it freed. A defect anywhere in those structures stops the repair before it changes a page.
+- The repair walks every structure of the database and frees each allocated page none of them reaches. The server log reports how many pages it freed. A defect anywhere in those structures stops the repair before it changes a page, and so do rows that only a primary key finds, which [releases 1.0.0 and 1.0.1 could leave](../troubleshooting.md#a-query-that-reads-a-whole-collection-misses-rows-on-100-or-101). The statement answers the same then, and only the log says why no page was freed.
+- A crash can also leave a page listed as free that is not. The repair reads every page on the list, and takes one like that off it before the walk. Without the repair, a write that meets such a page keeps it and uses the next free one, and the server log names the first.
+- The pages of a [staged build's](indexes.md#staged-builds) index that an open could not load, which only a damaged file leaves, are orphans too. The build itself starts again.
 - A database that opens quarantined, or whose deferred page frees or WAL cannot be settled first, keeps the request for a later open.
 - Run `SHRINK` afterwards to return the freed space to the file system.
 - A database kept in memory has no next open and fails with [`FEATURE_NOT_SUPPORTED`](errors.md#feature_not_supported). `DROP DATABASE` removes a pending request.
 
-## SET and SHOW
+## SET, SHOW and RESET
 
+<a id="set-and-show"></a>
 <a id="session-parameters--set--show"></a>
 
-`SET` changes a setting for the current connection only, and `SHOW` reads the value in force, as PostgreSQL's `SET` and `SHOW` do.
+`SET` changes a setting for the current connection only, `SHOW` reads the value in force, and `RESET` takes back the connection's change, as PostgreSQL's `SET`, `SHOW` and `RESET` do. A setting is one of the engine's, such as `slow_query_threshold`, or one a plugin adds, whose name has a dot ([plugin parameters](#plugin-parameters)).
 
 ```
-SET <parameter> { = | TO } { '<duration>' | <n> | NONE | DEFAULT }
+SET <parameter> { = | TO } { '<value>' | <n> | NONE | DEFAULT }
 SHOW <parameter>
 SHOW ALL
+RESET <parameter>
+RESET ALL
+
+<parameter> ::= <name> | <namespace>.<name>
 ```
 
 ```sql
@@ -624,11 +771,20 @@ Returns:
 |---|---|---|---|
 | 'slow_query_threshold' | '250ms' | 'session' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
 
-The connection keeps the setting until it closes or sets it again, and a new connection starts at the database's defaults. `SHOW` returns one row for the parameter, with four `STRING` columns: `Name`, the value in force as `Value`, `Source` and `Description`. `Source` is `session` for a setting the connection changed and `engine-default` otherwise. `SHOW ALL` lists every setting `SET` can change.
+The connection keeps the setting until it closes, sets it again or resets it, and a new connection starts at the values it gives when it opens, or else the database's defaults. `SHOW` returns one row for the parameter, with four `STRING` columns: `Name`, the value in force as `Value`, `Source` and `Description`. `Source` is `session` for a setting the connection changed, `connect` for one it gave when it opened and did not change since, `plugin-default` for a plugin's setting the connection did neither for, and `engine-default` otherwise. `SHOW ALL` lists every setting `SET` can change, ordered by name.
 
 | Parameter | Values | What it does |
 |---|---|---|
+| `read_past_damage` | `'ON'` or `'OFF'` | With `'ON'`, a query of a collection returns every row that can still be read, from every page the file has for the collection, and passes over what it cannot read, where it would fail otherwise. Each row comes in the newest state the file has. It is for [saving the rows of a damaged collection](../troubleshooting.md#save-the-rows-of-a-damaged-collection), which says how to tell a row that is older than it should be, or deleted. When other sessions write the collection meanwhile, it ends with [`READ_PAST_DAMAGE_WRITES`](errors.md#read_past_damage_writes). See the rules below. |
 | `slow_query_threshold` | A duration such as `'500ms'`, `'30s'` or `'2m'`, a whole number of seconds, or `NONE` | Records every statement of this connection that runs longer than the threshold as a slow query ([slow queries](health.md#alter-engine-set-slowquery)). `0` records every statement, `NONE` records none, and `DEFAULT` goes back to the database's default. |
+
+Rules for `read_past_damage`:
+
+- `SET read_past_damage = 'ON'` needs the `Ddl` permission, as `VERIFY DATABASE` does, since a row that was deleted can come back. A server that keeps an audit trail of every statement has it there ([audit](../security.md#audit)). A connection string cannot give it: a required `set.read_past_damage` fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
+- The connection only reads until it is `'OFF'` again. A statement that writes, `BEGIN TRANSACTION` and `BEGIN MIGRATION` fail with [`READ_PAST_DAMAGE_ACTIVE`](errors.md#read_past_damage_active), so nothing that is older or was deleted gets into a view or another collection. A query in a transaction or a migration that is open already fails the same way.
+- It opens no collection that a query without it does not.
+- A collection in a `JOIN` is read as always.
+- Of a temporal collection it returns the current versions, those of `AS OF`, or every one of `IN BETWEEN`. `LAST PER` fails with [`READ_PAST_DAMAGE_ACTIVE`](errors.md#read_past_damage_active).
 
 After `DEFAULT`, the setting is the database's default again. On the standalone server that default records no statement until [`ALTER ENGINE SET SLOWQUERY`](health.md#alter-engine-set-slowquery) sets a threshold:
 
@@ -643,14 +799,43 @@ Returns:
 
 | Name | Value | Source | Description |
 |---|---|---|---|
+| 'read_past_damage' | 'OFF' | 'engine-default' | 'Whether a query of a damaged collection returns every row that can still be read, from every page the file has for the collection, instead of failing at what it cannot read. ON or OFF.' |
+| 'slow_query_threshold' | 'NONE' | 'engine-default' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
+
+`RESET <parameter>` does what `SET <parameter> = DEFAULT` does, and `RESET ALL` does it for every setting the connection changed. Both go back to the value the connection gave when it opened, if it gave one:
+
+```sql
+SET slow_query_threshold = '2s';
+RESET ALL;
+SHOW slow_query_threshold;
+```
+
+Returns:
+
+| Name | Value | Source | Description |
+|---|---|---|---|
 | 'slow_query_threshold' | 'NONE' | 'engine-default' | 'Per-session slow-query log threshold; overrides the current engine default. A non-negative duration (''0ms'', ''30s'', ''500ms'', ''2m'') or a bare integer (seconds); zero observes every statement and NONE disables observation for the session.' |
 
 ### Rules
 
 - A string value escapes a quote by doubling it, as every MQL string does: `'it''s'`.
-- A parameter `SET` does not know fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), whose message names the parameters it takes, and a value it does not take with [`INVALID_VALUE`](errors.md#invalid_value).
-- `SET STATEMENT TIMEOUT` has a syntax of its own and is no parameter of this list ([timeouts and cancellation](cancellation.md#set-statement-timeout)).
+- A parameter `SET`, `SHOW` or `RESET` does not know fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object), whose message names that parameter alone, and a value `SET` does not take with [`INVALID_VALUE`](errors.md#invalid_value). `SHOW ALL` lists the parameters there are.
+- `SET STATEMENT TIMEOUT` has a syntax of its own and is no parameter of this list ([timeouts and cancellation](cancellation.md#set-statement-timeout)). A name with a dot is always a parameter, so `SET statement.timeout` names a plugin's parameter, and neither `SHOW all.mode` nor `RESET all.mode` acts on every setting.
+- A connection bound to no database has the settings of the server's own database: its plugins' settings and the engine's. Any signed-in user may run `SET`, `SHOW` and `RESET` there, whatever the user's grants, since they act only on the user's own connection ([server-level connections](connecting.md#server-level-connections)). `SHOW ALL` there lists the plugins' settings only to a user who may run `LIST PLUGINS` there, which needs `Read` on every database, and the engine's alone to any other. On a connection bound to a database, they need `Read` on it.
+- A connection can give settings when it opens, which a client takes as session parameters. Each is checked as `SET` checks it. A setting the database lacks, or a value it does not take, refuses the connection, unless the client marked the setting optional, which skips it ([ConnectWithSessionParameters](../Protocol/connection.md#connectwithsessionparameters)). On a database that `LIST DATABASE` does not name to the user, the server reads none of them, and the connection opens as one that gave none.
 - A connection's slow-query threshold sends its slow statements to the server's log even when the database's default records none. They reach `[Mnemic].[SlowQueries]` only while the database keeps a slow-query history ([slow queries](health.md#alter-engine-set-slowquery)).
+
+### Plugin parameters
+
+A plugin loaded on the database can add settings of its own. Each has a name in two parts, `<namespace>.<name>`, such as `myplugin.detail`. The namespace belongs to one plugin, and no other plugin of the database may use it. `SET`, `SHOW`, `SHOW ALL` and `RESET` treat these settings as the engine's own:
+
+- A name can be written in any case, and `SHOW` reports it as the plugin wrote it. Either part may be a word MQL reserves, such as `limit`.
+- The plugin checks each value. A value it does not take fails with [`INVALID_VALUE`](errors.md#invalid_value), whose message gives the plugin's reason. If the plugin fails while it checks the value, the statement fails with [`SESSION_PARAMETER_PLUGIN_FAILED`](errors.md#session_parameter_plugin_failed), and the setting keeps its value.
+- Until the connection sets it, the setting has the value the connection gave when it opened, `Source` `connect`, or else the plugin's default, `Source` `plugin-default`. `DEFAULT` and `RESET` go back to it.
+- A setting exists only on a database whose plugins add it. On another database, `SET` of its name fails with [`UNKNOWN_OBJECT`](errors.md#unknown_object).
+- A plugin may take a setting only when the connection opens, as a value given at connect. `SHOW` reads it, and `SET` or `RESET` of it fails with [`OBJECT_NOT_IN_PREREQUISITE_STATE`](errors.md#object_not_in_prerequisite_state).
+
+A plugin's documentation lists the settings it adds and the values each takes.
 
 ## ALTER ENGINE SET SLOWQUERY
 
@@ -783,3 +968,4 @@ DEFRAGMENT BUDGET 5;
 - [Engine health](health.md) — quarantine, and the slow-query settings
 - [Migrations](migrations.md) — the migration `SET CREATEDBY` runs in
 - [Recipes](examples.md#full-db-maintenance-cycle) — a full maintenance cycle
+- [Back up and restore a cluster](../Clustering/backups.md) — **Enterprise.** What to back up of several servers, and how to restore them.

@@ -66,7 +66,7 @@ The attributes follow OpenTelemetry's semantic conventions for database clients,
 | `db.operation.name` | The statement's leading keyword as the statement writes it, in its own case, past comments and the white space MQL skips, U+0020 and U+0009 to U+000D ([a statement's first word](../conventions.md#a-statements-first-word)). It is the ASCII letters and `_` its first word begins with, such as `FROM`, `insert` or `BEGIN`, and `SUBSCRIBE` for `SUBSCRIBE1`. It is absent for a statement that begins with no word, as one does that begins with a digit or with any other character, a no-break space or an ideographic space among them. A batch's is `BATCH`, or `BATCH` and its statements' keyword. |
 | `db.operation.batch.size` | The number of statements of a batch of two or more, and `0` for an empty batch, on the span only. |
 | `server.address`, `server.port` | The host as the URL writes it, an IPv6 address without its brackets, and the port of the URL. |
-| `error.type` | `<Class>/<CODE>` for an error the server answered, including a SessionTerminated notice that failed the statement, such as `Conflict/TX_CONFLICT_FWW`, `Cancellation/CANCELLED` or `Cancellation/SESSION_TERMINATED`. Otherwise `Cancelled`, `Timeout`, `ConnectionFailed`, `ProtocolFault`, `PoolExhausted`, `Refused` or `_OTHER`, as the conventions list them. |
+| `error.type` | `<Class>/<CODE>` for an error the server answered, including a SessionTerminated notice that failed the statement, such as `Conflict/TX_CONFLICT_FWW`, `Cancellation/CANCELLED` or `Cancellation/SESSION_TERMINATED`. Otherwise `Cancelled`, `Timeout`, `ConnectionFailed`, `ProtocolFault`, `PoolExhausted`, `NoServer`, `Refused` or `_OTHER`, as the conventions list them. |
 | `db.response.status_code` | The code of an error the server answered, and `SESSION_TERMINATED` for a statement a SessionTerminated notice failed. |
 | `db.query.text` | The statement's text, only with `trace_query_text=True`. It holds the parameters' names, never their values. A batch's is the text all its statements have, or their texts joined by `; `, and an empty batch has none. |
 
@@ -84,7 +84,7 @@ A statement the client refuses before sending it is an operation like any other,
 - `ConnectionFailed` after the server's stream ended, the network failed, a reset or a written `ROLLBACK` was answered with an error, after which the client closes the connection, or the rows a cancelled request held passed `cancel_row_bytes`.
 - `ConnectionFailed` also after the application closed the connection, including a reset whose asyncio task was cancelled, inside an `asyncio.timeout` too, since the client cannot tell that from any other cancellation. Give the reset its `timeout` instead.
 
-A statement whose connection was closed under it before its answer has the `error.type` `ConnectionFailed`. A statement, a batch or a transaction run on a pool that leases it no connection is an operation too, with the pool's failure. It is `Refused` for a pool the application closed, and `PoolExhausted` for one that leased none within its wait. A transaction's operation is then its `BEGIN TRANSACTION`, which it never sent.
+A statement whose connection was closed under it before its answer has the `error.type` `ConnectionFailed`. A statement, a batch or a transaction run on a pool that leases it no connection is an operation too, with the pool's failure. It is `Refused` for a pool the application closed, `PoolExhausted` for one that leased none within its wait, and `NoServer` when [no server fitted](several-servers.md#when-no-server-fits). A transaction's operation is then its `BEGIN TRANSACTION`, which it never sent.
 
 An empty batch leases nothing, so it returns an empty list, a `BATCH` of size 0, on any pool. A lease given back refuses it, a `BATCH` of size 0 that is `Refused`, as it refuses every statement.
 
@@ -100,6 +100,10 @@ An empty batch leases nothing, so it returns an empty list, a `BATCH` of size 0,
 | `db.client.connection.create_time` | s | Opening a connection. |
 | `db.client.connection.wait_time` | s | Obtaining a lease. |
 | `db.client.connection.use_time` | s | Holding a lease. |
+| `mnemic.client.server.wait_time` | s | The wait of a pool's call until a server fitted it, without opening the connection. |
+| `mnemic.client.server.moves` | {move} | Calls that went on at another server than their attempt before. |
+| `mnemic.client.server.writable_changes` | {change} | Times a pool saw another server take over the writes. |
+| `mnemic.client.unknown_outcomes` | {call} | A pool's calls that raised a `TransactionOutcomeUnknownError`. |
 
 A pool's metrics carry `db.client.connection.pool.name`, by default the host, port and database, or the pool's `name`. They also carry the `db.system.name`, `db.namespace`, `server.address` and `server.port` of its connections:
 
@@ -123,6 +127,11 @@ It prints:
 ```text
 shop 3
 ```
+
+The `mnemic.client.*` metrics are those of a pool's servers, which matter with [several of them](several-servers.md). They carry `db.system.name` and name no server, no database and no pool:
+
+- `mnemic.client.server.wait_time` has an attribute `mnemic.client.access`, `read` for a [declared read](several-servers.md#choose-where-reads-go) and `write` for everything else. A call that found no server has the `error.type` `NoServer`.
+- `mnemic.client.unknown_outcomes` counts no `COMMIT` whose answer was lost and which the pool then [asked about](several-servers.md#when-another-server-takes-over) with success, and no question of your own by `transaction_outcome`.
 
 ## See also
 

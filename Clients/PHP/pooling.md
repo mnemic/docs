@@ -41,7 +41,7 @@ It prints:
 1 connection idle, reused by the second query
 ```
 
-A query's lease is held until its rows settled, read to their end or closed, or until they are dropped, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user, password and TLS setup, those of its URL and its options, and two pools never share one. A pool opens nothing until a lease needs a connection. Opening one is bounded by the TCP open, the TLS handshake and the Connect answer together ([timeouts](connecting.md#timeouts-and-the-heartbeat)).
+A query's lease is held until its rows settled, read to their end or closed, or until they are dropped, and a subscription's until it ends ([subscriptions](subscriptions.md)). Every connection of a pool has the same server, database, user, password, TLS setup and [session parameters](#session-parameters), those of its URL and its options, and two pools never share one. A pool opens nothing until a lease needs a connection. Opening one is bounded by the TCP open, the TLS handshake and the Connect answer together ([timeouts](connecting.md#timeouts-and-the-heartbeat)).
 
 ## Under FPM and in workers
 
@@ -51,6 +51,7 @@ A pool lives in its process, and PHP decides how long that is:
 - An FPM application gains the lease guarantees and the reuse within a request, not reuse across requests, and a request that runs one statement after another needs one connection. The client keeps no persistent socket across requests, since a later request could not know the session its connection holds.
 - A long-running worker, such as FrankenPHP's worker mode, a RoadRunner worker, a queue consumer or an AMPHP or ReactPHP server, makes its pool once, outside the code that serves each request, and keeps it across requests.
 - A worker that serves one request at a time leaves the pool on the default waiter. One that runs an event loop gives its pool's connections the Revolt waiter ([blocking or fibers](connecting.md#blocking-or-fibers)), so its fibers' leases run at once on different connections.
+- A command that starts child processes with `pcntl_fork` closes its pool before the fork, and makes one in each child, before an event loop runs there. The connections a parent keeps over a fork stay its own: a pool opens new ones in the child, and a connection or a lease fails there before anything is sent. But over `tcps`, PHP ends the parent's TLS sessions as the child ends, so the parent's next call may fail.
 
 The Revolt waiter needs the `revolt/event-loop` package:
 
@@ -164,13 +165,17 @@ A `Lease` runs statements as a connection does. A returned connection whose sess
 - A transaction begun on a lease holds the lease, so a lease no variable holds goes back to the pool only once the transaction is dropped. It ends when the lease is released, since the pool's reset rolls it back: its `execute`, `query` and `commit` then throw an `InvalidOperationException` before anything is sent, `isActive()` is `false`, and `rollback`, and dropping it, send nothing.
 - A lease's `runTransaction` released while its work runs sends nothing more and runs the work no further time, throwing the failure that decided the attempt. A lease's `batch` refuses the statement or the `COMMIT` it would send next.
 
+## Session parameters
+
+The `ConnectionOptions` a pool's `PoolOptions` hold give the session parameters every connection of the pool starts its session with, beside the `set.` parameters of its URL ([session parameters at connect](connecting.md#session-parameters-at-connect)). The reset of a returned connection returns each parameter to that value, whatever `SET` the last holder ran, so the next holder starts where every connection of the pool starts. A value one unit of work needs is set with `SET` on its lease. A session parameter is never a credential, so put no secret in one.
+
 ## Sizing and waiting
 
 `PoolOptions` sets how a pool sizes, checks and retires its connections, and its first argument, a `ConnectionOptions`, is how each connection connects ([connecting](connecting.md)):
 
 | Option | Default | What it does |
 |---|---|---|
-| `maxConnections` | 16 | The most connections the pool holds, leased and idle together. |
+| `maxConnections` | 16 | The most connections the pool holds, leased and idle together, to each server when there are [several](several-servers.md). |
 | `acquireTimeout` | 10 | Seconds a lease waits for a connection when all are leased, under a waiter that runs other fibers. |
 | `idleTimeout` | 300 | Seconds an idle connection is kept before it is closed. `0` keeps idle connections open. |
 | `healthCheck` | `true` | Whether an idle connection is sent a Ping before it is leased. |

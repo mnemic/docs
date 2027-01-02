@@ -7,6 +7,7 @@ Move a server to a new Mnemic release, and back to the release before, keeping i
 - Within 1.x, a later server opens the data directory, the backups and the WAL archive an earlier one wrote, and serves the clients of every earlier release ([compatibility within 1.x](compatibility.md#compatibility-within-1x)).
 - Upgrade the server first, then the clients.
 - Back up the server identity and every database before each upgrade. Going back to the earlier release means restoring those backups ([roll back](#roll-back)).
+- With the write format ceiling held before the upgrade, going back means starting the earlier release on the same data directory, losing no write ([keep going back possible](#keep-going-back-possible)). That lasts until you release the hold, or a server plugin raises the ceiling past it.
 - The server keeps its certificate, so its fingerprint stays and clients connect as before.
 
 ## Upgrade the server
@@ -16,34 +17,69 @@ These steps upgrade a server started from the compose file in [installation](ins
 1. Back up the server identity and every database into a folder of their own:
 
    ```sh
-   docker compose exec mnemic mkdir -p /backups/pre-upgrade
-   docker compose exec mnemic mnemic-shell \
-     -c "BACKUP SERVER TO '/backups/pre-upgrade/server.mnemic'" > /dev/null
-   for database in $(docker compose exec mnemic mnemic-shell \
+   (
+     set -e
+     docker compose exec mnemic mkdir -p /backups/pre-upgrade
+     docker compose exec mnemic mnemic-shell \
+       -c "BACKUP SERVER TO '/backups/pre-upgrade/server.mnemic'" > /dev/null
+     databases=$(docker compose exec mnemic mnemic-shell \
        --format csv \
-       -c "LIST DATABASE" \
-       | tail -n +2 | tr -d '\r'); do
-     docker compose exec mnemic mnemic-shell -d "$database" \
-       -c "BACKUP TO '/backups/pre-upgrade/$database.mnemic'" > /dev/null
-   done
+       -c "LIST DATABASE")
+     echo "$databases" | tail -n +2 | tr -d '\r' |
+       while IFS= read -r database; do
+         docker compose exec mnemic mnemic-shell -d "$database" \
+           -c "BACKUP TO '/backups/pre-upgrade/$database.mnemic'" < /dev/null > /dev/null
+         echo "Backed up $database"
+       done
+     echo "Backed up every database"
+   )
    ```
 
-   A backup never makes its directory, so `mkdir` makes it first. A CSV line ends with a carriage return before its line feed, which `tr -d '\r'` removes.
+   It prints:
 
-2. Copy the backups off the host ([back up and restore](backup-restore.md#back-up-the-server-identity)):
+   ```text
+   Backed up shop
+   Backed up every database
+   ```
+
+   The block stops at the first command that fails, and prints its error. Without `Backed up every database` as its last line, a backup is missing: clear the cause and run the block again.
+
+   A backup never makes its directory, so `mkdir` makes it first. [Back up the server identity](backup-restore.md#back-up-the-server-identity) explains the rest of the block.
+
+2. Before you go on, check that every database has its backup. List the databases, and every backup with the time it was written, in UTC:
+
+   ```sh
+   docker compose exec mnemic sh -c \
+     "mnemic-shell -c 'LIST DATABASE' && stat -c '%y %n' /backups/pre-upgrade/*.mnemic"
+   ```
+
+   It prints:
+
+   ```text
+    Name
+   ------
+    shop
+   (1 row)
+   <instant> /backups/pre-upgrade/server.mnemic
+   <instant> /backups/pre-upgrade/shop.mnemic
+   ```
+
+   Every database has a file of its name, written a moment ago. An older time is an earlier upgrade's backup.
+
+3. Copy the backups off the host ([back up and restore](backup-restore.md#back-up-the-server-identity)):
 
    ```sh
    mkdir -p backups
    docker compose cp mnemic:/backups/pre-upgrade backups/
    ```
 
-3. Pull the new release's image:
+4. Pull the new release's image:
 
    ```sh
    docker compose pull
    ```
 
-4. Start the server on the new image. Docker Compose stops the old container before it starts the new one, so the new server takes the data directory's lock when the old one has let go. A second server started beside it on the same volume would be refused ([data directory](operations.md#data-directory)):
+5. Start the server on the new image. Docker Compose stops the old container before it starts the new one, so the new server takes the data directory's lock when the old one has let go. A second server started beside it on the same volume would be refused ([data directory](operations.md#data-directory)):
 
    ```sh
    docker compose up --wait
@@ -51,7 +87,11 @@ These steps upgrade a server started from the compose file in [installation](ins
 
    `--wait` returns once the new server is ready.
 
-5. Check it worked. Read the version the server runs, which names the release you upgraded to, such as `mnemic-server 1.0.1`:
+   On its first start, the new server moves what earlier releases kept in the user records to where it keeps it now: each user's last sign-in, and what `sa`'s record held about the configured root password. It finishes before it is ready, and the start fails if it cannot, so the server never serves half-moved records. A password you gave `sa` with `ALTER USER [sa] WITH PASSWORD` stays in place. While the [write format ceiling is held](#keep-going-back-possible) at level `1`, the server leaves the user records as 1.0 reads them, and moves them once the ceiling rises.
+
+   Once it is ready, the server builds each vector index of a 1.0 release again in the background. The indexes answer meanwhile ([memory and recovery](MqlReference/vectors.md#memory-and-recovery)).
+
+6. Check it worked. Read the version the server runs. It names the release you upgraded to, such as `mnemic-server 1.0.1`, followed by `+<commit>` when the release's image names the commit it was built from:
 
    ```sh
    docker compose exec mnemic dotnet Mnemic.Server.dll --version
@@ -69,13 +109,73 @@ These steps upgrade a server started from the compose file in [installation](ins
    ready
    ```
 
-6. Upgrade the clients, once the server runs the new release. A later server serves the clients of earlier releases, while an earlier server may not serve a later client.
+7. Upgrade the clients, once the server runs the new release. A later server serves the clients of earlier releases, while an earlier server may not serve a later client.
 
 The server keeps its certificate across the upgrade, so its fingerprint stays and clients trusted by it connect as before ([certificate fingerprints](security.md#certificate-fingerprints)).
+
+From 1.0.0 or 1.0.1, check four things more:
+
+- Does a database, or a backup, fail to open with [`CATALOG_METADATA_CORRUPT`](MqlReference/errors.md#catalog_metadata_corrupt), where two indexes `both claim non-empty root page`? Then a crash came after a restore. No row is lost, and the upgraded server opens it ([what to do](troubleshooting.md#a-restored-database-does-not-open-after-a-crash-on-100-or-101)).
+- Did the server ever crash, or was it killed? Then an index can miss rows. Run `VERIFY DATABASE` in each database, which finds such an index, and build it again ([a query misses rows after a crash](troubleshooting.md#a-query-misses-rows-after-a-crash-on-100-or-101)).
+- Did anyone change the type of a field that is the key of an index with an `INCLUDE`? Then a query through that index can fail with [`COVERED_BLOB_CORRUPT`](MqlReference/errors.md#covered_blob_corrupt) and stop the database. Run `VERIFY DATABASE` before the first query, which finds the index, and build it again ([a damaged index](troubleshooting.md#verify-database-reports-a-damaged-index)).
+- Did anyone run `SHRINK` after a crash? Then it can have cut a page in use off the file. The database may not open, or an index may have lost a part ([what to do](troubleshooting.md#every-write-fails-with-fsm_page_not_free-after-a-crash-on-100-or-101)).
+
+## Keep going back possible
+
+A later release may write formats an earlier one cannot read, but never above the data directory's [write format ceiling](operations.md#the-write-format-ceiling). While the operator holds the ceiling at a level the earlier release writes, that release still starts on the same data directory, with every write made since the upgrade ([format levels](compatibility.md#format-levels)).
+
+1. Before the upgrade, hold the ceiling where it is. On a release that has the statement, run:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell \
+     -c "ALTER SERVER HOLD FORMAT LEVEL"
+   ```
+
+   A 1.0 release has no such statement and records no ceiling. Instead, set `MNEMIC_INITIAL_FORMAT_LEVEL` for the new release's first start in `compose.override.yaml` ([change the server's settings](operations.md#change-the-servers-settings)):
+
+   ```yaml title="compose.override.yaml"
+   services:
+     mnemic:
+       environment:
+         - MNEMIC_INITIAL_FORMAT_LEVEL=1
+   ```
+
+   That start records the ceiling at level `1`, the level 1.0 writes, held by the operator ([configuration](configuration.md#data-directory-plugins-and-log)). The setting counts only while the data directory has no record, so you can remove it after that start.
+
+2. Upgrade as in [upgrade the server](#upgrade-the-server), including its backups.
+
+3. To go back, name the earlier release in `compose.override.yaml`, as step 1 of [roll back](#roll-back) does but without a new volume, and start it on the same data directory. Docker Compose stops the upgraded server before it starts the earlier one:
+
+   ```yaml title="compose.override.yaml"
+   services:
+     mnemic:
+       image: ghcr.io/mnemic/mnemic:1.0.1
+   ```
+
+   ```sh
+   docker compose up --wait
+   ```
+
+4. Once you are sure you will not go back, release the hold, so the server writes the newest formats again:
+
+   ```sh
+   docker compose exec mnemic mnemic-shell \
+     -c "ALTER SERVER RELEASE FORMAT LEVEL"
+   ```
+
+   From then on, going back means [rolling back](#roll-back) to the backups.
+
+While the ceiling is held, what needs a higher level is refused with [`FORMAT_LEVEL_NOT_RAISED`](MqlReference/errors.md#format_level_not_raised), such as a plugin that takes part in a database's commits, or a role given a server permission ([roles and permissions](MqlReference/auth-admin.md#roles-and-permissions)). So is restoring the server identity from a backup that a server took at a higher level. A server plugin that needs a higher level for its own state may raise the ceiling past your hold, which then holds the raised level. The server logs that raise as `WRITE_FORMAT_CEILING_RAISED`, naming the plugin. From then on, going back means [rolling back](#roll-back) to the backups. [`[Mnemic].[FormatLevel]`](MqlReference/system-collections.md#mnemicformatlevel) shows the ceiling and what holds it.
+
+After going back, the earlier release shows the last sign-ins it recorded itself, so its [`LIST USERS`](MqlReference/auth-admin.md#list-users) leaves out the sign-ins on the later release.
 
 ## Roll back
 
 To go back to the release you upgraded from, start that release on a new data volume and restore the backups you took before the upgrade. The upgraded volume stays as it is, because a later release may write data an earlier one cannot read.
+
+From its first start on, a later release keeps row counts in the catalog of every database, which 1.0 does not know. So 1.0 refuses to start on the data directory. It logs [`CATALOG_METADATA_CORRUPT`](MqlReference/errors.md#catalog_metadata_corrupt) with `contains unknown flag bits` and exits with code `3`, and that is the sign to roll back to the backups. Nothing is damaged: the later release still starts on the directory.
+
+While the write format ceiling is held at a level the earlier release writes, start that release on the same data volume instead ([keep going back possible](#keep-going-back-possible)).
 
 > [!WARNING]
 > A rollback restores the state of the backups: every write made since the upgrade is lost. Keep the upgraded data volume until you are sure you need none of it.
@@ -85,7 +185,7 @@ To go back to the release you upgraded from, start that release on a new data vo
    ```yaml title="compose.override.yaml"
    services:
      mnemic:
-       image: ghcr.io/mnemic/mnemic:1.0.0
+       image: ghcr.io/mnemic/mnemic:1.0.1
        volumes:
          - mnemic-data-rollback:/data
 
@@ -117,19 +217,34 @@ To go back to the release you upgraded from, start that release on a new data vo
 4. Restore each database under its catalog entry, and open it:
 
    ```sh
-   for database in $(docker compose exec mnemic mnemic-shell \
+   (
+     set -e
+     databases=$(docker compose exec mnemic mnemic-shell \
        --format csv \
-       -c "LIST DATABASE" \
-       | tail -n +2 | tr -d '\r'); do
-     docker compose exec mnemic mnemic-shell \
-       -c "RESTORE DATABASE [$database] FROM '/backups/pre-upgrade/$database.mnemic' VERIFY" \
-       -c "REOPEN DATABASE [$database]" > /dev/null
-   done
+       -c "LIST DATABASE")
+     echo "$databases" | tail -n +2 | tr -d '\r' |
+       while IFS= read -r database; do
+         docker compose exec mnemic mnemic-shell \
+           -c "RESTORE DATABASE [$database] FROM '/backups/pre-upgrade/$database.mnemic' VERIFY" \
+           -c "REOPEN DATABASE [$database]" < /dev/null > /dev/null
+         echo "Restored $database"
+       done
+     echo "Restored every database"
+   )
    ```
+
+   It prints:
+
+   ```text
+   Restored shop
+   Restored every database
+   ```
+
+   The block stops at the first command that fails, and prints its error. Without `Restored every database` as its last line, a database is missing: clear the cause and run the block again, before any application connects, since it restores every database again.
 
    The restored catalog lists every database the backup held, each without its file until its restore.
 
-5. Check it worked. The server runs the earlier release, such as `mnemic-server 1.0.0`:
+5. Check it worked. The server runs the earlier release. Its version names that release, such as `mnemic-server 1.0.1`, followed by `+<commit>` when the release's image names the commit it was built from:
 
    ```sh
    docker compose exec mnemic dotnet Mnemic.Server.dll --version
@@ -181,3 +296,4 @@ A user's password hash is strengthened to the current work factor when the user 
 - [Back up and restore](backup-restore.md) — the backups an upgrade and a rollback rely on.
 - [Installation](installation.md#run-the-server) — the compose file, and [the image's tags](installation.md#server-container).
 - [Release notes](release-notes/1.0.0.md) — what each release changes.
+- [Upgrade a cluster](Clustering/upgrades.md) — **Enterprise.** One server at a time, while the cluster goes on.

@@ -58,7 +58,7 @@ A query without a `SELECT` returns every field and the `Meta` column, which hold
 
 ### Details
 
-- `next` reads the next row, or `None` once the answer ended, and an error that ends the answer is the last item. `collect()` reads every row left into a `Vec`.
+- `next` reads the next row, or `None` once the answer ended, and an error that ends the answer is the last item. A write whose rows end so [may have committed](transactions.md#unknown-commit-outcomes). `collect()` reads every row left into a `Vec`.
 - A `mnemic::Row` holds the columns in their order. `get` reads one by name or position as a Rust type, `value` gives its `mnemic::Value`, `names` names the columns and `iter` walks names and values together.
 - `execute` returns once the answer ended. Its `Outcome`'s `kind()` says what the statement reports, as the table below shows. `Rows::outcome()` is the same once a query's rows ran out.
 
@@ -524,6 +524,58 @@ column [1] from read [0]
 - Its `entries` give each place in the rows by its `path` of column positions, with the `reads` its values came from and whether they were `computed` from several.
 - Asking for them changes no row. A statement that reads no rows, such as a write, refuses the request with [`FEATURE_NOT_SUPPORTED`](../../MqlReference/errors.md#feature_not_supported).
 
+## Statement answers
+
+A server's plugins can set values on the answer to a statement, such as a position a later read can wait for. The handler `Config::with_statement_answered` takes receives each answer, the values among them:
+
+```rust title="src/main.rs"
+use std::env;
+
+use mnemic::{Config, Connection};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::parse(&env::var("MNEMIC_URL")?)?.with_statement_answered(|answer| {
+        println!(
+            "{}: {}, {} values",
+            answer.mql,
+            if answer.succeeded {
+                "succeeded"
+            } else {
+                "failed"
+            },
+            answer.annotations.len()
+        );
+    });
+    let shop = Connection::connect_with(&config).await?;
+
+    shop.execute("FROM [Shop].[Products]").await?;
+    if let Err(missing) = shop.execute("FROM [Shop].[Missing]").await {
+        println!("{}", missing.code().unwrap_or("no code"));
+    }
+    shop.close().await?;
+    Ok(())
+}
+```
+
+It prints:
+
+```text
+FROM [Shop].[Products]: succeeded, 0 values
+FROM [Shop].[Missing]: failed, 0 values
+COLLECTION_NOT_FOUND
+```
+
+The sample server runs no plugin that sets values, so each answer carries none. `annotations` maps each value's name, a plugin's namespace, a dot and a name, such as `sample.position`, to a `mnemic::AnnotationValue`: `Int`, `Bool` or `Text`.
+
+### Details
+
+- The handler is called once for every statement whose answer arrived, the ones a transaction, a batch and a subscription send for you among them. A statement the client [sends again](several-servers.md#when-another-server-takes-over) is reported for each of its answers, and one whose connection ended before its answer is not.
+- It is called before the call that sent the statement returns, or before its rows end. `succeeded` is false for an error the server answered.
+- It is called where the client reads the connection, which waits for it. So it returns quickly. What it panics with is dropped. A statement it sends on that connection is refused with an `Error::Refused`, and in the blocking API a call whose timeout passes stops waiting for the handler.
+- A `PoolConfig`'s `Config` gives it to every connection of its pool, which call it side by side.
+- The client asks for the values when it connects ([features](../../Protocol/connection.md#features)). A server that sets none, or that predates them, answers with none, and `annotations` is empty.
+
 ## See also
 
 - [Queries](../../MqlReference/queries.md) — `FROM`, `WHERE`, `ORDER BY` and `SELECT`
@@ -531,3 +583,4 @@ column [1] from read [0]
 - [Client conventions](../conventions.md#statements-from-templates) — statements from templates in every client
 - [Values](values.md) — the Rust types of MQL's values
 - [Your own types](types.md) — rows read into structs
+- [StatementAnnotations](../../Protocol/requests.md#statementannotations) — the frame that carries the values, and [statement answers](../conventions.md#statement-answers), the rule every client follows
